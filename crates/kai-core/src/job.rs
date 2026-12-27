@@ -75,9 +75,15 @@ impl Store {
         self.path(&format!("jobs/{id}"))
     }
 
+    /// ジョブのフォルダの中のファイル。ファイル自体がリンクで外を指していても断る (INV-006)。
+    fn job_file(&self, id: &str, name: &str) -> Result<PathBuf> {
+        self.job_dir(id)?;
+        self.path(&format!("jobs/{id}/{name}"))
+    }
+
     fn write_job(&self, j: &Job) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(j).map_err(|e| KaiError::new("internal", e.to_string()))?;
-        write_atomic(&self.job_dir(&j.id)?.join("job.json"), &bytes)
+        write_atomic(&self.job_file(&j.id, "job.json")?, &bytes)
     }
 
     /// 新しいジョブを作る。同じ request_id なら新しく作らず、前のジョブを返す (INV-004)。
@@ -121,9 +127,9 @@ impl Store {
     }
 
     pub fn job(&self, id: &str) -> Result<Job> {
-        let dir = self.job_dir(id)?;
+        let (file, lock) = (self.job_file(id, "job.json")?, self.job_file(id, "owner.lock")?);
         let read = || -> Result<Job> {
-            let bytes = fs::read(dir.join("job.json")).map_err(|_| KaiError::not_found(format!("ジョブ {id} がありません")))?;
+            let bytes = fs::read(&file).map_err(|_| KaiError::not_found(format!("ジョブ {id} がありません")))?;
             serde_json::from_slice(&bytes).map_err(|e| KaiError::corrupt(e.to_string()))
         };
         let job = read()?;
@@ -131,15 +137,12 @@ impl Store {
             return Ok(job);
         }
         // 作られた直後で、持ち主がまだロックを取っていない間は中断とみなさない
-        let fresh = fs::metadata(dir.join("job.json"))
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.elapsed().ok())
-            .is_some_and(|e| e < Duration::from_secs(3));
-        if !dir.join("owner.lock").exists() && fresh {
+        let fresh =
+            fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|e| e < Duration::from_secs(3));
+        if !lock.exists() && fresh {
             return Ok(job);
         }
-        let Some(_l) = lock_file(&dir.join("owner.lock"), Duration::ZERO)? else { return Ok(job) };
+        let Some(_l) = lock_file(&lock, Duration::ZERO)? else { return Ok(job) };
         // 持ち主が終わる直前に書いた結果を消さないよう、ロックを取ってから読み直す
         let mut job = read()?;
         if !job.status.is_done() {
@@ -170,13 +173,13 @@ impl Store {
     pub fn request_cancel(&self, id: &str) -> Result<Job> {
         let job = self.job(id)?;
         if !job.status.is_done() {
-            fs::write(self.job_dir(id)?.join("cancel"), b"")?;
+            fs::write(self.job_file(id, "cancel")?, b"")?;
         }
         Ok(job)
     }
 
     pub fn job_log(&self, id: &str, max: usize) -> Result<String> {
-        let bytes = fs::read(self.job_dir(id)?.join("log.txt")).unwrap_or_default();
+        let bytes = fs::read(self.job_file(id, "log.txt")?).unwrap_or_default();
         Ok(String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(max)..]).into_owned())
     }
 }
