@@ -105,6 +105,7 @@ def add_part(p, materials):
         mod.operation, mod.solver, mod.object = "DIFFERENCE", "EXACT", cutter
         apply_modifier(o, mod)
         bpy.data.objects.remove(cutter, do_unlink=True)
+    o["kai_plain"] = not p["cuts"]
     key = json.dumps(p["material"], sort_keys=True)
     if key not in materials:
         materials[key] = make_material(p["material"])
@@ -144,7 +145,7 @@ def part_report(requested, o):
     return {"requested": requested, "size": [x, y, z], "location": list(TO_KAI @ o.matrix_world.translation)}
 
 
-def edit_object(e):
+def edit_object(e, warnings):
     o = bpy.data.objects.get(e["object"])
     if o is None or o.type != "MESH":
         names = ", ".join(x.name for x in bpy.data.objects if x.type == "MESH")
@@ -158,7 +159,11 @@ def edit_object(e):
         now = [max(c[i] for c in co) - min(c[i] for c in co) for i in range(3)]
         if o.data.users > 1:
             o.data = o.data.copy()
-        o.data.transform(Matrix.Diagonal([w / n if n > 0 else 1 for w, n in zip((x, z, y), now)] + [1]))
+        ratio = [w / n if n > 0 else 1 for w, n in zip((x, z, y), now)]
+        # 形に焼き込まれた丸めや穴は、外形と一緒に伸びる。界が単純な形として作ったもの以外は黙って進めない
+        if not o.get("kai_plain") and any(abs(r - 1) > 1e-4 for r in ratio):
+            warnings.append("「%s」: 寸法の変更に合わせて、形に含まれる角の丸めや穴も伸び縮みしています。元の大きさを保つなら parts で作り直してください" % e["object"])
+        o.data.transform(Matrix.Diagonal(ratio + [1]))
         o.data.update()
     if e.get("location") or e.get("rotation_deg"):
         cur = TO_KAI @ o.matrix_world @ TO_BLENDER
@@ -230,12 +235,12 @@ def export(req):
 
 
 def generate(req):
-    materials = {}
+    materials, edited = {}, []
     if req.get("base"):
         progress(0.1, "元のモデルを開いています")
         bpy.ops.wm.open_mainfile(filepath=os.path.abspath(req["base"]), load_ui=False, use_scripts=False)
         for e in req["edits"]:
-            edit_object(e)
+            edit_object(e, edited)
     else:
         clear_scene()
     parts = req["parts"]
@@ -246,6 +251,7 @@ def generate(req):
     scene = bpy.context.scene
     scene.unit_settings.system, scene.unit_settings.scale_length = "METRIC", 1.0
     report = export(req)
+    report["warnings"] += edited
     report["parts"] = [part_report(p["name"], o) for p, o in zip(parts, made)]
     return report
 

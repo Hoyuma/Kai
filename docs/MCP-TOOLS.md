@@ -816,7 +816,7 @@ exports/ へ書き出す。同じ名前があれば上書きせず失敗する�
 
 ## blender_generate
 
-Blender を起動して部品を組み合わせたモデルを作り、原本 (.blend) と表示用 (GLB) を界に登録するジョブ。asset_id と edits を渡すと、元を残したまま既存モデルの修正版を作る。wait_seconds で完了を待つか、job_status で確認する
+Blender を起動して部品を組み合わせたモデルを作り、原本 (.blend) と表示用 (GLB) を界に登録するジョブ。新しく作るときは name と parts、既存モデルの修正版は asset_id と edits (部品を足すなら parts も) を渡す。元の版は残る。新しいモデルは原点を基準に置かれるので、並べるときは node_update で動かす。wait_seconds で完了を待つか、job_status で確認する
 
 ```json
 {
@@ -834,7 +834,7 @@ Blender を起動して部品を組み合わせたモデルを作り、原本 (.
             "additionalProperties": false,
             "properties": {
               "segments": {
-                "description": "",
+                "description": "丸めの分割数。solidcraft_generate では使わない",
                 "maximum": 16,
                 "minimum": 1,
                 "type": "integer"
@@ -917,7 +917,7 @@ Blender を起動して部品を組み合わせたモデルを作り、原本 (.
             "type": "array"
           },
           "size": {
-            "description": "新しい外形 m",
+            "description": "新しい外形 m。くり抜いた部品では、穴と角の丸めも一緒に伸び縮みする (警告が付く)",
             "items": {
               "type": "number"
             },
@@ -950,7 +950,7 @@ Blender を起動して部品を組み合わせたモデルを作り、原本 (.
             "additionalProperties": false,
             "properties": {
               "segments": {
-                "description": "",
+                "description": "丸めの分割数。solidcraft_generate では使わない",
                 "maximum": 16,
                 "minimum": 1,
                 "type": "integer"
@@ -1150,7 +1150,7 @@ Blender を起動して部品を組み合わせたモデルを作り、原本 (.
 
 ## solidcraft_generate
 
-SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッドを作り、原本 (.sc)・STEP・表示用 GLB を界に登録するジョブ。寸法精度の要る機械部品や、同じ形を Blender と比べたいときに使う。楕円の球・円柱と、球・ドーナツの角の丸めは作れない。segments は使わない。asset_id を渡すと、そのモデルの新しいリビジョンになる
+SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッドを作り、原本 (.sc)・STEP・表示用 GLB を界に登録するジョブ。寸法精度の要る機械部品や、同じ形を Blender と比べたいときに使う。楕円の球・円柱と、球・ドーナツの角の丸めは作れない。segments (bevel の中も) は使わない。新しく作るときは name と parts を渡す。部品ごとの修正 (edits) はできないので、既存モデルを直すときは asset_id と、作り直す parts の全部を渡す
 
 ```json
 {
@@ -1176,7 +1176,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
             "additionalProperties": false,
             "properties": {
               "segments": {
-                "description": "",
+                "description": "丸めの分割数。solidcraft_generate では使わない",
                 "maximum": 16,
                 "minimum": 1,
                 "type": "integer"
@@ -1676,7 +1676,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## preview_capture
 
-界のエンジンでシーン、または 1 つのリビジョンを描いた画像を返す (読み取りのみ)
+界のエンジンでシーン、または 1 つのリビジョンを描いた画像を返す。path はプロジェクトのフォルダからの相対パス (読み取りのみ)
 
 ```json
 {

@@ -80,6 +80,9 @@ pub struct Created {
     pub asset_id: String,
     pub revision_id: String,
     pub node_id: Option<String>,
+    /// このモデルを表示しているノード。修正版では、すべて新しい版に切り替わる
+    #[serde(default)]
+    pub node_ids: Vec<String>,
     pub generation: u64,
     /// 見えている版をこの結果に切り替えたか
     pub activated: bool,
@@ -409,7 +412,8 @@ impl Kai {
         } else if activated && let Some(a) = assets.iter_mut().find(|a| a.id == asset_id) {
             a.current = rev.id.clone();
         }
-        let made = Created { asset_id, revision_id: rev.id, node_id, generation: tx.snap.project.generation + 1, activated };
+        let node_ids = nodes.iter().filter(|n| n.asset.as_ref() == Some(&asset_id)).map(|n| n.id.clone()).collect();
+        let made = Created { asset_id, revision_id: rev.id, node_id, node_ids, generation: tx.snap.project.generation + 1, activated };
         tx.commit(edit, assets, nodes, &made)?;
         Ok(made)
     }
@@ -550,7 +554,7 @@ impl Kai {
             "triangles_difference": y.triangles as i64 - x.triangles as i64,
             "area_change_percent": pct(x.area, y.area),
             "volume_change_percent": x.volume.zip(y.volume).and_then(|(p, q)| pct(p, q)),
-            "materials_changed": x.materials != y.materials,
+            "materials_changed": !kai_geom::measure::same_materials(&x.materials, &y.materials),
         }))
     }
 
@@ -991,9 +995,11 @@ impl Kai {
     fn job_result(store: &Store, owner: &mut Owner, made: Created) -> Result<Value> {
         owner.job.warnings = store.revision(&made.revision_id)?.warnings;
         let rev = store.revision(&made.revision_id)?;
-        Ok(json!({"asset_id": made.asset_id, "revision_id": made.revision_id, "node_id": made.node_id, "generation": made.generation,
+        Ok(
+            json!({"asset_id": made.asset_id, "revision_id": made.revision_id, "node_id": made.node_id, "node_ids": made.node_ids, "generation": made.generation,
             "activated": made.activated, "measurement": rev.measurement, "solid": rev.solid, "checks": rev.checks, "verification": rev.status,
-            "files": rev.files.iter().map(|f| json!({"role": f.role, "path": format!("revisions/{}/{}", rev.id, f.name), "bytes": f.bytes, "sha256": f.sha256})).collect::<Vec<_>>()}))
+            "files": rev.files.iter().map(|f| json!({"role": f.role, "path": format!("revisions/{}/{}", rev.id, f.name), "bytes": f.bytes, "sha256": f.sha256})).collect::<Vec<_>>()}),
+        )
     }
 
     /// 界の部品の指定を SolidCraft で作り、原本・STEP・GLB をまとめて登録する。

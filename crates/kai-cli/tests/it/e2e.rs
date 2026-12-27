@@ -50,11 +50,20 @@ fn e2e_generate_revise_restart_render_export() {
     assert_eq!(j2["status"], "succeeded", "{j2}");
     let two = j2["result"]["revision_id"].as_str().unwrap().to_string();
     assert!(near(&j2["result"]["measurement"]["size"], [3.0, 1.2, 1.0]));
+    // 穴も一緒に伸びたことを黙っていない
+    let stretched = |j: &Value| j["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("角の丸めや穴も"));
+    assert!(stretched(&j2), "{}", j2["warnings"]);
+    assert_eq!(j2["result"]["node_ids"], json!([r["node_id"]]));
     // 部品ごとの照合が無いので、合格とは報告しない
     assert_eq!(j2["result"]["verification"], "unverified");
     assert_eq!((hash(&root, &one, "source.blend"), hash(&root, &one, "display.glb")), before);
     let diff = c.ok("revision_compare", json!({"project": "e2e", "a": one, "b": two}));
     assert!(near(&diff["size_difference_m"], [1.0, 0.0, 0.0]));
+
+    // 穴の無い単純な部品なら、警告しない
+    let plain = c.ok("blender_generate", json!({"project": "e2e", "name": "箱", "wait_seconds": 50, "parts": [{"name": "箱", "shape": "box", "size": [1, 1, 1], "bevel": {"width": 0.1}}]}));
+    let args = json!({"project": "e2e", "asset_id": plain["result"]["asset_id"], "wait_seconds": 50, "edits": [{"object": "箱", "size": [2, 1, 1]}]});
+    assert!(!stretched(&c.ok("blender_generate", args)));
 
     // 終了して、別のプロセスで開き直す
     let scene = c.ok("scene_inspect", json!({"project": "e2e"}));

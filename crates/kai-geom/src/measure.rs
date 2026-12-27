@@ -133,6 +133,19 @@ pub fn measure(model: &Model) -> Measurement {
     out
 }
 
+/// 材質の組が同じか。順番と、8 ビットの色を経由したときの丸め (線形で 0.005 まで) は違いとみなさない。
+pub fn same_materials(a: &[Material], b: &[Material]) -> bool {
+    let near = |x: &[f32], y: &[f32]| x.iter().zip(y).all(|(p, q)| (p - q).abs() <= 0.005);
+    let same = |x: &Material, y: &Material| {
+        x.name == y.name
+            && x.double_sided == y.double_sided
+            && near(&x.base_color, &y.base_color)
+            && near(&x.emissive, &y.emissive)
+            && near(&[x.metallic, x.roughness], &[y.metallic, y.roughness])
+    };
+    a.iter().all(|x| b.iter().any(|y| same(x, y))) && b.iter().all(|y| a.iter().any(|x| same(x, y)))
+}
+
 /// 同じ座標の頂点に同じ番号を振る (UV や法線で割れた頂点を位相としてつなぐ)。
 fn weld(m: &Mesh) -> Vec<u32> {
     let mut map = std::collections::HashMap::with_capacity(m.positions.len());

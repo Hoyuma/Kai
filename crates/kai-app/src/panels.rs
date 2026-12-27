@@ -579,7 +579,12 @@ impl App {
                 row("三角形", p.triangles as f64, q.triangles as f64, 0);
             });
             ui.label(
-                RichText::new(if x.measurement.materials == y.measurement.materials { "材質は同じ" } else { "材質が違う" }).size(12.5),
+                RichText::new(if kai_core::geom::measure::same_materials(&x.measurement.materials, &y.measurement.materials) {
+                    "材質は同じ"
+                } else {
+                    "材質が違う"
+                })
+                .size(12.5),
             );
         }
         if close {

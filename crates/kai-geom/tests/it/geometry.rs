@@ -111,3 +111,14 @@ fn raycast_hits_nearest_surface() {
     assert!((d - 9.0).abs() < 1e-4);
     assert!(pick::raycast(&m, w, Vec3::new(0.0, 0.0, 10.0), Vec3::NEG_Z).is_none());
 }
+
+#[test]
+fn materials_are_compared_by_look_not_by_rounding() {
+    let m = |name: &str, r: f32| Material { name: name.into(), base_color: [r, 0.02, 0.02, 1.0], ..Default::default() };
+    let same = measure::same_materials;
+    // SolidCraft が 8 ビットの色に丸めた実際の値
+    assert!(same(&[m("赤", 0.8), m("黒", 0.0)], &[m("黒", 0.0), m("赤", 0.7991)]));
+    assert!(!same(&[m("赤", 0.8)], &[m("赤", 0.78)]));
+    assert!(!same(&[m("赤", 0.8)], &[m("朱", 0.8)]));
+    assert!(!same(&[m("赤", 0.8)], &[m("赤", 0.8), m("黒", 0.0)]));
+}
