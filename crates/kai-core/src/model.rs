@@ -1,0 +1,137 @@
+//! 保存する形 (docs/contracts/CONTRACTS.md §3)。
+
+use kai_geom::{Check, CheckStatus, Keyframe, Material, Measurement, Primitive, Transform};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const FORMAT: &str = "kai.project";
+pub const FORMAT_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectFile {
+    pub format: String,
+    pub format_version: u32,
+    pub id: String,
+    pub name: String,
+    pub created_at: String,
+    pub units: String,
+    pub axes: String,
+    /// 書き込みのたびに必ず増える。Undo でも増える。
+    pub generation: u64,
+    pub head: HeadRef,
+    #[serde(default)]
+    pub redo: Vec<HeadRef>,
+    #[serde(default)]
+    pub applied: Vec<Applied>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeadRef {
+    pub seq: u64,
+    pub sha256: String,
+}
+
+/// 適用済みの依頼 (INV-004)。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Applied {
+    pub request_id: String,
+    pub payload_sha256: String,
+    pub result: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SceneState {
+    pub seq: u64,
+    pub parent: Option<HeadRef>,
+    pub created_at: String,
+    /// ui / mcp / cli / job
+    pub origin: String,
+    pub label: String,
+    pub assets: Vec<Asset>,
+    pub nodes: Vec<Node>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Asset {
+    pub id: String,
+    pub name: String,
+    /// いま使っているリビジョン
+    pub current: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Node {
+    pub id: String,
+    pub name: String,
+    pub parent: Option<String>,
+    /// None はまとめるためだけの空のノード
+    pub asset: Option<String>,
+    pub transform: Transform,
+    /// 置いた場所だけで材質を差し替える
+    pub material: Option<Material>,
+    pub visible: bool,
+    #[serde(default)]
+    pub keyframes: Vec<Keyframe>,
+}
+
+/// ファイルの役割。編集できる原本と、そこから作ったものを混同しない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileRole {
+    /// 編集できる制作元 (.blend、CAD のパラメトリックな原本など)
+    Source,
+    /// 厳密なソリッド形状 (STEP など)
+    Solid,
+    /// 画面表示と交換のためのメッシュ (GLB)
+    Display,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RevisionFile {
+    pub role: FileRole,
+    pub name: String,
+    pub sha256: String,
+    pub bytes: u64,
+}
+
+/// 界の基本形状の生成パラメーター。これ自体が原本になる。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Recipe {
+    pub primitive: Primitive,
+    pub material: Material,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Provenance {
+    /// kai / blender / import / solidcraft ...
+    pub engine: String,
+    pub engine_version: String,
+    /// 人や AI が書いた制作の意図。推測で埋めない。
+    pub prompt: Option<String>,
+    pub params: Value,
+    pub job_id: Option<String>,
+    pub original_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Revision {
+    pub id: String,
+    pub asset_id: String,
+    pub number: u32,
+    pub parent: Option<String>,
+    pub created_at: String,
+    pub note: String,
+    pub provenance: Provenance,
+    pub recipe: Option<Recipe>,
+    pub files: Vec<RevisionFile>,
+    pub measurement: Measurement,
+    pub checks: Vec<Check>,
+    pub status: CheckStatus,
+    pub warnings: Vec<String>,
+}
+
+impl Revision {
+    pub fn file(&self, role: FileRole) -> Option<&RevisionFile> {
+        self.files.iter().find(|f| f.role == role)
+    }
+}

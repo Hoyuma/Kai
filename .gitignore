@@ -1,0 +1,11 @@
+/target/
+# 利用者の作品・素材・実行結果は登録しない
+/projects/
+*.kai/
+*.blend
+*.blend1
+*.glb
+*.gltf
+/work/
+.env*
+/.mcp.json

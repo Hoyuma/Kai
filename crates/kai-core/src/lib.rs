@@ -1,0 +1,17 @@
+//! 界の Application Service。UI・CLI・MCP はここだけを通して作品を読み書きする (INV-009)。
+
+pub mod blender;
+pub mod error;
+pub mod job;
+pub mod model;
+pub mod paths;
+pub mod process;
+pub mod service;
+pub mod store;
+pub mod time;
+pub mod tools;
+
+pub use error::{KaiError, Result};
+pub use kai_geom as geom;
+pub use service::{Kai, PreviewRenderer, PreviewRequest};
+pub use store::{Edit, Store};

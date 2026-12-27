@@ -1,0 +1,88 @@
+use crate::{Camera, Item, Renderer, Scene};
+use kai_core::geom::{Bounds, measure::model_bounds};
+use kai_core::{KaiError, PreviewRenderer, PreviewRequest, Result};
+use std::sync::Mutex;
+
+/// 画面を持たない描画。MCP と CLI のプレビューに使う。GPU は初めて描くときに開く。
+#[derive(Default)]
+pub struct Headless(Mutex<Option<(wgpu::Device, wgpu::Queue, String)>>);
+
+fn gpu_error(e: impl std::fmt::Display) -> KaiError {
+    KaiError::new("gpu", format!("GPU を使えません: {e}"))
+}
+
+impl Headless {
+    fn open() -> Result<(wgpu::Device, wgpu::Queue, String)> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })).map_err(gpu_error)?;
+        let (d, q) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: adapter.limits(), ..Default::default() })).map_err(gpu_error)?;
+        let i = adapter.get_info();
+        Ok((d, q, format!("{} ({:?})", i.name, i.backend)))
+    }
+
+    pub fn adapter(&self) -> Result<String> {
+        let mut g = self.0.lock().unwrap();
+        if g.is_none() {
+            *g = Some(Self::open()?);
+        }
+        Ok(g.as_ref().expect("set").2.clone())
+    }
+
+    /// RGBA8 の画素。
+    pub fn pixels(&self, req: &PreviewRequest) -> Result<Vec<u8>> {
+        self.adapter()?;
+        let g = self.0.lock().unwrap();
+        let (device, queue, _) = g.as_ref().expect("set");
+        let mut r = Renderer::new(device.clone(), queue.clone());
+        r.resize([req.width, req.height]);
+        let mut all: Option<Bounds> = None;
+        let keys: Vec<String> = (0..req.items.len()).map(|i| i.to_string()).collect();
+        let items = req
+            .items
+            .iter()
+            .zip(&keys)
+            .map(|(i, key)| {
+                let bounds = model_bounds(&i.model, i.world);
+                if let Some(b) = bounds {
+                    all = Some(Bounds::union(all, b));
+                }
+                Item { key, model: &i.model, world: i.world, material: i.material.as_ref(), selected: false, ghost: false, bounds }
+            })
+            .collect();
+        let mut camera = Camera { yaw: req.yaw_deg.to_radians(), pitch: req.pitch_deg.to_radians(), ..Default::default() };
+        if let Some(b) = all {
+            camera.fit(&b, req.width as f32 / req.height as f32);
+        }
+        let problems = r.render(&Scene { items, camera, wireframe: req.wireframe, grid: true });
+        if let Some(p) = problems.into_iter().next() {
+            return Err(KaiError::new("limit_exceeded", p));
+        }
+        let row = (req.width * 4).next_multiple_of(256);
+        let buf = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: u64::from(row * req.height), usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let mut enc = device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            r.output_texture().as_image_copy(),
+            wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None } },
+            wgpu::Extent3d { width: req.width, height: req.height, depth_or_array_layers: 1 },
+        );
+        queue.submit([enc.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        buf.map_async(wgpu::MapMode::Read, .., move |r| {
+            let _ = tx.send(r);
+        });
+        device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(20)) }).map_err(gpu_error)?;
+        rx.recv().map_err(gpu_error)?.map_err(gpu_error)?;
+        let data = buf.get_mapped_range(..).map_err(gpu_error)?;
+        Ok(data.chunks(row as usize).flat_map(|r| r[..req.width as usize * 4].iter().copied()).collect())
+    }
+}
+
+impl PreviewRenderer for Headless {
+    fn render(&self, req: &PreviewRequest) -> Result<Vec<u8>> {
+        let px = self.pixels(req)?;
+        let img = image::RgbaImage::from_raw(req.width, req.height, px).ok_or_else(|| gpu_error("画像の大きさが合いません"))?;
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).map_err(gpu_error)?;
+        Ok(out.into_inner())
+    }
+}
