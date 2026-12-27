@@ -304,40 +304,67 @@ def render(req):
     center = TO_BLENDER @ Vector([(a + b) / 2 for a, b in zip(m["min"], m["max"])])
     radius = max(1e-4, Vector(m["size"]).length / 2)
     yaw, pitch = math.radians(req["yaw_deg"]), math.radians(req["pitch_deg"])
-    d = TO_BLENDER.to_3x3() @ Vector((math.sin(yaw) * math.cos(pitch), math.sin(pitch), math.cos(yaw) * math.cos(pitch)))
     cam = bpy.data.objects.new("camera", bpy.data.cameras.new("camera"))
     scene.collection.objects.link(cam)
     fov = math.radians(40)
     cam.data.sensor_fit = "VERTICAL"
     cam.data.angle = fov
     aspect = min(1.0, req["width"] / req["height"])
-    cam.location = center + d * radius * 1.1 / math.sin(math.atan(math.tan(fov / 2) * aspect))
-    cam.data.clip_start, cam.data.clip_end = radius * 0.01, radius * 100
-    look_at(cam, center)
+    distance = radius * 1.1 / math.sin(math.atan(math.tan(fov / 2) * aspect))
+    cam.data.clip_start, cam.data.clip_end = radius * 0.01, radius * 1000
     scene.camera = cam
+    lights = []
     for name, off, energy, size in (("key", (-1.2, -1.5, 2.2), 1.0, 1.2), ("fill", (2.0, -1.0, 1.0), 0.35, 2.0), ("rim", (0.5, 2.2, 1.6), 0.6, 1.0)):
         light = bpy.data.objects.new(name, bpy.data.lights.new(name, "AREA"))
         scene.collection.objects.link(light)
-        light.location = center + Vector(off) * radius * 2
+        lights.append((light, Vector(off) * radius * 2))
         # 距離の 2 乗に合わせて、モデルの大きさによらず同じ明るさにする
         light.data.energy, light.data.size = 260 * energy * radius * radius, size * radius
-        look_at(light, center)
-    bpy.ops.mesh.primitive_plane_add(size=radius * 40, location=(center.x, center.y, (TO_BLENDER @ Vector(m["min"])).z))
+    bpy.ops.mesh.primitive_plane_add(size=radius * 400, location=(center.x, center.y, (TO_BLENDER @ Vector(m["min"])).z))
     bpy.context.object.data.materials.append(make_material({"name": "床", "base_color": [0.18, 0.18, 0.19, 1], "metallic": 0, "roughness": 0.6, "emissive": [0, 0, 0], "double_sided": True}))
     world = bpy.data.worlds.new("world")
-    world.color = (0.05, 0.055, 0.06)
+    world.use_nodes = True
+    # 環境光は薄く当て、カメラから直接見える背景だけを暗くする。床の果てと空の境目を目立たせない
+    nt = world.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputWorld")
+    mix, path = nt.nodes.new("ShaderNodeMixShader"), nt.nodes.new("ShaderNodeLightPath")
+    for i, color in ((1, (0.05, 0.055, 0.06, 1)), (2, (0.0125, 0.0135, 0.0145, 1))):
+        bg = nt.nodes.new("ShaderNodeBackground")
+        bg.inputs["Color"].default_value = color
+        nt.links.new(bg.outputs[0], mix.inputs[i])
+    nt.links.new(path.outputs["Is Camera Ray"], mix.inputs[0])
+    nt.links.new(mix.outputs[0], out.inputs[0])
     scene.world = world
     r = scene.render
     r.resolution_x, r.resolution_y, r.resolution_percentage = req["width"], req["height"], 100
-    r.image_settings.file_format = "PNG"
-    r.filepath = os.path.abspath("render.png")
     r.engine = "CYCLES"
     scene.cycles.samples = req["samples"]
     scene.cycles.use_denoising = True
     device = use_gpu()
     scene.cycles.device = "GPU" if device else "CPU"
-    progress(0.2, "レンダリング中 (%s)" % (device or "CPU"))
-    bpy.ops.render.render(write_still=True)
+    if device:
+        # ノイズ除去を CPU で行うと、1 枚に数秒の固定費が掛かる
+        scene.cycles.denoising_use_gpu = True
+        if "OPTIX" in device:
+            scene.cycles.denoiser = "OPTIX"
+    frames = req.get("frames", 1)
+    # 全周では形が変わらないので、GPU に載せたまま使い回す
+    r.use_persistent_data = frames > 1
+    r.image_settings.file_format = "PNG" if frames == 1 else "WEBP"
+    r.image_settings.quality = 88
+    for i in range(frames):
+        progress(0.2 + 0.8 * i / frames, "レンダリング中 %d/%d (%s)" % (i + 1, frames, device or "CPU"))
+        a = yaw + 2 * math.pi * i / frames
+        d = TO_BLENDER.to_3x3() @ Vector((math.sin(a) * math.cos(pitch), math.sin(pitch), math.cos(a) * math.cos(pitch)))
+        cam.location = center + d * distance
+        look_at(cam, center)
+        # 全周では照明もカメラと一緒に回す。台の上で作品だけが回っているように見え、裏側も暗くならない
+        for light, off in lights:
+            light.location = center + (Matrix.Rotation(a - yaw, 3, "Z") @ off)
+            look_at(light, center)
+        r.filepath = os.path.abspath("render.png" if frames == 1 else "frame-%03d.webp" % i)
+        bpy.ops.render.render(write_still=True)
     return {"blender": bpy.app.version_string, "device": device or "CPU", "warnings": []}
 
 

@@ -9,15 +9,16 @@
 - 保存: 不変のリビジョン、Undo / Redo、版の切り替えと比較、改変の検出、1 つ前の保存からの復旧
 - Blender: 部品の組み合わせ・くり抜き・角の丸め、原本を元にした修正版、.blend の取り込み、Cycles での描画、複製を開く
 - SolidCraft: Blender と同じ部品の指定から厳密なソリッドを作り、原本・STEP・GLB を登録。依頼・ソリッド・メッシュの差を検証
-- MCP (24 ツール) と CLI、Claude Code・Codex 用の設定の表示
+- スマホのレビュー: 回せる 3D (WebGPU、界と同じシェーダー)、Cycles の全周画像、版の切り替え、場所へのコメント、返事の受け取り
+- MCP (27 ツール) と CLI、Claude Code・Codex 用の設定の表示
 - 品質ゲート: Architecture Guard 8 ルール、不変条件 12 件、`fast` / `full` / `e2e`、`cargo deny`
 
 ## 確かめたこと (2026-12-28、i9-9900K / 32 GB / RTX 2070 SUPER / Windows 11)
 
 | 項目 | 方法 | 結果 |
 |---|---|---|
-| 全テスト | `cargo xtask full` | 59 件合格 |
-| Blender・GPU・画面の E2E | `cargo xtask e2e` | 7 件合格 |
+| 全テスト | `cargo xtask full` | 合格 (件数は実行結果を参照) |
+| Blender・GPU・画面の E2E | `cargo xtask e2e` | 合格 |
 | 依存の脆弱性・ライセンス・取得元 | `cargo deny check` | 問題なし |
 | 実際の窓 | 起動、選択、箱の追加、版の切り替え、比較、Undo、ワイヤー、閉じて再起動 | 動作 |
 | 別プロセスの編集が開いたままの画面に出る | 画面を開いたまま CLI で Blender 生成 | 反映された |
@@ -25,7 +26,8 @@
 | Codex からの利用 | codex-cli 0.166.0-alpha.6 が一時設定で接続し、作品の作成 → Blender 生成 → 確認 | 成功 (2×1×0.5 m、検証合格) |
 | Claude Code からの利用 | 新しいセッションのモデルが、作品の作成 → 台 → Blender → 修正版 → SolidCraft → 比較と描画 → 古い世代の拒否を、界のツールだけで実行 | 7 手順すべて成功 (作品「ClaudeCode確認」)。見つかった不備は修正 |
 | SolidCraft 0.75.0 | 回転・くり抜き・丸めを含む左右非対称の部品 5 種を、同じ指定で Blender と両方で作る | 寸法 2 mm 以内・体積 0.2% 以内で一致 ([ADR 0008](adr/0008-solidcraft.md)) |
-| Codex のレビュー (PR 1) | 指摘 4 件。修正前は失敗し、修正後は合格するテストを付けた | すべて修正 |
+| Codex のレビュー | 繰り返し受け、指摘ごとに回帰テストを付けて修正 | 未解決なし |
+| スマホの画面 | PC の Chromium (WebGPU) で、回転・切り替え・線表示・場所へのコメント・返事のコピー → 界で受け取り | 成功 |
 
 ### 性能 (`kai-cli bench`、release)
 
@@ -43,6 +45,7 @@
 
 ## 確かめていないこと
 
+- **iPhone の実機**での表示と操作 (PC のブラウザを 402 × 780 にして確認)。2 本指の操作は PC では試せていない
 - ほかの GPU・PC、GPU メモリが実際に足りなくなったときの動き
 - 実物の巨大な GLB、リギングや凝った材質を持つ .blend
 - 電源断。途中の失敗は障害注入で、プロセスの消失は記録を作って確かめた
@@ -61,7 +64,7 @@
 
 ## 次の一手
 
-1. スマホからのレビューの方針を決める ([PHONE-REVIEW.md](spec/PHONE-REVIEW.md))。
+1. iPhone 18 Pro で使ってみて、返事の貼り付けが手間なら Cloudflare 経由を検討する ([PHONE-REVIEW.md](spec/PHONE-REVIEW.md))。
 2. 修正版の部品ごとの照合、テクスチャの表示。
 3. 界・Blender・SolidCraft の比較を数値で並べる仕組み。
 

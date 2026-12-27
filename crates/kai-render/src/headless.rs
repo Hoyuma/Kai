@@ -173,6 +173,10 @@ impl Headless {
 }
 
 impl PreviewRenderer for Headless {
+    fn shader(&self) -> &'static str {
+        include_str!("shader.wgsl")
+    }
+
     fn render(&self, req: &PreviewRequest) -> Result<Vec<u8>> {
         let px = self.pixels(req)?;
         let img = image::RgbaImage::from_raw(req.width, req.height, px).ok_or_else(|| gpu_error("画像の大きさが合いません"))?;

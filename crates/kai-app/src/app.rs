@@ -41,6 +41,7 @@ pub struct Open {
     pub revisions: HashMap<String, Vec<Revision>>,
     pub models: HashMap<String, Result<Arc<Model>, KaiError>>,
     pub jobs: Vec<Job>,
+    pub reviews: Vec<kai_core::review::Review>,
     pub selected: Option<String>,
     /// 動かしている途中の値。確定するまで保存しない
     pub draft: Option<(String, Transform)>,
@@ -71,6 +72,8 @@ pub struct App {
     pub new_name: Option<String>,
     pub show_open: Option<Vec<Value>>,
     pub part_form: Option<crate::panels::PartForm>,
+    /// スマホの返事を貼る窓
+    pub reply: Option<String>,
     pub tab: crate::panels::Tab,
     pub memory: (Instant, Option<u64>),
 }
@@ -91,6 +94,7 @@ impl App {
             new_name: None,
             show_open: None,
             part_form: None,
+            reply: None,
             tab: crate::panels::Tab::Jobs,
             memory: (Instant::now(), None),
         };
@@ -137,6 +141,7 @@ impl App {
                     revisions: HashMap::new(),
                     models: HashMap::new(),
                     jobs: vec![],
+                    reviews: vec![],
                     selected: None,
                     draft: None,
                     draft_name: None,
@@ -253,6 +258,7 @@ impl App {
                     }
                     open.models.insert(id, m);
                 }
+                News::Reviews(r) => open.reviews = r,
                 News::Trouble(e) => notes.push((e.message, BAD)),
             }
         }

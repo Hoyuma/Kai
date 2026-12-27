@@ -17,6 +17,7 @@ Claude Code・Codex・その他の自動化に同じ強さで適用する。**AI
 | `crates/kai-core` | Application Service (`service.rs`)、保存 (`store.rs`)、ジョブ、Blender、ツール一覧 (`tools.rs`) |
 | `crates/kai-core/worker/kai_worker.py` | Blender の中で動く唯一の Python |
 | `crates/kai-core/src/solidcraft.rs` | SolidCraft のスクリプトを組み立てる唯一の場所。使うコマンドは `COMMANDS` だけ |
+| `crates/kai-core/assets/review.html` | スマホのレビュー画面。通信しない。描画は `kai-render` の WGSL をそのまま使うので、uniform の並びを変えたら両方直す |
 | `crates/kai-render` | 独自レンダラー (wgpu・WGSL) |
 | `crates/kai-app` / `crates/kai-cli` | 画面 / CLI と MCP。処理は持たない |
 | `crates/kai-testkit` | 偽の Blender と、保存・ジョブ・ツールの結合テスト |

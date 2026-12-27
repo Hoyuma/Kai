@@ -109,7 +109,7 @@ fn call(kai: &Kai, params: &Value) -> Value {
         Ok(o) => {
             let mut content = vec![json!({"type": "text", "text": o.value.to_string()})];
             if let Some(png) = o.png {
-                content.push(json!({"type": "image", "data": base64(&png), "mimeType": "image/png"}));
+                content.push(json!({"type": "image", "data": kai_core::review::base64(&png), "mimeType": "image/png"}));
             }
             json!({"content": content, "structuredContent": o.value, "isError": false})
         }
@@ -126,26 +126,4 @@ fn ok(id: Value, result: Value) -> Value {
 }
 fn error(id: Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
-}
-
-fn base64(b: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut o = String::with_capacity(b.len().div_ceil(3) * 4);
-    for c in b.chunks(3) {
-        let n = u32::from(c[0]) << 16 | u32::from(*c.get(1).unwrap_or(&0)) << 8 | u32::from(*c.get(2).unwrap_or(&0));
-        for i in 0..4 {
-            o.push(if i <= c.len() { T[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
-        }
-    }
-    o
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn base64_vectors() {
-        for (a, b) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foobar", "Zm9vYmFy")] {
-            assert_eq!(super::base64(a.as_bytes()), b);
-        }
-    }
 }

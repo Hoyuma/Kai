@@ -10,3 +10,4 @@
 .env*
 /.mcp.json
 !/fixtures/**
+/.claude/launch.json
