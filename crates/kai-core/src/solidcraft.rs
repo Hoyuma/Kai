@@ -7,7 +7,7 @@ use crate::model::SolidMeasurement;
 use crate::process::{self, Outcome, Spec};
 use crate::{KaiError, Result};
 use glam::{DQuat, DVec3};
-use kai_geom::{Check, Material, Measurement};
+use kai_geom::{Check, Material, Model, Transform, measure};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -304,11 +304,12 @@ fn body<'a>(measured: &'a Value, name: &str) -> Option<&'a Value> {
 }
 
 /// 依頼・ソリッド・表示用メッシュの 3 つを突き合わせる。
-pub fn verify(plan: &Plan, parts: &[PartSpec], results: &[Value], mesh: &Measurement) -> (Option<SolidMeasurement>, Vec<Check>) {
+pub fn verify(plan: &Plan, parts: &[PartSpec], results: &[Value], model: &Model) -> (Option<SolidMeasurement>, Vec<Check>) {
+    let mesh = &measure(model);
     let mut checks = Vec::new();
     let last = results.last().unwrap_or(&Value::Null);
     for (p, at) in parts.iter().zip(&plan.placed) {
-        let title = format!("「{}」の寸法と位置が依頼どおり (ソリッド)", p.name);
+        let title = format!("「{}」の寸法・位置・向きが依頼どおり (ソリッド)", p.name);
         let extent = |v: &Value| -> Option<[f64; 3]> {
             let size = point(&v["bbox"]["max"])? - point(&v["bbox"]["min"])?;
             Some([size.x, size.z, size.y].map(|v| v / 1000.0))
@@ -327,11 +328,23 @@ pub fn verify(plan: &Plan, parts: &[PartSpec], results: &[Value], mesh: &Measure
         let fits = (0..3).all(|i| (raw[i] - exact(p.size[i])).abs() <= tol && outer[i] <= exact(p.size[i]) + tol);
         // 重心が、頼んだ回転と移動のとおりに動いたか
         let off = (at.rotation * before + at.translation - after).length() / 1000.0;
+        // 重心と大きさは、向きを間違えても合うことがある。表示用の形を依頼の回転と移動で戻し、置く前の寸法と比べる
+        let mut want = Transform { translation: p.location, ..Default::default() };
+        want.set_euler_deg(p.rotation_deg);
+        let Some(back) = kai_geom::measure::size_before_placing(model, &p.name, want.matrix()) else {
+            checks.push(Check::unverified("request.part", &title, "表示用の形に、この部品が見つかりません"));
+            continue;
+        };
+        let turned = (0..3).map(|i| (f64::from(back[i]) - outer[i]).abs()).fold(0.0, f64::max);
+        // 曲面を折れ線で近似する分と、原点から離れたときの f32 の丸めを見込む
+        let slack = tol
+            .max(p.size.iter().fold(0.0f64, |a, b| a.max(exact(*b))) * 1.0e-3)
+            .max(p.location.iter().fold(0.0f64, |a, b| a.max(exact(*b).abs())) * 1.0e-6);
         checks.push(Check::new(
             "request.part",
             &title,
-            fits && off <= tol && closed,
-            format!("依頼 {:?} m / 加工前 {raw:?} m / 加工後の外形 {outer:?} m / 位置の差 {off:.6} m / 閉じた立体 {closed}", p.size),
+            fits && off <= tol && turned <= slack && closed,
+            format!("依頼 {:?} m / 加工前 {raw:?} m / 加工後の外形 {outer:?} m / 位置の差 {off:.6} m / 向きを戻した寸法の差 {turned:.6} m / 閉じた立体 {closed}", p.size),
         ));
     }
     let solid = (|| {

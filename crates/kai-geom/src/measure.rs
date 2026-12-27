@@ -149,6 +149,14 @@ pub fn same_materials(a: &[Material], b: &[Material]) -> bool {
     a.iter().all(|x| b.iter().any(|y| same(x, y))) && b.iter().all(|y| a.iter().any(|x| same(x, y)))
 }
 
+/// 物体 `object` を、`placed` で置く前に戻したときの外形寸法。
+/// 頼んだ回転と移動のとおりに置かれていれば、置く前の寸法と一致する。向きの違いは、重心や全体の体積では分からない。
+pub fn size_before_placing(model: &Model, object: &str, placed: Mat4) -> Option<[f32; 3]> {
+    let back = placed.inverse();
+    let parts = model.parts.iter().filter(|p| p.object_name() == object);
+    parts.filter_map(|p| bounds_of(&p.mesh, back)).reduce(|a, b| Bounds::union(Some(a), b)).map(|b| b.size())
+}
+
 /// 同じ座標の頂点に同じ番号を振る (UV や法線で割れた頂点を位相としてつなぐ)。
 fn weld(m: &Mesh, map: &mut std::collections::HashMap<[u32; 3], u32>) -> Vec<u32> {
     map.reserve(m.positions.len());

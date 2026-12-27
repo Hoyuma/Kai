@@ -45,7 +45,10 @@ pub fn bench() -> Result<String> {
     out.push("三角形 | 物体 | 中央値 ms | 95% ms | 形状の GPU メモリ MB".into());
     for (segments, instances) in [(48, 100), (512, 4), (512, 20), (512, 40)] {
         let mesh = Primitive::Sphere { radius: 0.5, segments }.build()?;
-        let model = Model { parts: vec![Part { name: "球".into(), parent: None, mesh, material: Material::default() }], warnings: vec![] };
+        let model = Model {
+            parts: vec![Part { name: "球".into(), parent: None, object: None, mesh, material: Material::default() }],
+            warnings: vec![],
+        };
         let (s, ms) = h.benchmark(&model, instances, [1920, 1080], 120)?;
         out.push(format!(
             "{} | {instances} | {:.2} | {:.2} | {:.1}",
@@ -56,7 +59,10 @@ pub fn bench() -> Result<String> {
         ));
     }
     let mesh = Primitive::Sphere { radius: 0.5, segments: 512 }.build()?;
-    let model = Model { parts: vec![Part { name: "球".into(), parent: None, mesh, material: Material::default() }], warnings: vec![] };
+    let model = Model {
+        parts: vec![Part { name: "球".into(), parent: None, object: None, mesh, material: Material::default() }],
+        warnings: vec![],
+    };
     let t = std::time::Instant::now();
     let m = measure(&model);
     out.push(format!("計測と検証: 三角形 {} を {:.1} ms (CPU 1 スレッド)", m.triangles, t.elapsed().as_secs_f64() * 1000.0));

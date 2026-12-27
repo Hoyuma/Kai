@@ -570,7 +570,7 @@ impl Kai {
         let same = same_measurement(&now, &rev.measurement);
         Ok(json!({
             "revision": rev,
-            "parts": model.parts.iter().take(500).map(|p| json!({"name": p.name, "parent": p.parent, "triangles": p.mesh.triangle_count(), "material": p.material.name})).collect::<Vec<_>>(),
+            "parts": model.parts.iter().take(500).map(|p| json!({"name": p.name, "object": p.object_name(), "parent": p.parent, "triangles": p.mesh.triangle_count(), "material": p.material.name})).collect::<Vec<_>>(),
             "remeasured": now,
             "matches_record": same,
         }))
@@ -1012,7 +1012,7 @@ impl Kai {
         owner.progress(Some(0.9), "検証して登録しています");
         let model =
             glb::read(&std::fs::read(dir.join("display.glb")).map_err(|_| KaiError::new("engine_failed", "表示用の GLB がありません"))?)?;
-        let (solid, checks) = solidcraft::verify(&plan, &p.parts, &results, &measure(&model));
+        let (solid, checks) = solidcraft::verify(&plan, &p.parts, &results, &model);
         let files = [(FileRole::Source, "source.sc"), (FileRole::Solid, "solid.step"), (FileRole::Display, "display.glb")];
         let made = self.register(
             store,
@@ -1077,7 +1077,7 @@ impl Kai {
         let (asset_id, name, note, prompt, original) = if job.kind == "generate" {
             let p: GenerateParams = from_params(&job.params)?;
             for part in &p.parts {
-                let title = format!("「{}」の寸法と位置が依頼どおり", part.name);
+                let title = format!("「{}」の寸法・位置・向きが依頼どおり", part.name);
                 let id = "request.part";
                 let Some(r) = report.parts.iter().find(|r| r.requested == part.name) else {
                     checks.push(Check::unverified(id, &title, "Blender から部品の計測が届いていません"));
@@ -1088,11 +1088,23 @@ impl Kai {
                 let place = moved <= tol.max(part.location.iter().fold(0.0f32, |a, b| a.max(b.abs())) * 1.0e-5);
                 // 丸めやくり抜きで外形が小さくなるのは正しい (円錐の縁など)。依頼の寸法は加工前の形で確かめ、加工後は大きくならないことを見る
                 let fits = (0..3).all(|i| (r.size[i] - part.size[i]).abs() <= tol && r.outer[i] <= part.size[i] + tol);
+                let mut want = Transform { translation: part.location, ..Default::default() };
+                want.set_euler_deg(part.rotation_deg);
+                let Some(back) = kai_geom::measure::size_before_placing(&model, &r.object, want.matrix()) else {
+                    checks.push(Check::unverified(id, &title, "表示用の形に、この部品が見つかりません"));
+                    continue;
+                };
+                // 頼んだ向きで置かれていなければ、元に戻した寸法が合わない
+                let turned = (0..3).map(|i| (back[i] - r.outer[i]).abs()).fold(0.0, f32::max);
+                let slack = tol.max(part.location.iter().fold(0.0f32, |a, b| a.max(b.abs())) * 1.0e-5);
                 checks.push(Check::new(
                     id,
                     &title,
-                    place && fits,
-                    format!("依頼 {:?} m / 加工前 {:?} m / 加工後の外形 {:?} m / 位置の差 {moved:.6} m", part.size, r.size, r.outer),
+                    place && fits && turned <= slack,
+                    format!(
+                        "依頼 {:?} m / 加工前 {:?} m / 加工後の外形 {:?} m / 位置の差 {moved:.6} m / 向きを戻した寸法の差 {turned:.6} m",
+                        part.size, r.size, r.outer
+                    ),
                 ));
             }
             if !p.edits.is_empty() {

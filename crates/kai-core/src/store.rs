@@ -320,7 +320,13 @@ impl Store {
 pub fn build_recipe(r: &Recipe) -> Result<Model> {
     r.material.check()?;
     Ok(Model {
-        parts: vec![Part { name: r.primitive.label().into(), parent: None, mesh: r.primitive.build()?, material: r.material.clone() }],
+        parts: vec![Part {
+            name: r.primitive.label().into(),
+            parent: None,
+            object: None,
+            mesh: r.primitive.build()?,
+            material: r.material.clone(),
+        }],
         warnings: vec![],
     })
 }

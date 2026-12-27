@@ -61,17 +61,20 @@ fn main() {
         parts: vec![Part {
             name: "p".into(),
             parent: None,
+            object: None,
             mesh: Primitive::Box { size }.build().unwrap(),
             material: serde_json::from_value(part["material"].clone()).unwrap_or(Material::default()),
         }],
         warnings: vec![],
     };
-    let r = measure(&m);
-    fs::write(
-        "display.glb",
-        glb::write(&[glb::ExportNode { name: "p".into(), parent: None, transform: Transform::default(), model: Some(&m) }]).unwrap(),
-    )
-    .unwrap();
+    let mut placed = Transform { translation: serde_json::from_value(part["location"].clone()).unwrap_or_default(), ..Default::default() };
+    // 寸法と位置は正しいまま、向きだけを間違える
+    if part["name"] != "unturned" {
+        placed.set_euler_deg(serde_json::from_value(part["rotation_deg"].clone()).unwrap_or_default());
+    }
+    let bytes = glb::write(&[glb::ExportNode { name: "p".into(), parent: None, transform: placed, model: Some(&m) }]).unwrap();
+    let r = measure(&glb::read(&bytes).unwrap());
+    fs::write("display.glb", bytes).unwrap();
     if req["save_source"] == true {
         fs::write("source.blend", b"BLENDER fake").unwrap();
     }
@@ -80,7 +83,7 @@ fn main() {
     let parts = if part.is_null() {
         json!([])
     } else {
-        json!([{"requested": part["name"], "size": size, "outer": size, "location": part["location"]}])
+        json!([{"requested": part["name"], "object": "p", "size": size, "outer": size, "location": part["location"]}])
     };
     let _ = asked;
     fs::write("report.json", json!({"ok": true, "measured": measured, "parts": parts, "warnings": []}).to_string()).unwrap();
@@ -101,6 +104,7 @@ fn solid() {
         parts: vec![Part {
             name: name.into(),
             parent: None,
+            object: None,
             mesh: Primitive::Box { size }.build().unwrap(),
             material: Material::default(),
         }],
@@ -133,7 +137,7 @@ fn solid() {
     let moved = [at[0], at[2], -at[1]].map(|v: f64| (v / 1000.0) as f32);
     let translation = if ["misplaced", "mesh-at-origin"].contains(&name) { [0.0; 3] } else { moved };
     let transform = Transform { translation, ..Default::default() };
-    let node = glb::ExportNode { name: "p".into(), parent: None, transform, model: Some(&m) };
+    let node = glb::ExportNode { name: name.into(), parent: None, transform, model: Some(&m) };
     fs::write("display.glb", glb::write(&[node]).unwrap()).unwrap();
     fs::write("result.json", json!(results).to_string()).unwrap();
 }

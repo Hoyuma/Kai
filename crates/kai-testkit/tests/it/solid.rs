@@ -47,6 +47,20 @@ fn a_solid_that_differs_from_the_request_or_the_mesh_fails_verification() {
     }
 }
 
+// Integrity: INV-008
+#[test]
+fn a_solid_with_the_wrong_orientation_fails_verification() {
+    let b = bench();
+    // 偽の CAD は回転を無視する。寸法・重心・体積・メッシュとの一致は、すべて正しく見える
+    let mut part = cube("板");
+    part["rotation_deg"] = json!([0, 90, 0]);
+    let j = b.kai.generate_solid(&b.store, params(part), JobOptions::default()).unwrap();
+    let r = b.kai.wait_job(&b.store, &j.id, Duration::from_secs(20)).unwrap().result.unwrap();
+    let failed: Vec<&str> =
+        r["checks"].as_array().unwrap().iter().filter(|c| c["status"] != "pass").map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(failed, ["request.part"], "{}", r["checks"]);
+}
+
 // Integrity: INV-007
 #[test]
 fn a_missing_or_failing_cad_leaves_the_project_usable() {
