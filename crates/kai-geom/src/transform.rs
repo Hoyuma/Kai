@@ -32,8 +32,7 @@ impl Transform {
     }
 
     pub fn set_euler_deg(&mut self, d: [f32; 3]) {
-        self.rotation =
-            Quat::from_euler(EulerRot::XYZ, d[0].to_radians(), d[1].to_radians(), d[2].to_radians()).normalize().to_array();
+        self.rotation = Quat::from_euler(EulerRot::XYZ, d[0].to_radians(), d[1].to_radians(), d[2].to_radians()).normalize().to_array();
     }
 
     pub fn check(&self) -> Result<(), GeomError> {

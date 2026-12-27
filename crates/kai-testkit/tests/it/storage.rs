@@ -36,7 +36,17 @@ fn tree(root: &Path) -> BTreeMap<String, String> {
 fn revisions_survive_restart_and_can_be_switched() {
     let b = bench();
     let one = add(&b.kai, &b.store, 2.0);
-    let two = b.kai.revise_primitive(&b.store, &Edit { base_generation: Some(one.generation), ..Default::default() }, &one.asset_id, recipe(3.0), "幅を広げる", Some("もっと広く".into())).unwrap();
+    let two = b
+        .kai
+        .revise_primitive(
+            &b.store,
+            &Edit { base_generation: Some(one.generation), ..Default::default() },
+            &one.asset_id,
+            recipe(3.0),
+            "幅を広げる",
+            Some("もっと広く".into()),
+        )
+        .unwrap();
     let before = b.kai.inspect_scene(&b.store).unwrap();
     // 別のプロセスで開いたのと同じ状態から読み直す
     let kai = Kai::new(b.dir.path().join("ws"), "ui");
@@ -60,7 +70,8 @@ fn a_failure_at_any_step_leaves_the_project_intact() {
         let glb = b.kai.export_scene(&b.store, "a.glb").unwrap()["path"].as_str().unwrap().to_string();
         let before = b.store.load().unwrap();
         let files = tree(b.store.root());
-        let broken = b.store.clone().with_fault(Arc::new(move |p| if p == point { Err(std::io::Error::other("注入した障害")) } else { Ok(()) }));
+        let broken =
+            b.store.clone().with_fault(Arc::new(move |p| if p == point { Err(std::io::Error::other("注入した障害")) } else { Ok(()) }));
         let p = ImportParams { path: glb, name: None, asset_id: Some(one.asset_id.clone()), prompt: None, note: None };
         assert!(b.kai.import(&broken, &Edit::default(), p.clone(), JobOptions::default()).is_err(), "{point}");
         let s = Store::open(b.store.root()).unwrap();
@@ -207,7 +218,24 @@ fn paths_outside_the_project_are_refused() {
     let secret = b.dir.path().join("secret.glb");
     std::fs::write(&secret, b"glTF").unwrap();
     let abs = secret.to_string_lossy().into_owned();
-    for p in ["../secret.glb", "..\\..\\secret.glb", "imports/../../secret.glb", "/secret.glb", "C:/Windows/win.ini", "C:secret", "\\\\server\\share\\x.glb", "\\\\?\\C:\\x", "imports/a.glb:stream", "imports/NUL", "imports/com1.glb", "imports/x. ", "", "imports//x", "./x", &abs] {
+    for p in [
+        "../secret.glb",
+        "..\\..\\secret.glb",
+        "imports/../../secret.glb",
+        "/secret.glb",
+        "C:/Windows/win.ini",
+        "C:secret",
+        "\\\\server\\share\\x.glb",
+        "\\\\?\\C:\\x",
+        "imports/a.glb:stream",
+        "imports/NUL",
+        "imports/com1.glb",
+        "imports/x. ",
+        "",
+        "imports//x",
+        "./x",
+        &abs,
+    ] {
         assert_eq!(b.store.path(p).unwrap_err().code, "path_denied", "{p}");
         let q = ImportParams { path: p.into(), name: None, asset_id: None, prompt: None, note: None };
         assert!(b.kai.import(&b.store, &Edit::default(), q, JobOptions::default()).is_err(), "{p}");

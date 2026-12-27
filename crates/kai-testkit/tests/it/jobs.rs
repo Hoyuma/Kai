@@ -8,8 +8,20 @@ use kai_core::{Edit, KaiError, Store};
 use std::time::Duration;
 
 fn params(name: &str, asset: Option<String>) -> GenerateParams {
-    let part = PartSpec { name: name.into(), shape: Shape::Box, size: [4.0, 1.5, 2.0], location: [0.0; 3], rotation_deg: [0.0; 3], segments: 32, bevel: None, cuts: vec![], material: Material::default() };
-    GenerateParams { name: Some("車".into()), asset_id: asset, edits: vec![], parts: vec![part], prompt: Some("赤い車".into()), note: None }
+    let part = PartSpec {
+        name: name.into(),
+        shape: Shape::Box,
+        size: [4.0, 1.5, 2.0],
+        location: [0.0; 3],
+        rotation_deg: [0.0; 3],
+        segments: 32,
+        bevel: None,
+        cuts: vec![],
+        material: Material::default(),
+    };
+    GenerateParams {
+        name: Some("車".into()), asset_id: asset, edits: vec![], parts: vec![part], prompt: Some("赤い車".into()), note: None
+    }
 }
 
 fn start(b: &Bench, name: &str) -> Job {
@@ -33,7 +45,10 @@ fn a_successful_job_registers_original_display_and_provenance() {
     let j = done(&b, &start(&b, "車体"));
     assert_eq!(j.status, JobStatus::Succeeded, "{j:?}");
     let r = rev(&b, &j);
-    assert_eq!((r.status, r.provenance.engine.as_str(), r.provenance.prompt.as_deref(), r.provenance.job_id.as_ref()), (CheckStatus::Pass, "blender", Some("赤い車"), Some(&j.id)));
+    assert_eq!(
+        (r.status, r.provenance.engine.as_str(), r.provenance.prompt.as_deref(), r.provenance.job_id.as_ref()),
+        (CheckStatus::Pass, "blender", Some("赤い車"), Some(&j.id))
+    );
     assert!(b.store.revision_file(&r, FileRole::Source).is_ok() && b.store.revision_file(&r, FileRole::Display).is_ok());
     assert_eq!(b.store.load().unwrap().state.nodes.len(), 1);
     // 子プロセスに利用者の環境を渡していない
@@ -49,7 +64,9 @@ fn a_successful_job_registers_original_display_and_provenance() {
 fn failures_are_explained_and_leave_the_project_usable() {
     let b = bench();
     let before = b.store.load().unwrap();
-    for (name, code) in [("crash", "engine_failed"), ("error", "engine_failed"), ("silent", "engine_failed"), ("broken-glb", "invalid_file")] {
+    for (name, code) in
+        [("crash", "engine_failed"), ("error", "engine_failed"), ("silent", "engine_failed"), ("broken-glb", "invalid_file")]
+    {
         let j = done(&b, &start(&b, name));
         assert_eq!((j.status, j.error.as_ref().unwrap().code.as_str()), (JobStatus::Failed, code), "{name}");
         assert!(j.result.is_none());
@@ -123,8 +140,16 @@ fn a_late_ai_result_does_not_replace_a_newer_human_edit() {
     // 実行中に、人が別の修正版を先に採用する
     let glb = std::fs::read(b.store.revision_file(&rev(&b, &first), FileRole::Display).unwrap()).unwrap();
     std::fs::write(b.store.root().join("imports/human.glb"), glb).unwrap();
-    let p = kai_core::service::ImportParams { path: "imports/human.glb".into(), name: None, asset_id: Some(asset.clone()), prompt: None, note: Some("人の修正".into()) };
-    let kai_core::service::Imported::Done(human) = b.kai.import(&b.store, &Edit::default(), p, JobOptions::default()).unwrap() else { panic!() };
+    let p = kai_core::service::ImportParams {
+        path: "imports/human.glb".into(),
+        name: None,
+        asset_id: Some(asset.clone()),
+        prompt: None,
+        note: Some("人の修正".into()),
+    };
+    let kai_core::service::Imported::Done(human) = b.kai.import(&b.store, &Edit::default(), p, JobOptions::default()).unwrap() else {
+        panic!()
+    };
     let slow = done(&b, &slow);
     assert_eq!(slow.status, JobStatus::Succeeded);
     assert_eq!(slow.result.as_ref().unwrap()["activated"], false);

@@ -2,7 +2,10 @@ use glam::{Mat4, Vec3};
 use kai_geom::*;
 
 fn model(p: Primitive) -> Model {
-    Model { parts: vec![Part { name: "p".into(), parent: None, mesh: p.build().unwrap(), material: Material::default() }], warnings: vec![] }
+    Model {
+        parts: vec![Part { name: "p".into(), parent: None, mesh: p.build().unwrap(), material: Material::default() }],
+        warnings: vec![],
+    }
 }
 
 // Integrity: INV-005
@@ -39,7 +42,11 @@ fn area_and_volume_match_theory() {
 
 #[test]
 fn normals_point_outward_and_agree_with_winding() {
-    for p in [Primitive::Box { size: [1.0; 3] }, Primitive::Sphere { radius: 1.0, segments: 16 }, Primitive::Cylinder { radius: 1.0, height: 1.0, segments: 16 }] {
+    for p in [
+        Primitive::Box { size: [1.0; 3] },
+        Primitive::Sphere { radius: 1.0, segments: 16 },
+        Primitive::Cylinder { radius: 1.0, height: 1.0, segments: 16 },
+    ] {
         let m = p.build().unwrap();
         for t in m.indices.chunks_exact(3) {
             let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));

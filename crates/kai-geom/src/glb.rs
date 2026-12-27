@@ -95,8 +95,7 @@ fn read_inner(bytes: &[u8]) -> Result<Model, GeomError> {
 
     let mut parts = Vec::new();
     let (mut verts, mut tris, mut visited) = (0usize, 0usize, 0usize);
-    let mut stack: Vec<(gltf::Node, Mat4, Option<String>, usize)> =
-        scene.nodes().map(|n| (n, Mat4::IDENTITY, None, 0)).collect();
+    let mut stack: Vec<(gltf::Node, Mat4, Option<String>, usize)> = scene.nodes().map(|n| (n, Mat4::IDENTITY, None, 0)).collect();
     stack.reverse();
     while let Some((node, parent, parent_name, depth)) = stack.pop() {
         visited += 1;
@@ -215,10 +214,19 @@ pub fn write(nodes: &[ExportNode]) -> Result<Vec<u8>, GeomError> {
                 let b = crate::measure::bounds_of(m, Mat4::IDENTITY).ok_or_else(|| bad("空の形状は書き出せません"))?;
                 let f3 = |d: &[[f32; 3]]| d.iter().flatten().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
                 let n = m.positions.len();
-                let pos = push(f3(&m.positions), 34962, json!({"componentType": 5126, "count": n, "type": "VEC3", "min": b.min, "max": b.max}));
+                let pos =
+                    push(f3(&m.positions), 34962, json!({"componentType": 5126, "count": n, "type": "VEC3", "min": b.min, "max": b.max}));
                 let nor = push(f3(&m.normals), 34962, json!({"componentType": 5126, "count": n, "type": "VEC3"}));
-                let uv = push(m.uvs.iter().flatten().flat_map(|v| v.to_le_bytes()).collect(), 34962, json!({"componentType": 5126, "count": n, "type": "VEC2"}));
-                let idx = push(m.indices.iter().flat_map(|v| v.to_le_bytes()).collect(), 34963, json!({"componentType": 5125, "count": m.indices.len(), "type": "SCALAR"}));
+                let uv = push(
+                    m.uvs.iter().flatten().flat_map(|v| v.to_le_bytes()).collect(),
+                    34962,
+                    json!({"componentType": 5126, "count": n, "type": "VEC2"}),
+                );
+                let idx = push(
+                    m.indices.iter().flat_map(|v| v.to_le_bytes()).collect(),
+                    34963,
+                    json!({"componentType": 5125, "count": m.indices.len(), "type": "SCALAR"}),
+                );
                 let mat = json!({"name": p.material.name, "doubleSided": p.material.double_sided,
                     "emissiveFactor": p.material.emissive.map(|v| v.min(1.0)),
                     "pbrMetallicRoughness": {"baseColorFactor": p.material.base_color, "metallicFactor": p.material.metallic, "roughnessFactor": p.material.roughness}});
@@ -226,7 +234,9 @@ pub fn write(nodes: &[ExportNode]) -> Result<Vec<u8>, GeomError> {
                     materials.push(mat);
                     materials.len() - 1
                 });
-                prims.push(json!({"attributes": {"POSITION": pos, "NORMAL": nor, "TEXCOORD_0": uv}, "indices": idx, "material": mi, "mode": 4}));
+                prims.push(
+                    json!({"attributes": {"POSITION": pos, "NORMAL": nor, "TEXCOORD_0": uv}, "indices": idx, "material": mi, "mode": 4}),
+                );
             }
             meshes.push(json!({"name": n.name, "primitives": prims}));
             v["mesh"] = json!(meshes.len() - 1);

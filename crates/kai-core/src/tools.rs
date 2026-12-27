@@ -88,34 +88,71 @@ pub fn all() -> Vec<Tool> {
     let cut = obj(&["shape", "size"], with(shape.clone(), with(part_common.clone(), json!({"location": vec3("部品の中心からの位置 m")}))));
     let part = obj(
         &["name", "shape", "size"],
-        with(with(shape, part_common), with(bevel.clone(), json!({"name": s("部品の名前。重複不可"), "cuts": {"type": "array", "items": cut, "description": "くり抜く形"}, "material": material()}))),
+        with(
+            with(shape, part_common),
+            with(
+                bevel.clone(),
+                json!({"name": s("部品の名前。重複不可"), "cuts": {"type": "array", "items": cut, "description": "くり抜く形"}, "material": material()}),
+            ),
+        ),
     );
     let edit = obj(
         &["object"],
-        with(bevel, json!({"object": s("直す部品の名前 (revision_inspect の parts で確認)"), "delete": {"type": "boolean"}, "size": vec3("新しい外形 m"), "location": vec3("新しい位置 m"), "rotation_deg": vec3("度"), "material": material()})),
+        with(
+            bevel,
+            json!({"object": s("直す部品の名前 (revision_inspect の parts で確認)"), "delete": {"type": "boolean"}, "size": vec3("新しい外形 m"), "location": vec3("新しい位置 m"), "rotation_deg": vec3("度"), "material": material()}),
+        ),
     );
     vec![
-        t("project_create", false, "界のプロジェクトを新しく作る", obj(&["project"], json!({"project": s("80 文字以内の名前")})), |k, v| {
-            let a: ProjectArg = args(v)?;
-            Ok(k.inspect_scene(&k.create_project(&a.project)?)?.into())
+        t(
+            "project_create",
+            false,
+            "界のプロジェクトを新しく作る",
+            obj(&["project"], json!({"project": s("80 文字以内の名前")})),
+            |k, v| {
+                let a: ProjectArg = args(v)?;
+                Ok(k.inspect_scene(&k.create_project(&a.project)?)?.into())
+            },
+        ),
+        t("project_list", true, "プロジェクトの一覧", obj(&[], json!({})), |k, _| {
+            Ok(json!({"projects": k.list_projects()?}).into())
         }),
-        t("project_list", true, "プロジェクトの一覧", obj(&[], json!({})), |k, _| Ok(json!({"projects": k.list_projects()?}).into())),
-        t("scene_inspect", true, "シーンの階層・位置・寸法・使っているリビジョンと、編集に必要な generation を返す", obj(&["project"], project()), |k, v| {
-            let a: ProjectArg = args(v)?;
-            Ok(k.inspect_scene(&k.open_project(&a.project)?)?.into())
-        }),
+        t(
+            "scene_inspect",
+            true,
+            "シーンの階層・位置・寸法・使っているリビジョンと、編集に必要な generation を返す",
+            obj(&["project"], project()),
+            |k, v| {
+                let a: ProjectArg = args(v)?;
+                Ok(k.inspect_scene(&k.open_project(&a.project)?)?.into())
+            },
+        ),
         t(
             "mesh_create_primitive",
             false,
             "界のエンジンで基本形状を作ってシーンに置く",
-            obj(&["project", "name", "primitive"], with(with(project(), request()), json!({"name": s("モデルの名前"), "primitive": primitive(), "material": material(), "location": vec3("m"), "rotation_deg": vec3("度"), "scale": vec3("拡大率"), "note": s("変更の説明"), "prompt": s("人の依頼文。履歴に残る")}))),
+            obj(
+                &["project", "name", "primitive"],
+                with(
+                    with(project(), request()),
+                    json!({"name": s("モデルの名前"), "primitive": primitive(), "material": material(), "location": vec3("m"), "rotation_deg": vec3("度"), "scale": vec3("拡大率"), "note": s("変更の説明"), "prompt": s("人の依頼文。履歴に残る")}),
+                ),
+            ),
             |k, v| {
                 let payload = v.to_string();
                 let a: CreateArg = args(v)?;
                 let store = k.open_project(&a.project)?;
                 let edit = k.edit_with(&format!("{}を追加", a.name), None, a.request_id, payload);
                 let t = patch_transform(Transform::default(), a.location, a.rotation_deg, a.scale);
-                let made = k.create_primitive(&store, &edit, &a.name, Recipe { primitive: a.primitive, material: a.material }, t, a.note.as_deref().unwrap_or("基本形状を作成"), a.prompt)?;
+                let made = k.create_primitive(
+                    &store,
+                    &edit,
+                    &a.name,
+                    Recipe { primitive: a.primitive, material: a.material },
+                    t,
+                    a.note.as_deref().unwrap_or("基本形状を作成"),
+                    a.prompt,
+                )?;
                 created(&store, made)
             },
         ),
@@ -123,7 +160,13 @@ pub fn all() -> Vec<Tool> {
             "mesh_revise_primitive",
             false,
             "界の基本形状の寸法・材質を変えた新しいリビジョンを作る。元の版は残る",
-            obj(&["project", "asset_id", "primitive", "base_generation"], with(with(project(), with(request(), base())), json!({"asset_id": s("モデルの ID"), "primitive": primitive(), "material": material(), "note": s("変更の説明"), "prompt": s("人の依頼文")}))),
+            obj(
+                &["project", "asset_id", "primitive", "base_generation"],
+                with(
+                    with(project(), with(request(), base())),
+                    json!({"asset_id": s("モデルの ID"), "primitive": primitive(), "material": material(), "note": s("変更の説明"), "prompt": s("人の依頼文")}),
+                ),
+            ),
             |k, v| {
                 let payload = v.to_string();
                 let a: ReviseArg = args(v)?;
@@ -132,7 +175,14 @@ pub fn all() -> Vec<Tool> {
                 let current = store.revision(&find_asset(&snap.state, &a.asset_id)?.current)?;
                 let material = a.material.or(current.recipe.map(|r| r.material)).unwrap_or_default();
                 let edit = k.edit_with("寸法・材質を変更", Some(a.base_generation), a.request_id, payload);
-                let made = k.revise_primitive(&store, &edit, &a.asset_id, Recipe { primitive: a.primitive, material }, a.note.as_deref().unwrap_or("寸法・材質を変更"), a.prompt)?;
+                let made = k.revise_primitive(
+                    &store,
+                    &edit,
+                    &a.asset_id,
+                    Recipe { primitive: a.primitive, material },
+                    a.note.as_deref().unwrap_or("寸法・材質を変更"),
+                    a.prompt,
+                )?;
                 created(&store, made)
             },
         ),
@@ -140,9 +190,15 @@ pub fn all() -> Vec<Tool> {
             "node_update",
             false,
             "シーンに置いたモデルの位置・回転・拡大・材質・表示・親・キーフレームを変える。指定した項目だけが変わる",
-            obj(&["project", "node_id", "base_generation"], with(with(project(), with(request(), base())), json!({"node_id": s(""), "name": s(""), "location": vec3("m"), "rotation_deg": vec3("度"), "scale": vec3("拡大率"),
+            obj(
+                &["project", "node_id", "base_generation"],
+                with(
+                    with(project(), with(request(), base())),
+                    json!({"node_id": s(""), "name": s(""), "location": vec3("m"), "rotation_deg": vec3("度"), "scale": vec3("拡大率"),
                 "material": material(), "clear_material": {"type": "boolean", "description": "材質の差し替えをやめる"}, "visible": {"type": "boolean"}, "parent": s("親のノード ID"), "clear_parent": {"type": "boolean"},
-                "keyframes": {"type": "array", "maxItems": 10000, "description": "全体を置き換える。空なら動きを消す", "items": obj(&["time", "location"], json!({"time": {"type": "number", "description": "秒"}, "location": vec3("m"), "rotation_deg": vec3("度"), "scale": vec3("拡大率")}))}}))),
+                "keyframes": {"type": "array", "maxItems": 10000, "description": "全体を置き換える。空なら動きを消す", "items": obj(&["time", "location"], json!({"time": {"type": "number", "description": "秒"}, "location": vec3("m"), "rotation_deg": vec3("度"), "scale": vec3("拡大率")}))}}),
+                ),
+            ),
             |k, v| {
                 let payload = v.to_string();
                 let a: NodeArg = args(v)?;
@@ -156,7 +212,14 @@ pub fn all() -> Vec<Tool> {
                     material: if a.clear_material { Some(None) } else { a.material.map(Some) },
                     visible: a.visible,
                     parent: if a.clear_parent { Some(None) } else { a.parent.map(Some) },
-                    keyframes: a.keyframes.map(|ks| ks.into_iter().map(|f| Keyframe { time: f.time, transform: patch_transform(node.transform, Some(f.location), f.rotation_deg, f.scale) }).collect()),
+                    keyframes: a.keyframes.map(|ks| {
+                        ks.into_iter()
+                            .map(|f| Keyframe {
+                                time: f.time,
+                                transform: patch_transform(node.transform, Some(f.location), f.rotation_deg, f.scale),
+                            })
+                            .collect()
+                    }),
                 };
                 let edit = k.edit_with(&format!("{}を変更", node.name), Some(a.base_generation), a.request_id, payload);
                 let g = k.update_node(&store, &edit, &a.node_id, patch)?;
@@ -179,15 +242,27 @@ pub fn all() -> Vec<Tool> {
             let a: BaseArg = args(v)?;
             Ok(json!({"generation": k.undo(&k.open_project(&a.project)?, Some(a.base_generation))?}).into())
         }),
-        t("scene_redo", false, "取り消した編集をやり直す", obj(&["project", "base_generation"], with(project(), base())), |k, v| {
-            let a: BaseArg = args(v)?;
-            Ok(json!({"generation": k.redo(&k.open_project(&a.project)?, Some(a.base_generation))?}).into())
-        }),
+        t(
+            "scene_redo",
+            false,
+            "取り消した編集をやり直す",
+            obj(&["project", "base_generation"], with(project(), base())),
+            |k, v| {
+                let a: BaseArg = args(v)?;
+                Ok(json!({"generation": k.redo(&k.open_project(&a.project)?, Some(a.base_generation))?}).into())
+            },
+        ),
         t(
             "asset_import",
             false,
             "プロジェクトの中 (ふつうは imports/) に置いた .glb / .blend を取り込む。プロジェクトの外は読めない。.blend は埋め込みスクリプトを実行せずに Blender で変換するジョブになる",
-            obj(&["project", "path"], with(with(project(), with(request(), wait())), json!({"path": s("例: imports/car.glb"), "name": s(""), "asset_id": s("指定すると、そのモデルの新しいリビジョンになる"), "note": s(""), "prompt": s("制作時の依頼文")}))),
+            obj(
+                &["project", "path"],
+                with(
+                    with(project(), with(request(), wait())),
+                    json!({"path": s("例: imports/car.glb"), "name": s(""), "asset_id": s("指定すると、そのモデルの新しいリビジョンになる"), "note": s(""), "prompt": s("制作時の依頼文")}),
+                ),
+            ),
             |k, mut v| {
                 let (wait, request_id) = take_job(&mut v)?;
                 let payload = v.to_string();
@@ -204,7 +279,13 @@ pub fn all() -> Vec<Tool> {
             "asset_export",
             false,
             "exports/ へ書き出す。同じ名前があれば上書きせず失敗する。revision_id が無ければシーン全体の GLB",
-            obj(&["project", "file"], with(project(), json!({"file": s("例: car.glb"), "revision_id": s(""), "role": {"enum": ["display", "source", "solid"], "description": "display = GLB、source = .blend などの原本"}}))),
+            obj(
+                &["project", "file"],
+                with(
+                    project(),
+                    json!({"file": s("例: car.glb"), "revision_id": s(""), "role": {"enum": ["display", "source", "solid"], "description": "display = GLB、source = .blend などの原本"}}),
+                ),
+            ),
             |k, v| {
                 let a: ExportArg = args(v)?;
                 let store = k.open_project(&a.project)?;
@@ -215,12 +296,20 @@ pub fn all() -> Vec<Tool> {
                 .into())
             },
         ),
-        t("engine_list", true, "使えるエンジンと、それぞれの版・対応機能", obj(&[], json!({})), |k, _| Ok(json!({"engines": k.engines()}).into())),
+        t("engine_list", true, "使えるエンジンと、それぞれの版・対応機能", obj(&[], json!({})), |k, _| {
+            Ok(json!({"engines": k.engines()}).into())
+        }),
         t(
             "blender_generate",
             false,
             "Blender を起動して部品を組み合わせたモデルを作り、原本 (.blend) と表示用 (GLB) を界に登録するジョブ。asset_id と edits を渡すと、元を残したまま既存モデルの修正版を作る。wait_seconds で完了を待つか、job_status で確認する",
-            obj(&["project"], with(with(project(), with(request(), wait())), json!({"name": s("新しいモデルの名前"), "asset_id": s("修正版を作るモデルの ID"), "parts": {"type": "array", "maxItems": 500, "items": part}, "edits": {"type": "array", "maxItems": 500, "items": edit}, "note": s("変更の説明"), "prompt": s("人の依頼文。履歴に残る")}))),
+            obj(
+                &["project"],
+                with(
+                    with(project(), with(request(), wait())),
+                    json!({"name": s("新しいモデルの名前"), "asset_id": s("修正版を作るモデルの ID"), "parts": {"type": "array", "maxItems": 500, "items": part}, "edits": {"type": "array", "maxItems": 500, "items": edit}, "note": s("変更の説明"), "prompt": s("人の依頼文。履歴に残る")}),
+                ),
+            ),
             |k, mut v| {
                 let (wait, request_id) = take_job(&mut v)?;
                 let store = take_project(k, &mut v)?;
@@ -232,7 +321,13 @@ pub fn all() -> Vec<Tool> {
             "blender_render",
             false,
             "リビジョンを Blender の Cycles で描くジョブ。画像は derived/ に置く",
-            obj(&["project", "revision_id"], with(with(project(), with(request(), wait())), json!({"revision_id": s(""), "width": int("px", 64, 4096), "height": int("px", 64, 4096), "samples": int("", 1, 1024), "yaw_deg": {"type": "number"}, "pitch_deg": {"type": "number"}}))),
+            obj(
+                &["project", "revision_id"],
+                with(
+                    with(project(), with(request(), wait())),
+                    json!({"revision_id": s(""), "width": int("px", 64, 4096), "height": int("px", 64, 4096), "samples": int("", 1, 1024), "yaw_deg": {"type": "number"}, "pitch_deg": {"type": "number"}}),
+                ),
+            ),
             |k, mut v| {
                 let (wait, request_id) = take_job(&mut v)?;
                 let store = take_project(k, &mut v)?;
@@ -240,15 +335,27 @@ pub fn all() -> Vec<Tool> {
                 Ok(json!(k.wait_job(&store, &j.id, wait)?).into())
             },
         ),
-        t("blender_open", false, "原本の複製を Blender の画面で開く。人が画面で直したいときに使う", obj(&["project", "revision_id"], with(project(), json!({"revision_id": s("")}))), |k, v| {
-            let a: RevArg = args(v)?;
-            Ok(k.open_in_blender(&k.open_project(&a.project)?, &a.revision_id)?.into())
-        }),
+        t(
+            "blender_open",
+            false,
+            "原本の複製を Blender の画面で開く。人が画面で直したいときに使う",
+            obj(&["project", "revision_id"], with(project(), json!({"revision_id": s("")}))),
+            |k, v| {
+                let a: RevArg = args(v)?;
+                Ok(k.open_in_blender(&k.open_project(&a.project)?, &a.revision_id)?.into())
+            },
+        ),
         t(
             "job_status",
             true,
             "ジョブの状態・進み具合・結果・失敗の理由。job_id が無ければ新しい順の一覧",
-            obj(&["project"], with(with(project(), wait()), json!({"job_id": s(""), "include_log": {"type": "boolean", "description": "エンジンのログの末尾も返す"}}))),
+            obj(
+                &["project"],
+                with(
+                    with(project(), wait()),
+                    json!({"job_id": s(""), "include_log": {"type": "boolean", "description": "エンジンのログの末尾も返す"}}),
+                ),
+            ),
             |k, v| {
                 let a: JobArg = args(v)?;
                 let store = k.open_project(&a.project)?;
@@ -263,39 +370,73 @@ pub fn all() -> Vec<Tool> {
                 Ok(v.into())
             },
         ),
-        t("job_cancel", false, "待機中・実行中のジョブを止める。界が起動したプロセスだけが止まる", obj(&["project", "job_id"], with(project(), json!({"job_id": s("")}))), |k, v| {
-            let a: JobArg = args(v)?;
-            let store = k.open_project(&a.project)?;
-            let id = a.job_id.ok_or_else(|| KaiError::invalid("job_id が必要です"))?;
-            store.request_cancel(&id)?;
-            Ok(json!(k.wait_job(&store, &id, Duration::from_secs(10))?).into())
-        }),
-        t("job_retry", false, "失敗・中止・中断したジョブを同じ内容でやり直す。新しいジョブになる", obj(&["project", "job_id"], with(with(project(), with(request(), wait())), json!({"job_id": s("")}))), |k, mut v| {
-            let (wait, request_id) = take_job(&mut v)?;
-            let a: JobArg = args(v)?;
-            let store = k.open_project(&a.project)?;
-            let j = k.retry(&store, &a.job_id.ok_or_else(|| KaiError::invalid("job_id が必要です"))?, request_id)?;
-            Ok(json!(k.wait_job(&store, &j.id, wait)?).into())
-        }),
-        t("revision_list", true, "モデルのリビジョン一覧。取り消した版も残っている", obj(&["project", "asset_id"], with(project(), json!({"asset_id": s("")}))), |k, v| {
-            let a: AssetArg = args(v)?;
-            let store = k.open_project(&a.project)?;
-            let current = store.load()?.state.assets.iter().find(|x| x.id == a.asset_id).map(|x| x.current.clone());
-            Ok(json!({"current": current, "revisions": store.revisions(&a.asset_id)?.iter().map(rev_summary).collect::<Vec<_>>()}).into())
-        }),
-        t("revision_inspect", true, "リビジョンの由来・パラメーター・検証結果・部品。界が今測り直した値も返す", obj(&["project", "revision_id"], with(project(), json!({"revision_id": s("")}))), |k, v| {
-            let a: RevArg = args(v)?;
-            Ok(k.inspect_revision(&k.open_project(&a.project)?, &a.revision_id)?.into())
-        }),
-        t("revision_compare", true, "2 つのリビジョンの寸法・面積・体積・材質の差", obj(&["project", "a", "b"], with(project(), json!({"a": s("リビジョン ID"), "b": s("リビジョン ID")}))), |k, v| {
-            let a: CompareArg = args(v)?;
-            Ok(k.compare(&k.open_project(&a.project)?, &a.a, &a.b)?.into())
-        }),
+        t(
+            "job_cancel",
+            false,
+            "待機中・実行中のジョブを止める。界が起動したプロセスだけが止まる",
+            obj(&["project", "job_id"], with(project(), json!({"job_id": s("")}))),
+            |k, v| {
+                let a: JobArg = args(v)?;
+                let store = k.open_project(&a.project)?;
+                let id = a.job_id.ok_or_else(|| KaiError::invalid("job_id が必要です"))?;
+                store.request_cancel(&id)?;
+                Ok(json!(k.wait_job(&store, &id, Duration::from_secs(10))?).into())
+            },
+        ),
+        t(
+            "job_retry",
+            false,
+            "失敗・中止・中断したジョブを同じ内容でやり直す。新しいジョブになる",
+            obj(&["project", "job_id"], with(with(project(), with(request(), wait())), json!({"job_id": s("")}))),
+            |k, mut v| {
+                let (wait, request_id) = take_job(&mut v)?;
+                let a: JobArg = args(v)?;
+                let store = k.open_project(&a.project)?;
+                let j = k.retry(&store, &a.job_id.ok_or_else(|| KaiError::invalid("job_id が必要です"))?, request_id)?;
+                Ok(json!(k.wait_job(&store, &j.id, wait)?).into())
+            },
+        ),
+        t(
+            "revision_list",
+            true,
+            "モデルのリビジョン一覧。取り消した版も残っている",
+            obj(&["project", "asset_id"], with(project(), json!({"asset_id": s("")}))),
+            |k, v| {
+                let a: AssetArg = args(v)?;
+                let store = k.open_project(&a.project)?;
+                let current = store.load()?.state.assets.iter().find(|x| x.id == a.asset_id).map(|x| x.current.clone());
+                Ok(json!({"current": current, "revisions": store.revisions(&a.asset_id)?.iter().map(rev_summary).collect::<Vec<_>>()})
+                    .into())
+            },
+        ),
+        t(
+            "revision_inspect",
+            true,
+            "リビジョンの由来・パラメーター・検証結果・部品。界が今測り直した値も返す",
+            obj(&["project", "revision_id"], with(project(), json!({"revision_id": s("")}))),
+            |k, v| {
+                let a: RevArg = args(v)?;
+                Ok(k.inspect_revision(&k.open_project(&a.project)?, &a.revision_id)?.into())
+            },
+        ),
+        t(
+            "revision_compare",
+            true,
+            "2 つのリビジョンの寸法・面積・体積・材質の差",
+            obj(&["project", "a", "b"], with(project(), json!({"a": s("リビジョン ID"), "b": s("リビジョン ID")}))),
+            |k, v| {
+                let a: CompareArg = args(v)?;
+                Ok(k.compare(&k.open_project(&a.project)?, &a.a, &a.b)?.into())
+            },
+        ),
         t(
             "revision_activate",
             false,
             "表示に使うリビジョンを切り替える",
-            obj(&["project", "asset_id", "revision_id", "base_generation"], with(with(project(), with(request(), base())), json!({"asset_id": s(""), "revision_id": s("")}))),
+            obj(
+                &["project", "asset_id", "revision_id", "base_generation"],
+                with(with(project(), with(request(), base())), json!({"asset_id": s(""), "revision_id": s("")})),
+            ),
             |k, v| {
                 let payload = v.to_string();
                 let a: ActivateArg = args(v)?;
@@ -307,10 +448,24 @@ pub fn all() -> Vec<Tool> {
             "preview_capture",
             true,
             "界のエンジンでシーン、または 1 つのリビジョンを描いた画像を返す",
-            obj(&["project"], with(project(), json!({"revision_id": s(""), "width": int("px", 64, 2048), "height": int("px", 64, 2048), "yaw_deg": {"type": "number", "description": "0 で正面 (+Z 側)、90 で +X 側から見る"}, "pitch_deg": {"type": "number", "minimum": -89, "maximum": 89}, "wireframe": {"type": "boolean"}}))),
+            obj(
+                &["project"],
+                with(
+                    project(),
+                    json!({"revision_id": s(""), "width": int("px", 64, 2048), "height": int("px", 64, 2048), "yaw_deg": {"type": "number", "description": "0 で正面 (+Z 側)、90 で +X 側から見る"}, "pitch_deg": {"type": "number", "minimum": -89, "maximum": 89}, "wireframe": {"type": "boolean"}}),
+                ),
+            ),
             |k, v| {
                 let a: PreviewArg = args(v)?;
-                let (value, png) = k.preview(&k.open_project(&a.project)?, a.revision_id.as_deref(), a.width, a.height, a.yaw_deg, a.pitch_deg, a.wireframe)?;
+                let (value, png) = k.preview(
+                    &k.open_project(&a.project)?,
+                    a.revision_id.as_deref(),
+                    a.width,
+                    a.height,
+                    a.yaw_deg,
+                    a.pitch_deg,
+                    a.wireframe,
+                )?;
                 Ok(Output { value, png: Some(png) })
             },
         ),
@@ -318,14 +473,23 @@ pub fn all() -> Vec<Tool> {
 }
 
 pub fn call(kai: &Kai, name: &str, arguments: Value) -> Result<Output> {
-    let tool = all().into_iter().find(|t| t.name == name).ok_or_else(|| KaiError::new("unknown_tool", format!("ツール {name} はありません")))?;
+    let tool =
+        all().into_iter().find(|t| t.name == name).ok_or_else(|| KaiError::new("unknown_tool", format!("ツール {name} はありません")))?;
     (tool.run)(kai, if arguments.is_null() { json!({}) } else { arguments })
 }
 
 pub fn markdown() -> String {
-    let mut o = String::from("# MCP ツール\n\n`cargo run -p kai-cli -- tools --markdown` が生成する。手で直さない。\n\n`kai-cli call <ツール> '<JSON>'` でも同じものを呼べる。\n");
+    let mut o = String::from(
+        "# MCP ツール\n\n`cargo run -p kai-cli -- tools --markdown` が生成する。手で直さない。\n\n`kai-cli call <ツール> '<JSON>'` でも同じものを呼べる。\n",
+    );
     for t in all() {
-        o += &format!("\n## {}\n\n{}{}\n\n```json\n{}\n```\n", t.name, t.description, if t.read_only { " (読み取りのみ)" } else { "" }, serde_json::to_string_pretty(&t.schema).expect("json"));
+        o += &format!(
+            "\n## {}\n\n{}{}\n\n```json\n{}\n```\n",
+            t.name,
+            t.description,
+            if t.read_only { " (読み取りのみ)" } else { "" },
+            serde_json::to_string_pretty(&t.schema).expect("json")
+        );
     }
     o
 }

@@ -186,3 +186,19 @@ impl KillGroup {
     }
     fn kill(&self) {}
 }
+
+/// 界自身が使っているメモリ (バイト)。
+#[cfg(windows)]
+pub fn own_memory() -> Option<u64> {
+    use windows_sys::Win32::System::{ProcessStatus::*, Threading::GetCurrentProcess};
+    // SAFETY: 自分のプロセスの擬似ハンドルと、この関数の中の構造体だけを渡す
+    unsafe {
+        let mut c: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+        let n = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        (GetProcessMemoryInfo(GetCurrentProcess(), &mut c, n) != 0).then_some(c.WorkingSetSize as u64)
+    }
+}
+#[cfg(not(windows))]
+pub fn own_memory() -> Option<u64> {
+    None
+}

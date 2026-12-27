@@ -14,7 +14,14 @@ pub struct Camera {
 
 impl Default for Camera {
     fn default() -> Self {
-        Self { target: Vec3::new(0.0, 0.5, 0.0), yaw: 35f32.to_radians(), pitch: 25f32.to_radians(), distance: 8.0, fov: 40f32.to_radians(), ortho: false }
+        Self {
+            target: Vec3::new(0.0, 0.5, 0.0),
+            yaw: 35f32.to_radians(),
+            pitch: 25f32.to_radians(),
+            distance: 8.0,
+            fov: 40f32.to_radians(),
+            ortho: false,
+        }
     }
 }
 
@@ -64,10 +71,44 @@ impl Camera {
         let p = if self.ortho {
             let h = self.distance * (self.fov * 0.5).tan();
             let (w, n, f) = (h * aspect, -far, far);
-            Mat4::from_cols_array(&[1.0 / w, 0.0, 0.0, 0.0, 0.0, 1.0 / h, 0.0, 0.0, 0.0, 0.0, 1.0 / (n - f), 0.0, 0.0, 0.0, n / (n - f), 1.0])
+            Mat4::from_cols_array(&[
+                1.0 / w,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0 / h,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0 / (n - f),
+                0.0,
+                0.0,
+                0.0,
+                n / (n - f),
+                1.0,
+            ])
         } else {
             let f = 1.0 / (self.fov * 0.5).tan();
-            Mat4::from_cols_array(&[f / aspect, 0.0, 0.0, 0.0, 0.0, f, 0.0, 0.0, 0.0, 0.0, far / (near - far), -1.0, 0.0, 0.0, near * far / (near - far), 0.0])
+            Mat4::from_cols_array(&[
+                f / aspect,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                f,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                far / (near - far),
+                -1.0,
+                0.0,
+                0.0,
+                near * far / (near - far),
+                0.0,
+            ])
         };
         p * view
     }

@@ -241,7 +241,10 @@ impl Store {
             Ok(state) => Ok(Snapshot { project, state, warnings }),
             Err(e) => {
                 // 今の版が壊れていても、1 つ前の保存が無事ならそちらで開く
-                let bak: ProjectFile = fs::read(self.root.join("project.json.bak")).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or_else(|| e.clone())?;
+                let bak: ProjectFile = fs::read(self.root.join("project.json.bak"))
+                    .ok()
+                    .and_then(|b| serde_json::from_slice(&b).ok())
+                    .ok_or_else(|| e.clone())?;
                 let state = self.read_state(&bak.head).map_err(|_| e.clone())?;
                 warnings.push(format!("{}。1 つ前の版で開きました", e.message));
                 Ok(Snapshot { project: ProjectFile { head: bak.head, ..project }, state, warnings })
@@ -339,7 +342,10 @@ impl Tx<'_> {
         let Some(id) = &edit.request_id else { return Ok(None) };
         let Some(a) = self.snap.project.applied.iter().find(|a| &a.request_id == id) else { return Ok(None) };
         if a.payload_sha256 != sha256(edit.payload.as_bytes()) {
-            return Err(KaiError::new("idempotency_mismatch", "同じ request_id で内容の違う依頼が届きました。新しい request_id を使ってください"));
+            return Err(KaiError::new(
+                "idempotency_mismatch",
+                "同じ request_id で内容の違う依頼が届きました。新しい request_id を使ってください",
+            ));
         }
         serde_json::from_value(a.result.clone()).map(Some).map_err(|e| KaiError::corrupt(e.to_string()))
     }

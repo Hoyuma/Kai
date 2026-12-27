@@ -12,9 +12,9 @@ pub fn config(client: &str, workspace: &Path) -> Result<String> {
             Ok(serde_json::to_string_pretty(&v).expect("json"))
         }
         // TOML のリテラル文字列 ('...') なら \ をそのまま書ける
-        "codex" if !exe.contains('\'') && !ws.contains('\'') => {
-            Ok(format!("[mcp_servers.kai]\ncommand = '{exe}'\nargs = ['--workspace', '{ws}', 'mcp']\nstartup_timeout_sec = 20\ntool_timeout_sec = 120"))
-        }
+        "codex" if !exe.contains('\'') && !ws.contains('\'') => Ok(format!(
+            "[mcp_servers.kai]\ncommand = '{exe}'\nargs = ['--workspace', '{ws}', 'mcp']\nstartup_timeout_sec = 20\ntool_timeout_sec = 120"
+        )),
         "codex" => Err(KaiError::invalid("パスに ' が含まれるため設定を作れません")),
         _ => Err(KaiError::invalid("claude か codex を指定してください")),
     }

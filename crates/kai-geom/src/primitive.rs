@@ -6,11 +6,24 @@ use std::f32::consts::{PI, TAU};
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "shape", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Primitive {
-    Box { size: [f32; 3] },
-    Sphere { radius: f32, #[serde(default = "seg")] segments: u32 },
-    Cylinder { radius: f32, height: f32, #[serde(default = "seg")] segments: u32 },
+    Box {
+        size: [f32; 3],
+    },
+    Sphere {
+        radius: f32,
+        #[serde(default = "seg")]
+        segments: u32,
+    },
+    Cylinder {
+        radius: f32,
+        height: f32,
+        #[serde(default = "seg")]
+        segments: u32,
+    },
     /// XZ 平面。表は +Y
-    Plane { size: [f32; 2] },
+    Plane {
+        size: [f32; 2],
+    },
 }
 
 fn seg() -> u32 {

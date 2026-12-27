@@ -14,8 +14,14 @@ fn gpu_error(e: impl std::fmt::Display) -> KaiError {
 impl Headless {
     fn open() -> Result<(wgpu::Device, wgpu::Queue, String)> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })).map_err(gpu_error)?;
-        let (d, q) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: adapter.limits(), ..Default::default() })).map_err(gpu_error)?;
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            ..Default::default()
+        }))
+        .map_err(gpu_error)?;
+        let (d, q) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: adapter.limits(), ..Default::default() }))
+                .map_err(gpu_error)?;
         let i = adapter.get_info();
         Ok((d, q, format!("{} ({:?})", i.name, i.backend)))
     }
@@ -58,11 +64,19 @@ impl Headless {
             return Err(KaiError::new("limit_exceeded", p));
         }
         let row = (req.width * 4).next_multiple_of(256);
-        let buf = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: u64::from(row * req.height), usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(row * req.height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
         let mut enc = device.create_command_encoder(&Default::default());
         enc.copy_texture_to_buffer(
             r.output_texture().as_image_copy(),
-            wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None } },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
+            },
             wgpu::Extent3d { width: req.width, height: req.height, depth_or_array_layers: 1 },
         );
         queue.submit([enc.finish()]);
@@ -70,7 +84,9 @@ impl Headless {
         buf.map_async(wgpu::MapMode::Read, .., move |r| {
             let _ = tx.send(r);
         });
-        device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(20)) }).map_err(gpu_error)?;
+        device
+            .poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(20)) })
+            .map_err(gpu_error)?;
         rx.recv().map_err(gpu_error)?.map_err(gpu_error)?;
         let data = buf.get_mapped_range(..).map_err(gpu_error)?;
         Ok(data.chunks(row as usize).flat_map(|r| r[..req.width as usize * 4].iter().copied()).collect())

@@ -74,7 +74,9 @@ fn pretty(v: &Value) -> String {
 /// CLI は 1 回で終わるので、始めたジョブは終わるまで待つ。
 fn finish(kai: &Kai, project: &str, v: Value) -> Result<Value> {
     match v["id"].as_str() {
-        Some(id) if v["status"] == "queued" || v["status"] == "running" => Ok(json!(kai.wait_job(&kai.open_project(project)?, id, Duration::from_secs(1300))?)),
+        Some(id) if v["status"] == "queued" || v["status"] == "running" => {
+            Ok(json!(kai.wait_job(&kai.open_project(project)?, id, Duration::from_secs(1300))?))
+        }
         _ => Ok(v),
     }
 }
@@ -84,7 +86,8 @@ fn call(kai: &Kai, name: &str, arg: &str) -> Result<String> {
         Some(f) => std::fs::read_to_string(f)?,
         None => arg.to_string(),
     };
-    let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| KaiError::invalid(format!("JSON を読めません: {e}")))?;
+    let v: Value =
+        serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| KaiError::invalid(format!("JSON を読めません: {e}")))?;
     let project = v["project"].as_str().unwrap_or("").to_string();
     let out = tools::call(kai, name, v)?.value;
     // 状態の確認や中止で、ほかのプロセスのジョブを待ち続けない

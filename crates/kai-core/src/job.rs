@@ -105,11 +105,15 @@ impl Store {
         if !made? {
             let old = self.job(&job.id)?;
             if old.payload_sha256 != job.payload_sha256 {
-                return Err(KaiError::new("idempotency_mismatch", "同じ request_id で内容の違うジョブが届きました。新しい request_id を使ってください"));
+                return Err(KaiError::new(
+                    "idempotency_mismatch",
+                    "同じ request_id で内容の違うジョブが届きました。新しい request_id を使ってください",
+                ));
             }
             return Ok((old, None));
         }
-        let lock = lock_file(&dir.join("owner.lock"), Duration::from_secs(5))?.ok_or_else(|| KaiError::new("busy", "ジョブを開始できません"))?;
+        let lock =
+            lock_file(&dir.join("owner.lock"), Duration::from_secs(5))?.ok_or_else(|| KaiError::new("busy", "ジョブを開始できません"))?;
         Ok((job.clone(), Some(Owner { job, store: self.clone(), _lock: lock, started: std::time::Instant::now() })))
     }
 
@@ -124,7 +128,11 @@ impl Store {
             return Ok(job);
         }
         // 作られた直後で、持ち主がまだロックを取っていない間は中断とみなさない
-        let fresh = fs::metadata(dir.join("job.json")).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|e| e < Duration::from_secs(3));
+        let fresh = fs::metadata(dir.join("job.json"))
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|e| e < Duration::from_secs(3));
         if !dir.join("owner.lock").exists() && fresh {
             return Ok(job);
         }

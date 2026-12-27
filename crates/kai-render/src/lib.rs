@@ -132,10 +132,16 @@ impl Renderer {
         let uniform = |binding, dynamic, size: usize| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: dynamic, min_binding_size: wgpu::BufferSize::new(size as u64) },
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: dynamic,
+                min_binding_size: wgpu::BufferSize::new(size as u64),
+            },
             count: None,
         };
-        let layout = |entries: &[wgpu::BindGroupLayoutEntry]| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries });
+        let layout = |entries: &[wgpu::BindGroupLayoutEntry]| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries })
+        };
         let g_size = size_of::<Globals>();
         let shadow_layout = layout(&[uniform(0, false, g_size)]);
         let global_layout = layout(&[
@@ -143,10 +149,19 @@ impl Renderer {
             wgpu::BindGroupLayoutEntry {
                 binding: 1,
                 visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
                 count: None,
             },
-            wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison), count: None },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                count: None,
+            },
         ]);
         let object_layout = layout(&[uniform(0, true, size_of::<Object>())]);
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
@@ -155,7 +170,15 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let shadow_view = texture(&device, [SHADOW_SIZE; 2], DEPTH, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, &[]).create_view(&Default::default());
+        let shadow_view = texture(
+            &device,
+            [SHADOW_SIZE; 2],
+            DEPTH,
+            1,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            &[],
+        )
+        .create_view(&Default::default());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             compare: Some(wgpu::CompareFunction::LessEqual),
             mag_filter: wgpu::FilterMode::Linear,
@@ -176,13 +199,24 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sampler) },
             ],
         });
-        let pl = |a: &wgpu::BindGroupLayout| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(a), Some(&object_layout)], immediate_size: 0 });
+        let pl = |a: &wgpu::BindGroupLayout| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[Some(a), Some(&object_layout)],
+                immediate_size: 0,
+            })
+        };
         let (main_pl, shadow_pl) = (pl(&global_layout), pl(&shadow_layout));
         let mesh_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
         let line_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4];
         let make = |vs: &str, fs: Option<&str>, topology, cull, line: bool, write: bool, blend: bool| {
-            let (stride, attributes): (usize, &[wgpu::VertexAttribute]) = if line { (size_of::<LineVertex>(), &line_attrs) } else { (size_of::<Vertex>(), &mesh_attrs) };
-            let targets = [Some(wgpu::ColorTargetState { format: COLOR, blend: blend.then_some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })];
+            let (stride, attributes): (usize, &[wgpu::VertexAttribute]) =
+                if line { (size_of::<LineVertex>(), &line_attrs) } else { (size_of::<Vertex>(), &mesh_attrs) };
+            let targets = [Some(wgpu::ColorTargetState {
+                format: COLOR,
+                blend: blend.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })];
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(vs),
                 layout: Some(if fs.is_some() { &main_pl } else { &shadow_pl }),
@@ -190,7 +224,11 @@ impl Renderer {
                     module: &shader,
                     entry_point: Some(vs),
                     compilation_options: Default::default(),
-                    buffers: &[Some(wgpu::VertexBufferLayout { array_stride: stride as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes })],
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: stride as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes,
+                    })],
                 },
                 primitive: wgpu::PrimitiveState { topology, cull_mode: cull, ..Default::default() },
                 depth_stencil: Some(wgpu::DepthStencilState {
@@ -201,7 +239,12 @@ impl Renderer {
                     bias: Default::default(),
                 }),
                 multisample: wgpu::MultisampleState { count: if fs.is_some() { SAMPLES } else { 1 }, ..Default::default() },
-                fragment: fs.map(|f| wgpu::FragmentState { module: &shader, entry_point: Some(f), compilation_options: Default::default(), targets: &targets }),
+                fragment: fs.map(|f| wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(f),
+                    compilation_options: Default::default(),
+                    targets: &targets,
+                }),
                 multiview_mask: None,
                 cache: None,
             })
@@ -216,7 +259,28 @@ impl Renderer {
         let stride = (size_of::<Object>() as u64).next_multiple_of(u64::from(device.limits().min_uniform_buffer_offset_alignment));
         let objects = object_buffer(&device, &object_layout, stride, 64);
         let lines = (line_buffer(&device, 1024), 1024);
-        Self { device, queue, solid, double, wire, line, floor, shadow, globals, global_bind, shadow_bind, shadow_view, object_layout, objects, lines, stride, targets: None, models: HashMap::new(), frame: 0, stats: Stats::default() }
+        Self {
+            device,
+            queue,
+            solid,
+            double,
+            wire,
+            line,
+            floor,
+            shadow,
+            globals,
+            global_bind,
+            shadow_bind,
+            shadow_view,
+            object_layout,
+            objects,
+            lines,
+            stride,
+            targets: None,
+            models: HashMap::new(),
+            frame: 0,
+            stats: Stats::default(),
+        }
     }
 
     /// 形状を GPU へ送る。予算や装置の上限を超えるなら、送らずに理由を返す。
@@ -274,7 +338,13 @@ impl Renderer {
             .iter()
             .filter(|p| !p.mesh.indices.is_empty())
             .map(|p| {
-                let mut e: Vec<[u32; 2]> = p.mesh.indices.chunks_exact(3).flat_map(|t| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]]).map(|[a, b]| [a.min(b), a.max(b)]).collect();
+                let mut e: Vec<[u32; 2]> = p
+                    .mesh
+                    .indices
+                    .chunks_exact(3)
+                    .flat_map(|t| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]])
+                    .map(|[a, b]| [a.min(b), a.max(b)])
+                    .collect();
                 e.sort_unstable();
                 e.dedup();
                 (self.buffer(bytemuck::cast_slice(&e), wgpu::BufferUsages::INDEX), e.len() as u32 * 2, (e.len() * 8) as u64)
@@ -295,7 +365,14 @@ impl Renderer {
             return false;
         }
         let attach = wgpu::TextureUsages::RENDER_ATTACHMENT;
-        let color = texture(&self.device, size, wgpu::TextureFormat::Rgba8Unorm, 1, attach | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC, &[COLOR]);
+        let color = texture(
+            &self.device,
+            size,
+            wgpu::TextureFormat::Rgba8Unorm,
+            1,
+            attach | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            &[COLOR],
+        );
         self.targets = Some(Targets {
             size,
             resolve: color.create_view(&wgpu::TextureViewDescriptor { format: Some(COLOR), usage: Some(attach), ..Default::default() }),
@@ -350,7 +427,8 @@ impl Renderer {
             Vec3::new(-lx.dot(c), -ly.dot(c), -lb.dot(c)).extend(1.0),
         );
         let depth = lr * 4.0;
-        let lproj = Mat4::from_cols_array(&[1.0 / lr, 0.0, 0.0, 0.0, 0.0, 1.0 / lr, 0.0, 0.0, 0.0, 0.0, -1.0 / depth, 0.0, 0.0, 0.0, 0.5, 1.0]);
+        let lproj =
+            Mat4::from_cols_array(&[1.0 / lr, 0.0, 0.0, 0.0, 0.0, 1.0 / lr, 0.0, 0.0, 0.0, 0.0, -1.0 / depth, 0.0, 0.0, 0.0, 0.5, 1.0]);
 
         let step = 10f32.powf((cam.distance / 3.0).log10().floor()).clamp(1.0e-3, 1.0e4);
         let fwd = -cam.back();
@@ -428,10 +506,18 @@ impl Renderer {
 
         let mut enc = self.device.create_command_encoder(&Default::default());
         let depth_ops = |view, store| {
-            Some(wgpu::RenderPassDepthStencilAttachment { view, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store }), stencil_ops: None })
+            Some(wgpu::RenderPassDepthStencilAttachment {
+                view,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store }),
+                stencil_ops: None,
+            })
         };
         {
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("shadow"), depth_stencil_attachment: depth_ops(&self.shadow_view, wgpu::StoreOp::Store), ..Default::default() });
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shadow"),
+                depth_stencil_attachment: depth_ops(&self.shadow_view, wgpu::StoreOp::Store),
+                ..Default::default()
+            });
             pass.set_pipeline(&self.shadow);
             pass.set_bind_group(0, &self.shadow_bind, &[]);
             if !scene.wireframe {
@@ -445,7 +531,10 @@ impl Renderer {
                     view: &t.msaa,
                     depth_slice: None,
                     resolve_target: Some(&t.resolve),
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.024, g: 0.027, b: 0.031, a: 1.0 }), store: wgpu::StoreOp::Discard },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.024, g: 0.027, b: 0.031, a: 1.0 }),
+                        store: wgpu::StoreOp::Discard,
+                    },
                 })],
                 depth_stencil_attachment: depth_ops(&t.depth, wgpu::StoreOp::Discard),
                 ..Default::default()
@@ -496,7 +585,14 @@ impl Renderer {
     }
 }
 
-fn texture(d: &wgpu::Device, size: [u32; 2], format: wgpu::TextureFormat, sample_count: u32, usage: wgpu::TextureUsages, view_formats: &[wgpu::TextureFormat]) -> wgpu::Texture {
+fn texture(
+    d: &wgpu::Device,
+    size: [u32; 2],
+    format: wgpu::TextureFormat,
+    sample_count: u32,
+    usage: wgpu::TextureUsages,
+    view_formats: &[wgpu::TextureFormat],
+) -> wgpu::Texture {
     d.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
@@ -510,17 +606,34 @@ fn texture(d: &wgpu::Device, size: [u32; 2], format: wgpu::TextureFormat, sample
 }
 
 fn object_buffer(d: &wgpu::Device, layout: &wgpu::BindGroupLayout, stride: u64, n: u64) -> (wgpu::Buffer, wgpu::BindGroup, u64) {
-    let b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("objects"), size: stride * n, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+    let b = d.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("objects"),
+        size: stride * n,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
     let bind = d.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,
         layout,
-        entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &b, offset: 0, size: wgpu::BufferSize::new(size_of::<Object>() as u64) }) }],
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: &b,
+                offset: 0,
+                size: wgpu::BufferSize::new(size_of::<Object>() as u64),
+            }),
+        }],
     });
     (b, bind, n)
 }
 
 fn line_buffer(d: &wgpu::Device, n: u64) -> wgpu::Buffer {
-    d.create_buffer(&wgpu::BufferDescriptor { label: Some("lines"), size: n * size_of::<LineVertex>() as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
+    d.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("lines"),
+        size: n * size_of::<LineVertex>() as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
 }
 
 /// Y = 0 の格子と軸。間隔は 10 の累乗 (m) で、見ている距離に合わせて変わる。

@@ -3,8 +3,12 @@ use kai_geom::glb::{ExportNode, read, write};
 use kai_geom::*;
 
 fn sample_model() -> Model {
-    let material = Material { name: "赤".into(), base_color: [0.8, 0.1, 0.05, 1.0], metallic: 0.25, roughness: 0.35, ..Default::default() };
-    Model { parts: vec![Part { name: "箱".into(), parent: None, mesh: Primitive::Box { size: [4.0, 1.5, 2.0] }.build().unwrap(), material }], warnings: vec![] }
+    let material =
+        Material { name: "赤".into(), base_color: [0.8, 0.1, 0.05, 1.0], metallic: 0.25, roughness: 0.35, ..Default::default() };
+    Model {
+        parts: vec![Part { name: "箱".into(), parent: None, mesh: Primitive::Box { size: [4.0, 1.5, 2.0] }.build().unwrap(), material }],
+        warnings: vec![],
+    }
 }
 
 fn glb(json: serde_json::Value, bin: &[u8]) -> Vec<u8> {
@@ -62,7 +66,8 @@ fn mirrored_nodes_keep_outward_faces() {
 // Integrity: INV-006
 #[test]
 fn malformed_and_external_files_are_rejected() {
-    let good = write(&[ExportNode { name: "a".into(), parent: None, transform: Transform::default(), model: Some(&sample_model()) }]).unwrap();
+    let good =
+        write(&[ExportNode { name: "a".into(), parent: None, transform: Transform::default(), model: Some(&sample_model()) }]).unwrap();
     assert_eq!(read(b"not a glb").unwrap_err().code, "invalid_file");
     for cut in [4, 11, 19, 40, good.len() / 2, good.len() - 3] {
         assert!(read(&good[..cut]).is_err(), "cut {cut}");
@@ -92,7 +97,8 @@ fn malformed_and_external_files_are_rejected() {
 // Integrity: INV-005
 #[test]
 fn ignored_features_are_reported() {
-    let good = write(&[ExportNode { name: "a".into(), parent: None, transform: Transform::default(), model: Some(&sample_model()) }]).unwrap();
+    let good =
+        write(&[ExportNode { name: "a".into(), parent: None, transform: Transform::default(), model: Some(&sample_model()) }]).unwrap();
     let (mut d, bin) = json_of(&good);
     d["cameras"] = serde_json::json!([{"type": "perspective", "perspective": {"yfov": 1.0, "znear": 0.1}}]);
     d["extensionsUsed"] = serde_json::json!(["KHR_materials_clearcoat"]);

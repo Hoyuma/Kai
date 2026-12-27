@@ -91,6 +91,10 @@ def apply_modifier(o, mod):
 
 def add_part(p, materials):
     o = add_shape(p)
+    set_bevel(o, p.get("bevel"))
+    if p["cuts"] and p.get("bevel"):
+        # 先に丸めてからくり抜く。逆にすると、切り口に押されて丸めの幅が縮む
+        apply_modifier(o, o.modifiers[0])
     for i, c in enumerate(p["cuts"]):
         c = dict(c, name="%s_cut%d" % (p["name"], i))
         cutter = add_shape(c)
@@ -101,7 +105,6 @@ def add_part(p, materials):
         mod.operation, mod.solver, mod.object = "DIFFERENCE", "EXACT", cutter
         apply_modifier(o, mod)
         bpy.data.objects.remove(cutter, do_unlink=True)
-    set_bevel(o, p.get("bevel"))
     key = json.dumps(p["material"], sort_keys=True)
     if key not in materials:
         materials[key] = make_material(p["material"])

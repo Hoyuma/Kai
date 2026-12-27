@@ -54,13 +54,26 @@ fn main() {
     if part["name"] == "wrong-size" {
         size[0] *= 1.5;
     }
-    let m = Model { parts: vec![Part { name: "p".into(), parent: None, mesh: Primitive::Box { size }.build().unwrap(), material: serde_json::from_value(part["material"].clone()).unwrap_or(Material::default()) }], warnings: vec![] };
+    let m = Model {
+        parts: vec![Part {
+            name: "p".into(),
+            parent: None,
+            mesh: Primitive::Box { size }.build().unwrap(),
+            material: serde_json::from_value(part["material"].clone()).unwrap_or(Material::default()),
+        }],
+        warnings: vec![],
+    };
     let r = measure(&m);
-    fs::write("display.glb", glb::write(&[glb::ExportNode { name: "p".into(), parent: None, transform: Transform::default(), model: Some(&m) }]).unwrap()).unwrap();
+    fs::write(
+        "display.glb",
+        glb::write(&[glb::ExportNode { name: "p".into(), parent: None, transform: Transform::default(), model: Some(&m) }]).unwrap(),
+    )
+    .unwrap();
     if req["save_source"] == true {
         fs::write("source.blend", b"BLENDER fake").unwrap();
     }
-    let measured = if part["name"] == "no-measure" { Value::Null } else { json!({"size": r.size, "triangles": r.triangles, "area": r.area}) };
+    let measured =
+        if part["name"] == "no-measure" { Value::Null } else { json!({"size": r.size, "triangles": r.triangles, "area": r.area}) };
     let parts = if part.is_null() { json!([]) } else { json!([{"requested": part["name"], "size": size, "location": part["location"]}]) };
     let _ = asked;
     fs::write("report.json", json!({"ok": true, "measured": measured, "parts": parts, "warnings": []}).to_string()).unwrap();

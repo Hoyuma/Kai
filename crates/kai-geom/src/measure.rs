@@ -21,10 +21,9 @@ impl Bounds {
     pub fn union(a: Option<Bounds>, b: Bounds) -> Bounds {
         match a {
             None => b,
-            Some(a) => Bounds {
-                min: std::array::from_fn(|i| a.min[i].min(b.min[i])),
-                max: std::array::from_fn(|i| a.max[i].max(b.max[i])),
-            },
+            Some(a) => {
+                Bounds { min: std::array::from_fn(|i| a.min[i].min(b.min[i])), max: std::array::from_fn(|i| a.max[i].max(b.max[i])) }
+            }
         }
     }
     pub fn corners(&self) -> [Vec3; 8] {

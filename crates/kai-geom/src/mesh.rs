@@ -43,11 +43,7 @@ impl Mesh {
         }
         Mesh {
             positions: self.positions.iter().map(|p| m.transform_point3(Vec3::from(*p)).to_array()).collect(),
-            normals: self
-                .normals
-                .iter()
-                .map(|n| (normal * Vec3::from(*n)).try_normalize().unwrap_or(Vec3::Y).to_array())
-                .collect(),
+            normals: self.normals.iter().map(|n| (normal * Vec3::from(*n)).try_normalize().unwrap_or(Vec3::Y).to_array()).collect(),
             uvs: self.uvs.clone(),
             indices,
         }

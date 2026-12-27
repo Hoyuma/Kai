@@ -55,15 +55,23 @@ pub fn serve(kai: Kai) {
             Some("initialize") => {
                 let asked = params["protocolVersion"].as_str().unwrap_or("");
                 let version = VERSIONS.iter().find(|v| **v == asked).unwrap_or(&VERSIONS[0]);
-                send(&out, ok(id, json!({"protocolVersion": version, "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "kai", "title": "界", "version": env!("CARGO_PKG_VERSION")}, "instructions": INSTRUCTIONS})));
+                send(
+                    &out,
+                    ok(
+                        id,
+                        json!({"protocolVersion": version, "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "kai", "title": "界", "version": env!("CARGO_PKG_VERSION")}, "instructions": INSTRUCTIONS}),
+                    ),
+                );
             }
             Some("ping") => send(&out, ok(id, json!({}))),
             Some("tools/list") => {
                 let list: Vec<Value> = tools::all()
                     .into_iter()
-                    .map(|t| json!({"name": t.name, "description": t.description, "inputSchema": t.schema,
-                        "annotations": {"readOnlyHint": t.read_only, "destructiveHint": false, "openWorldHint": false}}))
+                    .map(|t| {
+                        json!({"name": t.name, "description": t.description, "inputSchema": t.schema,
+                        "annotations": {"readOnlyHint": t.read_only, "destructiveHint": false, "openWorldHint": false}})
+                    })
                     .collect();
                 send(&out, ok(id, json!({"tools": list})));
             }
@@ -76,7 +84,8 @@ pub fn serve(kai: Kai) {
                 // 待っている間も、中止や別の問い合わせを受け付ける
                 let (kai, out, busy) = (kai.clone(), out.clone(), busy.clone());
                 std::thread::spawn(move || {
-                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call(&kai, &params))).unwrap_or_else(|_| tool_error("internal", "界の内部で問題が起きました"));
+                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call(&kai, &params)))
+                        .unwrap_or_else(|_| tool_error("internal", "界の内部で問題が起きました"));
                     let mut o = out.lock().unwrap();
                     let _ = writeln!(o, "{}", ok(id, r)).and_then(|()| o.flush());
                     busy.fetch_sub(1, Ordering::SeqCst);

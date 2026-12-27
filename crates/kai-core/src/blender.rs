@@ -37,7 +37,12 @@ pub fn detect() -> Result<Install> {
         .filter(|p| p.is_file())
         .filter_map(|p| probe(&p).ok())
         .max_by_key(|i| parse_version(&i.version))
-        .ok_or_else(|| KaiError::new("engine_unavailable", "Blender 4.2 以降が見つかりません。導入するか、環境変数 KAI_BLENDER に blender.exe の場所を指定してください"))
+        .ok_or_else(|| {
+            KaiError::new(
+                "engine_unavailable",
+                "Blender 4.2 以降が見つかりません。導入するか、環境変数 KAI_BLENDER に blender.exe の場所を指定してください",
+            )
+        })
 }
 
 fn parse_version(v: &str) -> Option<(u32, u32, u32)> {
@@ -53,7 +58,15 @@ pub fn probe(exe: &Path) -> Result<Install> {
     std::fs::create_dir(&dir)?;
     let mut version = None;
     let run = process::run(
-        Spec { exe, args: vec!["--version".into()], cwd: &dir, env: vec![], log: dir.join("log.txt"), timeout: Duration::from_secs(20), memory_limit: MEMORY_LIMIT },
+        Spec {
+            exe,
+            args: vec!["--version".into()],
+            cwd: &dir,
+            env: vec![],
+            log: dir.join("log.txt"),
+            timeout: Duration::from_secs(20),
+            memory_limit: MEMORY_LIMIT,
+        },
         |l| {
             if version.is_none() {
                 version = l.strip_prefix("Blender ").map(|v| v.split(' ').next().unwrap_or(v).to_string());
@@ -160,7 +173,9 @@ fn check_dims(size: &[f32; 3], loc: &[f32; 3], rot: &[f32; 3], seg: u32) -> Resu
 
 fn check_bevel(b: &Option<Bevel>) -> Result<()> {
     match b {
-        Some(b) if !(1.0e-5..=1.0e3).contains(&b.width) || !(1..=16).contains(&b.segments) => Err(KaiError::invalid("角の丸めは幅 0.00001 m 以上、分割 1〜16 で指定してください")),
+        Some(b) if !(1.0e-5..=1.0e3).contains(&b.width) || !(1..=16).contains(&b.segments) => {
+            Err(KaiError::invalid("角の丸めは幅 0.00001 m 以上、分割 1〜16 で指定してください"))
+        }
         _ => Ok(()),
     }
 }
@@ -231,16 +246,45 @@ pub struct Report {
 }
 
 /// ワーカーを 1 回動かす。`dir` はこのジョブ専用のフォルダ。
-pub fn run_worker(install: &Install, dir: &Path, request: &Value, timeout: Duration, mut progress: impl FnMut(Option<f32>, &str), cancelled: impl FnMut() -> bool) -> Result<Report> {
+pub fn run_worker(
+    install: &Install,
+    dir: &Path,
+    request: &Value,
+    timeout: Duration,
+    mut progress: impl FnMut(Option<f32>, &str),
+    cancelled: impl FnMut() -> bool,
+) -> Result<Report> {
     std::fs::write(dir.join("kai_worker.py"), WORKER)?;
     std::fs::write(dir.join("request.json"), request.to_string())?;
     let home = dir.join("home");
     std::fs::create_dir_all(&home)?;
     let home_s = home.to_string_lossy().into_owned();
-    let env = ["TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "BLENDER_USER_RESOURCES"].iter().map(|k| (k.to_string(), home_s.clone())).collect();
-    let args = ["--background", "--factory-startup", "--disable-autoexec", "--offline-mode", "--python-exit-code", "3", "--python", "kai_worker.py", "--", "request.json"];
+    let env = ["TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "BLENDER_USER_RESOURCES"]
+        .iter()
+        .map(|k| (k.to_string(), home_s.clone()))
+        .collect();
+    let args = [
+        "--background",
+        "--factory-startup",
+        "--disable-autoexec",
+        "--offline-mode",
+        "--python-exit-code",
+        "3",
+        "--python",
+        "kai_worker.py",
+        "--",
+        "request.json",
+    ];
     let outcome = process::run(
-        Spec { exe: &install.exe, args: args.map(String::from).to_vec(), cwd: dir, env, log: dir.join("log.txt"), timeout, memory_limit: MEMORY_LIMIT },
+        Spec {
+            exe: &install.exe,
+            args: args.map(String::from).to_vec(),
+            cwd: dir,
+            env,
+            log: dir.join("log.txt"),
+            timeout,
+            memory_limit: MEMORY_LIMIT,
+        },
         |line| {
             if let Some(v) = line.strip_prefix("KAI_PROGRESS ").and_then(|j| serde_json::from_str::<Value>(j).ok()) {
                 progress(v["progress"].as_f64().map(|p| p as f32), v["message"].as_str().unwrap_or(""));
@@ -252,14 +296,18 @@ pub fn run_worker(install: &Install, dir: &Path, request: &Value, timeout: Durat
     let report: Option<Report> = std::fs::read(dir.join("report.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
     match outcome? {
         Outcome::Cancelled => Err(KaiError::new("cancelled", "中止しました")),
-        Outcome::TimedOut => Err(KaiError::new("timeout", format!("Blender が {} 秒以内に終わらなかったため止めました", timeout.as_secs()))),
+        Outcome::TimedOut => {
+            Err(KaiError::new("timeout", format!("Blender が {} 秒以内に終わらなかったため止めました", timeout.as_secs())))
+        }
         Outcome::Exited(0) => match report {
             Some(r) if r.ok => Ok(r),
             _ => Err(KaiError::new("engine_failed", "Blender は終了しましたが、結果がありません")),
         },
         Outcome::Exited(c) => Err(KaiError::new(
             "engine_failed",
-            report.and_then(|r| r.error).unwrap_or_else(|| format!("Blender が異常終了しました (終了コード {c})。ジョブのログを確認してください")),
+            report
+                .and_then(|r| r.error)
+                .unwrap_or_else(|| format!("Blender が異常終了しました (終了コード {c})。ジョブのログを確認してください")),
         )),
     }
 }

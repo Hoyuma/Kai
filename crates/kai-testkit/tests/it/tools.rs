@@ -7,16 +7,23 @@ use serde_json::{Value, json};
 fn tools_and_direct_calls_see_the_same_state() {
     let b = bench();
     let call = |n: &str, v: Value| tools::call(&b.kai, n, v).unwrap().value;
-    let made = call("mesh_create_primitive", json!({"project": "試作", "name": "台", "primitive": {"shape": "box", "size": [4.2, 1.4, 1.8]}, "location": [0, 0.7, 0], "request_id": "a"}));
+    let made = call(
+        "mesh_create_primitive",
+        json!({"project": "試作", "name": "台", "primitive": {"shape": "box", "size": [4.2, 1.4, 1.8]}, "location": [0, 0.7, 0], "request_id": "a"}),
+    );
     assert_eq!(made["checks"].as_array().unwrap().iter().filter(|c| c["status"] != "pass").count(), 0);
     assert_eq!(call("scene_inspect", json!({"project": "試作"})), b.kai.inspect_scene(&b.store).unwrap());
     let g = made["generation"].clone();
-    let moved = call("node_update", json!({"project": "試作", "node_id": made["node_id"], "base_generation": g, "rotation_deg": [0, 90, 0]}));
+    let moved =
+        call("node_update", json!({"project": "試作", "node_id": made["node_id"], "base_generation": g, "rotation_deg": [0, 90, 0]}));
     let size = &moved["scene"]["nodes"][0]["world_size"];
     assert!((size[0].as_f64().unwrap() - 1.8).abs() < 1e-5 && (size[2].as_f64().unwrap() - 4.2).abs() < 1e-5, "{size}");
     // 位置は指定していないので変わらない
     assert!((moved["scene"]["nodes"][0]["location"][1].as_f64().unwrap() - 0.7).abs() < 1e-6);
-    let e = tools::call(&b.kai, "node_update", json!({"project": "試作", "node_id": made["node_id"], "base_generation": g, "visible": false})).err().unwrap();
+    let e =
+        tools::call(&b.kai, "node_update", json!({"project": "試作", "node_id": made["node_id"], "base_generation": g, "visible": false}))
+            .err()
+            .unwrap();
     assert_eq!(e.code, "conflict");
 }
 

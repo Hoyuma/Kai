@@ -267,18 +267,41 @@ impl Kai {
         Ok(m)
     }
 
-    pub fn create_primitive(&self, store: &Store, edit: &Edit, name: &str, recipe: Recipe, transform: Transform, note: &str, prompt: Option<String>) -> Result<Created> {
+    pub fn create_primitive(
+        &self,
+        store: &Store,
+        edit: &Edit,
+        name: &str,
+        recipe: Recipe,
+        transform: Transform,
+        note: &str,
+        prompt: Option<String>,
+    ) -> Result<Created> {
         self.register(store, edit, recipe_incoming(None, None, name, recipe, note, prompt, transform)?)
     }
 
     /// 基本形状の寸法や材質を変えた新しいリビジョンを作る。元の版は残る。
-    pub fn revise_primitive(&self, store: &Store, edit: &Edit, asset_id: &str, recipe: Recipe, note: &str, prompt: Option<String>) -> Result<Created> {
+    pub fn revise_primitive(
+        &self,
+        store: &Store,
+        edit: &Edit,
+        asset_id: &str,
+        recipe: Recipe,
+        note: &str,
+        prompt: Option<String>,
+    ) -> Result<Created> {
         let snap = store.load()?;
         let asset = find_asset(&snap.state, asset_id)?;
         if store.revision(&asset.current)?.recipe.is_none() {
-            return Err(KaiError::invalid("界の基本形状ではありません。Blender で作ったモデルは blender_generate の edits で修正してください"));
+            return Err(KaiError::invalid(
+                "界の基本形状ではありません。Blender で作ったモデルは blender_generate の edits で修正してください",
+            ));
         }
-        self.register(store, edit, recipe_incoming(Some(asset_id.into()), Some(asset.current.clone()), &asset.name, recipe, note, prompt, Transform::default())?)
+        self.register(
+            store,
+            edit,
+            recipe_incoming(Some(asset_id.into()), Some(asset.current.clone()), &asset.name, recipe, note, prompt, Transform::default())?,
+        )
     }
 
     /// すべてのエンジン共通の登録。リビジョンを公開してから、シーンを 1 回で差し替える。
@@ -432,7 +455,16 @@ impl Kai {
         transform.check()?;
         self.change(store, edit, |assets, nodes| {
             let a = assets.iter().find(|a| a.id == asset_id).ok_or_else(|| KaiError::not_found("モデルがありません"))?;
-            nodes.push(Node { id: new_id("nod"), name: a.name.clone(), parent: None, asset: Some(a.id.clone()), transform, material: None, visible: true, keyframes: vec![] });
+            nodes.push(Node {
+                id: new_id("nod"),
+                name: a.name.clone(),
+                parent: None,
+                asset: Some(a.id.clone()),
+                transform,
+                material: None,
+                visible: true,
+                keyframes: vec![],
+            });
             Ok(())
         })
     }
@@ -600,7 +632,16 @@ impl Kai {
         Ok(json!({"path": path, "bytes": bytes.len(), "role": role, "warnings": rev.warnings}))
     }
 
-    pub fn preview(&self, store: &Store, revision: Option<&str>, width: u32, height: u32, yaw_deg: f32, pitch_deg: f32, wireframe: bool) -> Result<(Value, Vec<u8>)> {
+    pub fn preview(
+        &self,
+        store: &Store,
+        revision: Option<&str>,
+        width: u32,
+        height: u32,
+        yaw_deg: f32,
+        pitch_deg: f32,
+        wireframe: bool,
+    ) -> Result<(Value, Vec<u8>)> {
         let r = self.renderer.as_ref().ok_or_else(|| KaiError::new("unsupported", "この起動方法ではプレビューを描けません"))?;
         if !(64..=2048).contains(&width) || !(64..=2048).contains(&height) || !yaw_deg.is_finite() || !(-89.0..=89.0).contains(&pitch_deg) {
             return Err(KaiError::invalid("画像は 64〜2048 px、見下ろす角度は ±89 度以内で指定してください"));
@@ -632,7 +673,8 @@ impl Kai {
 
     /// 界の外のファイルをプロジェクトの imports/ へ複製する。画面と CLI で人が選んだときだけ使う。
     pub fn copy_into_imports(&self, store: &Store, from: &Path) -> Result<String> {
-        let name = from.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or_else(|| KaiError::invalid("ファイルを指定してください"))?;
+        let name =
+            from.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or_else(|| KaiError::invalid("ファイルを指定してください"))?;
         paths::check_name(&name)?;
         if std::fs::metadata(from)?.len() > glb::MAX_BYTES as u64 {
             return Err(KaiError::new("limit_exceeded", "ファイルが大きすぎます (上限 512 MiB)"));
@@ -662,7 +704,8 @@ impl Kai {
         }
         match path.extension().map(|e| e.to_string_lossy().to_lowercase()).as_deref() {
             Some("glb") => {
-                let base_revision = p.asset_id.as_ref().map(|id| Ok::<_, KaiError>(find_asset(&store.load()?.state, id)?.current.clone())).transpose()?;
+                let base_revision =
+                    p.asset_id.as_ref().map(|id| Ok::<_, KaiError>(find_asset(&store.load()?.state, id)?.current.clone())).transpose()?;
                 let file = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 let model = glb::read(&std::fs::read(&path)?)?;
                 Ok(Imported::Done(self.register(
@@ -673,17 +716,30 @@ impl Kai {
                         base_revision,
                         name: p.name.unwrap_or_else(|| file.trim_end_matches(".glb").chars().take(80).collect()),
                         note: p.note.unwrap_or_else(|| "GLB を取り込み".into()),
-                        provenance: Provenance { engine: "import".into(), engine_version: "glTF 2.0".into(), prompt: p.prompt, params: json!({"path": p.path}), job_id: None, original_name: Some(file) },
+                        provenance: Provenance {
+                            engine: "import".into(),
+                            engine_version: "glTF 2.0".into(),
+                            prompt: p.prompt,
+                            params: json!({"path": p.path}),
+                            job_id: None,
+                            original_name: Some(file),
+                        },
                         recipe: None,
                         files: vec![(FileRole::Display, "display.glb".into(), path)],
                         model,
-                        checks: vec![Check::unverified("import.reference", "元の寸法との比較", "取り込んだファイルには比べる元の寸法がありません")],
+                        checks: vec![Check::unverified(
+                            "import.reference",
+                            "元の寸法との比較",
+                            "取り込んだファイルには比べる元の寸法がありません",
+                        )],
                         warnings: vec![],
                         transform: Transform::default(),
                     },
                 )?))
             }
-            Some("blend") => Ok(Imported::Job(self.start_job(store, "import", serde_json::to_value(&p).expect("json"), p.asset_id.clone(), opt)?)),
+            Some("blend") => {
+                Ok(Imported::Job(self.start_job(store, "import", serde_json::to_value(&p).expect("json"), p.asset_id.clone(), opt)?))
+            }
             _ => Err(KaiError::new("unsupported", "取り込めるのは .glb と .blend です")),
         }
     }
@@ -693,13 +749,21 @@ impl Kai {
     pub fn generate(&self, store: &Store, p: GenerateParams, opt: JobOptions) -> Result<Job> {
         blender::check_parts(&p.parts, &p.edits)?;
         match &p.asset_id {
-            None if p.parts.is_empty() || !p.edits.is_empty() => return Err(KaiError::invalid("新しいモデルには parts が必要です。edits は asset_id と一緒に使ってください")),
-            None if p.name.as_deref().is_none_or(|n| n.trim().is_empty() || n.chars().count() > 80) => return Err(KaiError::invalid("新しいモデルには 80 文字以内の name が必要です")),
-            Some(_) if p.parts.is_empty() && p.edits.is_empty() => return Err(KaiError::invalid("parts か edits のどちらかを指定してください")),
+            None if p.parts.is_empty() || !p.edits.is_empty() => {
+                return Err(KaiError::invalid("新しいモデルには parts が必要です。edits は asset_id と一緒に使ってください"));
+            }
+            None if p.name.as_deref().is_none_or(|n| n.trim().is_empty() || n.chars().count() > 80) => {
+                return Err(KaiError::invalid("新しいモデルには 80 文字以内の name が必要です"));
+            }
+            Some(_) if p.parts.is_empty() && p.edits.is_empty() => {
+                return Err(KaiError::invalid("parts か edits のどちらかを指定してください"));
+            }
             Some(id) if !p.edits.is_empty() => {
                 let rev = store.revision(&find_asset(&store.load()?.state, id)?.current)?;
                 if rev.file(FileRole::Source).is_none_or(|f| !f.name.ends_with(".blend")) {
-                    return Err(KaiError::invalid("このモデルには .blend の原本が無いため、部品の修正 (edits) はできません。parts で作り直してください"));
+                    return Err(KaiError::invalid(
+                        "このモデルには .blend の原本が無いため、部品の修正 (edits) はできません。parts で作り直してください",
+                    ));
                 }
             }
             _ => {}
@@ -708,7 +772,12 @@ impl Kai {
     }
 
     pub fn render(&self, store: &Store, p: RenderParams, opt: JobOptions) -> Result<Job> {
-        if !(64..=4096).contains(&p.width) || !(64..=4096).contains(&p.height) || !(1..=1024).contains(&p.samples) || !p.yaw_deg.is_finite() || !(-89.0..=89.0).contains(&p.pitch_deg) {
+        if !(64..=4096).contains(&p.width)
+            || !(64..=4096).contains(&p.height)
+            || !(1..=1024).contains(&p.samples)
+            || !p.yaw_deg.is_finite()
+            || !(-89.0..=89.0).contains(&p.pitch_deg)
+        {
             return Err(KaiError::invalid("画像は 64〜4096 px、サンプルは 1〜1024、見下ろす角度は ±89 度以内で指定してください"));
         }
         store.revision(&p.revision_id)?;
@@ -802,7 +871,10 @@ impl Kai {
             "render" => {
                 let p: RenderParams = from_params(&job.params)?;
                 let m = store.load_model(&store.revision(&p.revision_id)?)?;
-                std::fs::write(dir.join("base.glb"), glb::write(&[ExportNode { name: "model".into(), parent: None, transform: Transform::default(), model: Some(&m) }])?)?;
+                std::fs::write(
+                    dir.join("base.glb"),
+                    glb::write(&[ExportNode { name: "model".into(), parent: None, transform: Transform::default(), model: Some(&m) }])?,
+                )?;
                 let mut r = job.params.clone();
                 r["mode"] = json!("render");
                 r["base"] = json!("base.glb");
@@ -811,11 +883,19 @@ impl Kai {
             k => return Err(KaiError::new("unsupported", format!("未対応のジョブです: {k}"))),
         };
         let cancel = dir.join("cancel");
-        let report = blender::run_worker(install, &dir, &request, timeout, |p, m| owner.progress(p, m), || cancel.exists() || stop.load(Ordering::Relaxed))?;
+        let report = blender::run_worker(
+            install,
+            &dir,
+            &request,
+            timeout,
+            |p, m| owner.progress(p, m),
+            || cancel.exists() || stop.load(Ordering::Relaxed),
+        )?;
         owner.job.warnings = report.warnings.clone();
         owner.progress(Some(0.95), "検証して登録しています");
         if job.kind == "render" {
-            let bytes = std::fs::read(dir.join("render.png")).map_err(|_| KaiError::new("engine_failed", "レンダリング画像がありません"))?;
+            let bytes =
+                std::fs::read(dir.join("render.png")).map_err(|_| KaiError::new("engine_failed", "レンダリング画像がありません"))?;
             let path = self.write_new(store, "derived", &format!("render-{}.png", &job.id[4..]), &bytes)?;
             let _ = std::fs::remove_file(dir.join("render.png"));
             return Ok(json!({"path": path, "device": report.device}));
@@ -840,9 +920,19 @@ impl Kai {
         match &report.measured {
             Some(b) => {
                 checks.push(Check::size("blender.size", "Blender の計測と界の計測の寸法が一致", b.size, m.size));
-                checks.push(Check::new("blender.triangles", "三角形の数が一致", b.triangles == m.triangles, format!("Blender {} / 界 {}", b.triangles, m.triangles)));
+                checks.push(Check::new(
+                    "blender.triangles",
+                    "三角形の数が一致",
+                    b.triangles == m.triangles,
+                    format!("Blender {} / 界 {}", b.triangles, m.triangles),
+                ));
                 let diff = (b.area - m.area).abs() / b.area.max(1e-12);
-                checks.push(Check::new("blender.area", "表面積が一致", diff <= 1.0e-3, format!("Blender {:.6} m² / 界 {:.6} m² / 許容 0.1%", b.area, m.area)));
+                checks.push(Check::new(
+                    "blender.area",
+                    "表面積が一致",
+                    diff <= 1.0e-3,
+                    format!("Blender {:.6} m² / 界 {:.6} m² / 許容 0.1%", b.area, m.area),
+                ));
             }
             None => checks.push(Check::unverified("blender.size", "Blender の計測との一致", "Blender から計測結果が届いていません")),
         }
@@ -863,7 +953,12 @@ impl Kai {
                     r.size[i] <= part.size[i] + tol && (!part.cuts.is_empty() || r.size[i] >= part.size[i] - tol)
                 });
                 let how = if part.cuts.is_empty() { "" } else { " (切り抜きがあるため外形の上限だけを確認)" };
-                checks.push(Check::new(id, &title, place && fits, format!("依頼 {:?} m / 実測 {:?} m / 位置の差 {moved:.6} m{how}", part.size, r.size)));
+                checks.push(Check::new(
+                    id,
+                    &title,
+                    place && fits,
+                    format!("依頼 {:?} m / 実測 {:?} m / 位置の差 {moved:.6} m{how}", part.size, r.size),
+                ));
             }
             if !p.edits.is_empty() {
                 checks.push(Check::unverified("request.edits", "部品への修正が依頼どおり", "修正した部品ごとの照合はまだ実装していません"));
@@ -872,19 +967,37 @@ impl Kai {
         } else {
             let p: ImportParams = from_params(&job.params)?;
             let file = p.path.rsplit('/').next().unwrap_or("model").to_string();
-            (p.asset_id, p.name.or_else(|| Some(file.trim_end_matches(".blend").chars().take(80).collect())), p.note.or(Some(".blend を取り込み".into())), p.prompt, Some(file))
+            (
+                p.asset_id,
+                p.name.or_else(|| Some(file.trim_end_matches(".blend").chars().take(80).collect())),
+                p.note.or(Some(".blend を取り込み".into())),
+                p.prompt,
+                Some(file),
+            )
         };
         self.register(
             store,
-            &Edit { origin: job.origin.clone(), label: format!("Blender: {}", name.as_deref().unwrap_or("修正版")), ..Default::default() },
+            &Edit {
+                origin: job.origin.clone(), label: format!("Blender: {}", name.as_deref().unwrap_or("修正版")), ..Default::default()
+            },
             Incoming {
                 asset_id,
                 base_revision: job.base_revision.clone(),
                 name: name.unwrap_or_else(|| "モデル".into()),
                 note: note.unwrap_or_else(|| "Blender で生成".into()),
-                provenance: Provenance { engine: "blender".into(), engine_version: install.version.clone(), prompt, params: job.params.clone(), job_id: Some(job.id.clone()), original_name: original },
+                provenance: Provenance {
+                    engine: "blender".into(),
+                    engine_version: install.version.clone(),
+                    prompt,
+                    params: job.params.clone(),
+                    job_id: Some(job.id.clone()),
+                    original_name: original,
+                },
                 recipe: None,
-                files: vec![(FileRole::Source, "source.blend".into(), dir.join("source.blend")), (FileRole::Display, "display.glb".into(), display)],
+                files: vec![
+                    (FileRole::Source, "source.blend".into(), dir.join("source.blend")),
+                    (FileRole::Display, "display.glb".into(), display),
+                ],
                 model,
                 checks,
                 warnings: report.warnings,
@@ -929,8 +1042,12 @@ impl Kai {
 
     pub fn engines(&self) -> Value {
         let blender = match self.blender() {
-            Ok(i) => json!({"id": "blender", "name": "Blender", "status": "available", "version": i.version, "capabilities": blender::capabilities()}),
-            Err(e) => json!({"id": "blender", "name": "Blender", "status": "unavailable", "reason": e.message, "capabilities": blender::capabilities()}),
+            Ok(i) => {
+                json!({"id": "blender", "name": "Blender", "status": "available", "version": i.version, "capabilities": blender::capabilities()})
+            }
+            Err(e) => {
+                json!({"id": "blender", "name": "Blender", "status": "unavailable", "reason": e.message, "capabilities": blender::capabilities()})
+            }
         };
         json!([
             {"id": "kai", "name": "界", "status": "available", "version": env!("CARGO_PKG_VERSION"),
@@ -946,7 +1063,15 @@ fn from_params<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T> {
     serde_json::from_value(v.clone()).map_err(|e| KaiError::corrupt(format!("ジョブの内容を読めません: {e}")))
 }
 
-fn recipe_incoming(asset_id: Option<String>, base: Option<String>, name: &str, recipe: Recipe, note: &str, prompt: Option<String>, transform: Transform) -> Result<Incoming> {
+fn recipe_incoming(
+    asset_id: Option<String>,
+    base: Option<String>,
+    name: &str,
+    recipe: Recipe,
+    note: &str,
+    prompt: Option<String>,
+    transform: Transform,
+) -> Result<Incoming> {
     let model = build_recipe(&recipe)?;
     let size = measure(&model).size;
     Ok(Incoming {
@@ -954,7 +1079,14 @@ fn recipe_incoming(asset_id: Option<String>, base: Option<String>, name: &str, r
         base_revision: base,
         name: name.into(),
         note: note.into(),
-        provenance: Provenance { engine: "kai".into(), engine_version: env!("CARGO_PKG_VERSION").into(), prompt, params: json!(recipe), job_id: None, original_name: None },
+        provenance: Provenance {
+            engine: "kai".into(),
+            engine_version: env!("CARGO_PKG_VERSION").into(),
+            prompt,
+            params: json!(recipe),
+            job_id: None,
+            original_name: None,
+        },
         checks: vec![Check::size("request.size", "寸法が依頼どおり", recipe.primitive.nominal_size(), size)],
         recipe: Some(recipe),
         files: vec![],
