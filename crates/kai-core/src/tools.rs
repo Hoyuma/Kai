@@ -258,7 +258,7 @@ pub fn all() -> Vec<Tool> {
                 &["project", "path"],
                 with(
                     with(project(), with(request(), wait())),
-                    json!({"path": s("例: imports/car.glb"), "name": s(""), "asset_id": s("指定すると、そのモデルの新しいリビジョンになる"), "note": s(""), "prompt": s("制作時の依頼文")}),
+                    json!({"path": s("例: imports/car.glb"), "source_path": s("GLB に添える編集用の原本 (.sc / .blend / .FCStd / .step)"), "solid_path": s("GLB に添える STEP"), "made_with": s("作ったソフトと版。例: SolidCraft 0.75.0"), "name": s(""), "asset_id": s("指定すると、そのモデルの新しいリビジョンになる"), "note": s(""), "prompt": s("制作時の依頼文")}),
                 ),
             ),
             |k, mut v| {

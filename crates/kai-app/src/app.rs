@@ -241,7 +241,16 @@ impl App {
                 kai.import(
                     &store,
                     &edit,
-                    ImportParams { path, name: None, asset_id: None, prompt: None, note: None },
+                    ImportParams {
+                        path,
+                        source_path: None,
+                        solid_path: None,
+                        made_with: None,
+                        name: None,
+                        asset_id: None,
+                        prompt: None,
+                        note: None,
+                    },
                     JobOptions::default(),
                 )?;
                 Ok("取り込みを受け付けました".into())

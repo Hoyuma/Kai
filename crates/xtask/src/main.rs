@@ -40,7 +40,7 @@ fn main() {
     }
     if mode == "e2e" {
         step("E2E (Blender・GPU)", &mut || {
-            let out = cargo(&root, &["test", "-p", "kai-cli", "--test", "it", "--no-fail-fast", "--", "--ignored"])?;
+            let out = cargo(&root, &["test", "-p", "kai-cli", "-p", "kai-app", "--no-fail-fast", "--", "--ignored"])?;
             manifest::check_ran(&root, &out, "e2e")
         });
     }

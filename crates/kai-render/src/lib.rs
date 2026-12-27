@@ -455,7 +455,7 @@ impl Renderer {
                     world: it.world.to_cols_array_2d(),
                     normal: normal.to_cols_array_2d(),
                     base_color: m.base_color,
-                    params: [m.metallic, m.roughness, f32::from(it.selected), 0.0],
+                    params: [m.metallic, m.roughness, 0.0, 0.0],
                     emissive: [m.emissive[0], m.emissive[1], m.emissive[2], 0.0],
                 };
                 let wire = if it.ghost {

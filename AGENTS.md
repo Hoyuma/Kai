@@ -1,0 +1,42 @@
+# 界の開発ルール (全エージェント共通)
+
+Claude Code・Codex・その他の自動化に同じ強さで適用する。**AI が作り、機械が守り、人が決める。**
+
+## 始めるとき
+
+1. `git status` と今のブランチを確認する。自分が作っていない変更は消さない・上書きしない。
+2. [docs/STATUS.md](docs/STATUS.md) を読む。
+3. [docs/README.md](docs/README.md) から、触る範囲の契約と ADR を読む。
+4. `cargo xtask fast` が通ることを確認する。
+
+## 重要な場所
+
+| 場所 | 役割 |
+|---|---|
+| `crates/kai-geom` | 形状・計測・GLB・補間。ファイルも GPU も知らない研究の中核 |
+| `crates/kai-core` | Application Service (`service.rs`)、保存 (`store.rs`)、ジョブ、Blender、ツール一覧 (`tools.rs`) |
+| `crates/kai-core/worker/kai_worker.py` | Blender の中で動く唯一の Python |
+| `crates/kai-render` | 独自レンダラー (wgpu・WGSL) |
+| `crates/kai-app` / `crates/kai-cli` | 画面 / CLI と MCP。処理は持たない |
+| `crates/kai-testkit` | 偽の Blender と、保存・ジョブ・ツールの結合テスト |
+| `crates/xtask` | Architecture Guard と品質ゲート |
+| `fixtures/project-v1` | 形式 1 の基準作品。**書き換えない**。形式を変えるなら新しい版を足す |
+
+## 守ること
+
+- 約束を変えるときは、契約と ADR を先に直す。過去の ADR は消さず、新しい番号で覆す。
+- 新しい操作は `kai-core` の Service に作り、UI と MCP の両方から同じものを呼ぶ。ツールを変えたら `docs/MCP-TOOLS.md` を生成し直す。
+- テストを通すために、assertion を弱める・ignore にする・Guard の例外を足すことをしない。
+- 不変条件のテストを足したら、直前に `// Integrity: INV-xxx` を書き、manifest に登録する。ID は再利用しない。
+- 確かめていないことを「確認済み」と書かない。測っていない数字を載せない。Blender・GPU・画面・Claude Code・Codex は、それぞれ別に確かめる。
+- 見た目だけの機能を置かない。未実装なら画面と `engine_list` に「未実装」と出す。
+- 通信するコード、任意のコードを実行する口、利用者の設定ファイルを書き換える処理を足さない。
+- 作品・素材・鍵・Blender 本体を Git に入れない。`git add -f` は使わない。
+- `git reset --hard`・`git clean`・force push・公開済み履歴の書き換えをしない。
+
+## 終えるとき
+
+1. `cargo xtask full`。Blender・描画・画面に触れたら `cargo xtask e2e` も。依存を変えたら `cargo deny check`。
+2. 画面を変えたら `docs/design/` のモックとスクリーンショットを直す。
+3. `docs/STATUS.md` に、確かめたこと・確かめていないこと・次の一手・再現コマンドを書く。
+4. 意図した差分だけをコミットする。push と公開は、人に頼まれたときだけ。

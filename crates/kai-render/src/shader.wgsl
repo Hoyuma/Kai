@@ -11,7 +11,7 @@ struct Object {
   world: mat4x4f,
   normal: mat4x4f,
   base_color: vec4f,
-  params: vec4f,   // metallic, roughness, 強調, 両面
+  params: vec4f,   // metallic, roughness, 予備, 予備
   emissive: vec4f,
 };
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -88,8 +88,6 @@ fn to_eye(world: vec3f) -> vec3f {
   let fe = f0 + (max(vec3f(1.0 - o.params.y), f0) - f0) * pow(1.0 - nv, 5.0);
   c += diffuse * sky * 0.75 + env * fe * mix(1.0, 0.6, a) + o.emissive.rgb;
   c = neutral(c);
-  // 選択中は縁だけを色づける
-  c = mix(c, vec3f(0.10, 0.47, 0.60), o.params.z * pow(1.0 - nv, 2.0) * 0.8);
   return vec4f(c, 1.0);
 }
 

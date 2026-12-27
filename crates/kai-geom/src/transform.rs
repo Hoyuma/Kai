@@ -28,7 +28,8 @@ impl Transform {
 
     pub fn euler_deg(&self) -> [f32; 3] {
         let (x, y, z) = self.quat().to_euler(EulerRot::XYZ);
-        [x.to_degrees(), y.to_degrees(), z.to_degrees()]
+        // -0.0 を 0.0 にそろえる
+        [x, y, z].map(|v| v.to_degrees() + 0.0)
     }
 
     pub fn set_euler_deg(&mut self, d: [f32; 3]) {

@@ -18,6 +18,7 @@ const HELP: &str = "界 - kai - コマンドライン
   mcp                          MCP サーバーを標準入出力で動かす (AI クライアントが起動する)
   mcp-config claude|codex      接続設定を表示する。ファイルは書き換えない
   doctor                       GPU・Blender・保存先を確認する
+  bench                        界のレンダラーの速さを、この PC で測る
   tools [--markdown]           ツールの一覧
   call <ツール> '<JSON>'       MCP と同じツールを 1 回呼ぶ (JSON の代わりに @ファイル も可)
   import <プロジェクト> <ファイル> [名前]
@@ -45,6 +46,7 @@ fn main() {
         }
         ["mcp-config", client] => setup::config(client, &workspace),
         ["doctor"] => setup::doctor(&kai("cli")),
+        ["bench"] => setup::bench(),
         ["tools"] => Ok(tools::all().iter().map(|t| format!("{:24} {}", t.name, t.description)).collect::<Vec<_>>().join("\n")),
         ["tools", "--markdown"] => Ok(tools::markdown()),
         ["call", name] => call(&kai("cli"), name, "{}"),
@@ -99,7 +101,12 @@ fn import(kai: &Kai, project: &str, file: &str, name: Option<String>) -> Result<
     let store = kai.open_project(project)?;
     let path = kai.copy_into_imports(&store, &PathBuf::from(file))?;
     let edit = Edit { label: "取り込み".into(), origin: kai.origin.into(), ..Default::default() };
-    let v = match kai.import(&store, &edit, ImportParams { path, name, asset_id: None, prompt: None, note: None }, JobOptions::default())? {
+    let v = match kai.import(
+        &store,
+        &edit,
+        ImportParams { path, source_path: None, solid_path: None, made_with: None, name, asset_id: None, prompt: None, note: None },
+        JobOptions::default(),
+    )? {
         Imported::Done(c) => json!(c),
         Imported::Job(j) => finish(kai, project, json!(j))?,
     };

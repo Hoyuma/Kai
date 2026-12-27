@@ -16,3 +16,7 @@ eframe.workspace = true
 glam.workspace = true
 serde_json.workspace = true
 rfd.workspace = true
+
+[dev-dependencies]
+egui_kittest.workspace = true
+tempfile.workspace = true

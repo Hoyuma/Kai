@@ -71,7 +71,16 @@ fn a_failure_at_any_step_leaves_the_project_intact() {
         let files = tree(b.store.root());
         let broken =
             b.store.clone().with_fault(Arc::new(move |p| if p == point { Err(std::io::Error::other("注入した障害")) } else { Ok(()) }));
-        let p = ImportParams { path: glb, name: None, asset_id: Some(one.asset_id.clone()), prompt: None, note: None };
+        let p = ImportParams {
+            path: glb,
+            source_path: None,
+            solid_path: None,
+            made_with: None,
+            name: None,
+            asset_id: Some(one.asset_id.clone()),
+            prompt: None,
+            note: None,
+        };
         assert!(b.kai.import(&broken, &Edit::default(), p.clone(), JobOptions::default()).is_err(), "{point}");
         let s = Store::open(b.store.root()).unwrap();
         let after = s.load().unwrap();
@@ -158,7 +167,16 @@ fn a_tampered_original_is_detected_and_not_used() {
     let b = bench();
     add(&b.kai, &b.store, 2.0);
     b.kai.export_scene(&b.store, "a.glb").unwrap();
-    let p = ImportParams { path: "exports/a.glb".into(), name: None, asset_id: None, prompt: None, note: None };
+    let p = ImportParams {
+        path: "exports/a.glb".into(),
+        source_path: None,
+        solid_path: None,
+        made_with: None,
+        name: None,
+        asset_id: None,
+        prompt: None,
+        note: None,
+    };
     let Imported::Done(c) = b.kai.import(&b.store, &Edit::default(), p, JobOptions::default()).unwrap() else { panic!() };
     let rev = b.store.revision(&c.revision_id).unwrap();
     assert_eq!(rev.status, kai_core::geom::CheckStatus::Unverified);
@@ -236,7 +254,16 @@ fn paths_outside_the_project_are_refused() {
         &abs,
     ] {
         assert_eq!(b.store.path(p).unwrap_err().code, "path_denied", "{p}");
-        let q = ImportParams { path: p.into(), name: None, asset_id: None, prompt: None, note: None };
+        let q = ImportParams {
+            path: p.into(),
+            source_path: None,
+            solid_path: None,
+            made_with: None,
+            name: None,
+            asset_id: None,
+            prompt: None,
+            note: None,
+        };
         assert!(b.kai.import(&b.store, &Edit::default(), q, JobOptions::default()).is_err(), "{p}");
     }
     for n in ["..", "a/b", "a\\b", "C:", "nul", " x", "x.", ".x", ""] {
@@ -273,4 +300,34 @@ fn a_moved_project_folder_still_opens() {
     assert_eq!(s.revision(&c.revision_id).unwrap().measurement.size[0], 2.0);
     let text = std::fs::read_to_string(to.join("project.json")).unwrap();
     assert!(!text.contains("Temp") && !text.contains(":\\\\"));
+}
+
+// Integrity: INV-001, INV-006, INV-008
+#[test]
+fn cad_originals_and_solids_are_kept_beside_the_mesh() {
+    let b = bench();
+    add(&b.kai, &b.store, 2.0);
+    b.kai.export_scene(&b.store, "a.glb").unwrap();
+    let dir = b.store.root().join("imports");
+    std::fs::write(dir.join("p.sc"), b"parametric").unwrap();
+    std::fs::write(dir.join("p.step"), b"ISO-10303-21;").unwrap();
+    let p = |source: &str, solid: &str| ImportParams {
+        path: "exports/a.glb".into(),
+        source_path: Some(source.into()),
+        solid_path: Some(solid.into()),
+        made_with: Some("SolidCraft 0.75.0".into()),
+        name: None,
+        asset_id: None,
+        prompt: None,
+        note: None,
+    };
+    let go = |p| b.kai.import(&b.store, &Edit::default(), p, JobOptions::default());
+    let Imported::Done(c) = go(p("imports/p.sc", "imports/p.step")).unwrap() else { panic!() };
+    let r = b.store.revision(&c.revision_id).unwrap();
+    for (role, bytes) in [(FileRole::Source, &b"parametric"[..]), (FileRole::Solid, b"ISO-10303-21;")] {
+        assert_eq!(std::fs::read(b.store.revision_file(&r, role).unwrap()).unwrap(), bytes);
+    }
+    assert_eq!((r.provenance.engine_version.as_str(), r.status), ("SolidCraft 0.75.0", kai_core::geom::CheckStatus::Unverified));
+    assert_eq!(go(p("../../x.sc", "imports/p.step")).err().unwrap().code, "path_denied");
+    assert_eq!(go(p("imports/p.sc", "imports/p.sc")).err().unwrap().code, "unsupported");
 }

@@ -34,6 +34,76 @@ impl Headless {
         Ok(g.as_ref().expect("set").2.clone())
     }
 
+    /// 同じ形状を `instances` 個並べて描き、GPU が終わるまでの 1 枚ごとの時間 (ms) を返す。
+    pub fn benchmark(
+        &self,
+        model: &kai_core::geom::Model,
+        instances: usize,
+        size: [u32; 2],
+        frames: usize,
+    ) -> Result<(crate::Stats, Vec<f64>)> {
+        self.adapter()?;
+        let g = self.0.lock().unwrap();
+        let (device, queue, _) = g.as_ref().expect("set");
+        let mut r = Renderer::new(device.clone(), queue.clone());
+        r.resize(size);
+        let b = model_bounds(model, glam::Mat4::IDENTITY);
+        let step = b.map_or(1.0, |b| b.size()[0] * 1.1);
+        let side = (instances as f32).sqrt().ceil() as usize;
+        let worlds: Vec<_> = (0..instances)
+            .map(|i| glam::Mat4::from_translation(glam::Vec3::new((i % side) as f32, 0.0, (i / side) as f32) * step))
+            .collect();
+        let mut camera = Camera::default();
+        if let Some(b) = worlds.iter().filter_map(|w| model_bounds(model, *w)).reduce(|a, b| Bounds::union(Some(a), b)) {
+            camera.fit(&b, size[0] as f32 / size[1] as f32);
+        }
+        let mut ms = Vec::new();
+        let bounds: Vec<_> = worlds.iter().map(|w| model_bounds(model, *w)).collect();
+        let scene = || Scene {
+            items: worlds
+                .iter()
+                .zip(&bounds)
+                .map(|(w, b)| Item { key: "bench", model, world: *w, material: None, selected: false, ghost: false, bounds: *b })
+                .collect(),
+            camera,
+            wireframe: false,
+            grid: true,
+        };
+        // 1 枚ごとに画素を 1 つ読み戻す。GPU が描き終えないと値が届かないので、待ち漏れが起きない
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 256,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        for i in 0..frames + 5 {
+            let t = std::time::Instant::now();
+            r.render(&scene());
+            let mut enc = device.create_command_encoder(&Default::default());
+            enc.copy_texture_to_buffer(
+                r.output_texture().as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buf,
+                    layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: None },
+                },
+                wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            );
+            queue.submit([enc.finish()]);
+            buf.map_async(wgpu::MapMode::Read, .., |_| {});
+            device
+                .poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(20)) })
+                .map_err(gpu_error)?;
+            drop(buf.get_mapped_range(..).map_err(gpu_error)?);
+            buf.unmap();
+            // 最初の数枚は転送と準備を含むので数えない
+            if i >= 5 {
+                ms.push(t.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+        ms.sort_by(f64::total_cmp);
+        Ok((r.stats, ms))
+    }
+
     /// RGBA8 の画素。
     pub fn pixels(&self, req: &PreviewRequest) -> Result<Vec<u8>> {
         self.adapter()?;

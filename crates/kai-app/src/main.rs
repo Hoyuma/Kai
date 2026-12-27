@@ -3,6 +3,8 @@
 
 mod app;
 mod panels;
+#[cfg(test)]
+mod ui_test;
 mod viewport;
 mod watch;
 
@@ -32,7 +34,13 @@ fn main() -> eframe::Result {
             .with_min_inner_size([960.0, 600.0]),
         ..Default::default()
     };
-    if let eframe::egui_wgpu::WgpuSetup::CreateNew(c) = &mut options.wgpu_options.wgpu_setup {
+    use_gpu(&mut options.wgpu_options.wgpu_setup);
+    eframe::run_native("kai", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, kai, project)?))))
+}
+
+/// 高性能な GPU を、その装置の上限まで使う。
+fn use_gpu(setup: &mut eframe::egui_wgpu::WgpuSetup) {
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(c) = setup {
         c.power_preference = eframe::wgpu::PowerPreference::HighPerformance;
         c.device_descriptor = Arc::new(|adapter| eframe::wgpu::DeviceDescriptor {
             label: Some("kai"),
@@ -40,5 +48,4 @@ fn main() -> eframe::Result {
             ..Default::default()
         });
     }
-    eframe::run_native("kai", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, kai, project)?))))
 }

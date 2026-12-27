@@ -142,6 +142,9 @@ fn a_late_ai_result_does_not_replace_a_newer_human_edit() {
     std::fs::write(b.store.root().join("imports/human.glb"), glb).unwrap();
     let p = kai_core::service::ImportParams {
         path: "imports/human.glb".into(),
+        source_path: None,
+        solid_path: None,
+        made_with: None,
         name: None,
         asset_id: Some(asset.clone()),
         prompt: None,

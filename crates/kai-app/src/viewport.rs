@@ -28,6 +28,7 @@ pub struct Viewport {
     problems: Vec<String>,
     /// 描画の準備にかかった CPU 時間 (ms)。GPU の時間ではない
     pub cpu_ms: f32,
+    pub rect: egui::Rect,
 }
 
 impl Viewport {
@@ -46,6 +47,7 @@ impl Viewport {
             bounds: HashMap::new(),
             problems: vec![],
             cpu_ms: 0.0,
+            rect: egui::Rect::NOTHING,
         }
     }
 
@@ -96,6 +98,7 @@ impl App {
 
     fn draw_scene(&mut self, ui: &egui::Ui, frame: &eframe::Frame, r: &egui::Response) {
         let rect = r.rect;
+        self.view.rect = rect;
         let ppp = ui.ctx().pixels_per_point();
         let size = [(rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32];
         let aspect = size[0] as f32 / size[1] as f32;

@@ -164,6 +164,15 @@ pub fn pitch() -> f32 {
 pub struct ImportParams {
     /// プロジェクトの中の相対パス
     pub path: String,
+    /// GLB に添える、編集できる原本 (CAD のファイルなど)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<String>,
+    /// GLB に添える STEP
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solid_path: Option<String>,
+    /// 作ったソフトの名前と版
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_with: Option<String>,
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
@@ -717,6 +726,21 @@ impl Kai {
                     p.asset_id.as_ref().map(|id| Ok::<_, KaiError>(find_asset(&store.load()?.state, id)?.current.clone())).transpose()?;
                 let file = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 let model = glb::read(&std::fs::read(&path)?)?;
+                let mut files = vec![(FileRole::Display, "display.glb".to_string(), path)];
+                let mut checks =
+                    vec![Check::unverified("import.reference", "元の寸法との比較", "取り込んだファイルには比べる元の寸法がありません")];
+                for (role, name, given) in [(FileRole::Source, "source", &p.source_path), (FileRole::Solid, "solid", &p.solid_path)] {
+                    let Some(rel) = given else { continue };
+                    let (from, ext) = companion(store, rel, role)?;
+                    files.push((role, format!("{name}.{ext}"), from));
+                }
+                if files.len() > 1 {
+                    checks.push(Check::unverified(
+                        "import.companions",
+                        "添えた原本・ソリッドと表示用メッシュが同じ形",
+                        "界は原本と STEP の中身をまだ読めません",
+                    ));
+                }
                 Ok(Imported::Done(self.register(
                     store,
                     edit,
@@ -727,24 +751,23 @@ impl Kai {
                         note: p.note.unwrap_or_else(|| "GLB を取り込み".into()),
                         provenance: Provenance {
                             engine: "import".into(),
-                            engine_version: "glTF 2.0".into(),
+                            engine_version: p.made_with.clone().unwrap_or_else(|| "glTF 2.0".into()),
                             prompt: p.prompt,
-                            params: json!({"path": p.path}),
+                            params: json!({"path": p.path, "source_path": p.source_path, "solid_path": p.solid_path}),
                             job_id: None,
                             original_name: Some(file),
                         },
                         recipe: None,
-                        files: vec![(FileRole::Display, "display.glb".into(), path)],
+                        files,
                         model,
-                        checks: vec![Check::unverified(
-                            "import.reference",
-                            "元の寸法との比較",
-                            "取り込んだファイルには比べる元の寸法がありません",
-                        )],
+                        checks,
                         warnings: vec![],
                         transform: Transform::default(),
                     },
                 )?))
+            }
+            Some("blend") if p.source_path.is_some() || p.solid_path.is_some() => {
+                Err(KaiError::invalid("source_path と solid_path は .glb と一緒に使ってください"))
             }
             Some("blend") => Ok(Imported::Job(Box::new(self.start_job(
                 store,
@@ -1066,10 +1089,25 @@ impl Kai {
             {"id": "kai", "name": "界", "status": "available", "version": env!("CARGO_PKG_VERSION"),
              "capabilities": {"primitives": ["box", "sphere", "cylinder", "plane"], "measure": true, "validate": true, "import": ["glb"], "export": ["glb"], "preview": self.renderer.is_some(), "keyframes": true}},
             blender,
-            {"id": "solidcraft", "name": "SolidCraft", "status": "not_implemented", "reason": "ADR 0008 の技術検証の段階です。書き出した GLB は asset_import で取り込めます", "capabilities": {}},
+            {"id": "solidcraft", "name": "SolidCraft", "status": "not_implemented", "reason": "ADR 0008 の技術検証の段階です。書き出した GLB は、原本と STEP を添えて asset_import で取り込めます", "capabilities": {}},
             {"id": "unreal", "name": "Unreal Engine", "status": "not_implemented", "reason": "ADR 0007 の計画の段階です", "capabilities": {}},
         ])
     }
+}
+
+/// GLB に添えるファイル。プロジェクトの中にあり、役割に合う種類のものだけを受け付ける。
+fn companion(store: &Store, rel: &str, role: FileRole) -> Result<(PathBuf, String)> {
+    let path = store.path(rel)?;
+    let meta = std::fs::metadata(&path).map_err(|_| KaiError::not_found(format!("{rel} がありません")))?;
+    if !meta.is_file() || meta.len() > glb::MAX_BYTES as u64 {
+        return Err(KaiError::new("limit_exceeded", "ファイルではないか、大きすぎます (上限 512 MiB)"));
+    }
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let ok: &[&str] = if role == FileRole::Solid { &["step", "stp"] } else { &["sc", "solidcraft", "blend", "fcstd", "step", "stp"] };
+    if !ok.contains(&ext.as_str()) {
+        return Err(KaiError::new("unsupported", format!("この役割で添えられるのは {} です", ok.join(" / "))));
+    }
+    Ok((path, ext))
 }
 
 fn from_params<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T> {

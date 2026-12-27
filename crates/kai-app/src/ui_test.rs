@@ -1,0 +1,145 @@
+//! 本物の画面のコードに、キーとマウスのイベントを流して確かめる。描画に GPU を使う。
+use crate::app::App;
+use eframe::egui::{Key, Modifiers, Pos2, accesskit::Role, vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use kai_core::Kai;
+use std::path::Path;
+use std::time::Duration;
+
+type Ui = Harness<'static, App>;
+
+fn open(ws: &Path) -> Ui {
+    let (kai, path) = (Kai::new(ws.into(), "ui"), ws.join("画面"));
+    let mut setup = eframe::egui_wgpu::WgpuSetup::CreateNew(eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle());
+    crate::use_gpu(&mut setup);
+    let mut h =
+        Harness::builder().with_size([1400.0, 1000.0]).wgpu_setup(setup).build_eframe(move |cc| App::new(cc, kai, Some(path)).unwrap());
+    settle(&mut h);
+    h
+}
+
+/// 裏の見張りの知らせが届くまで、実際の時間を進めながら描く。
+fn settle(h: &mut Ui) {
+    for _ in 0..12 {
+        h.run_steps(2);
+        std::thread::sleep(Duration::from_millis(60));
+    }
+}
+
+fn click(h: &mut Ui, label: &str) {
+    h.get_all_by_role_and_label(Role::Button, label).last().unwrap().click();
+    settle(h);
+}
+
+fn field(h: &Ui, i: usize) -> Pos2 {
+    h.query_all_by_role(Role::SpinButton).nth(i).expect("数値欄").rect().center()
+}
+
+fn drag(h: &mut Ui, from: Pos2, by: eframe::egui::Vec2) {
+    h.hover_at(from);
+    h.run_steps(1);
+    h.drag_at(from);
+    h.run_steps(1);
+    for i in 1..=8 {
+        h.hover_at(from + by * (i as f32 / 8.0));
+        h.run_steps(1);
+    }
+    h.drop_at(from + by);
+    settle(h);
+}
+
+fn type_value(h: &mut Ui, i: usize, text: &str) {
+    let at = field(h, i);
+    h.hover_at(at);
+    h.drag_at(at);
+    h.run_steps(1);
+    h.drop_at(at);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.event(eframe::egui::Event::Text(text.into()));
+    h.run_steps(1);
+    h.key_press(Key::Enter);
+    settle(h);
+}
+
+fn generation(h: &Ui) -> u64 {
+    h.state().open.as_ref().unwrap().snap.project.generation
+}
+fn position(h: &Ui) -> [f32; 3] {
+    h.state().open.as_ref().unwrap().snap.state.nodes[0].transform.translation
+}
+
+// Integrity: INV-002, INV-009
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_ui_create_resize_move_undo_and_reopen() {
+    let d = tempfile::tempdir().unwrap();
+    Kai::new(d.path().into(), "cli").create_project("画面").unwrap();
+    let mut h = open(d.path());
+
+    click(&mut h, "箱");
+    let o = h.state().open.as_ref().unwrap();
+    assert_eq!((o.snap.state.nodes.len(), o.models.len()), (1, 1));
+
+    // 位置・回転・拡大の 9 欄の次が、形状の寸法 X
+    type_value(&mut h, 9, "2.5");
+    assert_eq!(generation(&h), 2, "確定ボタンを押すまで保存しない");
+    click(&mut h, "この寸法で新しい版を作る");
+    let o = h.state().open.as_ref().unwrap();
+    let rev = o.current(o.node().unwrap()).unwrap();
+    assert_eq!((rev.number, rev.measurement.size), (2, [2.5, 1.0, 1.0]));
+
+    // 数字の入力と、欄のドラッグ。どちらも 1 回の保存になる
+    let g = generation(&h);
+    type_value(&mut h, 2, "1.25");
+    assert_eq!((position(&h), generation(&h)), ([0.0, 0.5, 1.25], g + 1));
+    let at = field(&h, 0);
+    drag(&mut h, at, vec2(60.0, 0.0));
+    assert!(position(&h)[0] > 0.1, "{:?}", position(&h));
+    assert_eq!(generation(&h), g + 2);
+
+    // 視点の操作は作品を変えない
+    let (yaw, dist) = (h.state().view.camera.yaw, h.state().view.camera.distance);
+    drag(&mut h, Pos2::new(420.0, 700.0), vec2(80.0, 10.0));
+    assert!((h.state().view.camera.yaw - yaw).abs() > 0.3);
+    h.hover_at(Pos2::new(650.0, 500.0));
+    h.event(eframe::egui::Event::MouseWheel {
+        unit: eframe::egui::MouseWheelUnit::Line,
+        source: eframe::egui::MouseWheelSource::Wheel,
+        delta: vec2(0.0, 3.0),
+        phase: eframe::egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    });
+    settle(&mut h);
+    assert!(h.state().view.camera.distance < dist);
+    assert_eq!(generation(&h), g + 2);
+
+    // 3D ビューでモデルを掴んで動かす
+    h.state_mut().view.fit = true;
+    click(&mut h, "移動");
+    let before = position(&h);
+    let v = h.state().view.rect;
+    drag(&mut h, v.center(), vec2(90.0, 0.0));
+    let after = position(&h);
+    assert!((after[0] - before[0]).hypot(after[2] - before[2]) > 0.05, "{before:?} → {after:?}");
+    assert!((after[1] - before[1]).abs() < 1e-4, "水平に動く");
+    assert_eq!(generation(&h), g + 3);
+    click(&mut h, "元に戻す");
+    assert_eq!(position(&h), before);
+
+    // 別のプロセスの編集が、開いたままの画面に届く
+    let ai = Kai::new(d.path().into(), "mcp");
+    let args = serde_json::json!({"project": "画面", "name": "AI の球", "primitive": {"shape": "sphere", "radius": 0.5}});
+    kai_core::tools::call(&ai, "mesh_create_primitive", args).unwrap();
+    settle(&mut h);
+    assert_eq!(h.state().open.as_ref().unwrap().models.len(), 3);
+
+    let image = h.render().unwrap();
+    if let Some(p) = std::env::var_os("KAI_UI_SHOT") {
+        image.save(p).unwrap();
+    }
+    let state = h.state().open.as_ref().unwrap().snap.state.clone();
+    drop(h);
+    assert_eq!(open(d.path()).state().open.as_ref().unwrap().snap.state, state);
+}

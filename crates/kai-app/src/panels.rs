@@ -58,11 +58,13 @@ fn section(ui: &mut egui::Ui, t: &str) {
 fn xyz(ui: &mut egui::Ui, name: &str, v: &mut [f32], speed: f64, suffix: &str) -> (bool, bool) {
     let (mut changed, mut done) = (false, false);
     ui.horizontal(|ui| {
-        ui.add_sized([34.0, 20.0], egui::Label::new(name));
+        ui.set_height(24.0);
+        ui.add_sized([34.0, 24.0], egui::Label::new(name));
         for x in v {
-            let r = ui.add_sized([68.0, 22.0], DragValue::new(x).speed(speed).max_decimals(4).suffix(suffix));
+            let r = ui.add_sized([68.0, 24.0], DragValue::new(x).speed(speed).max_decimals(4).suffix(suffix));
             changed |= r.changed();
-            done |= r.drag_stopped() || r.lost_focus();
+            // 支援技術からの入力は、ドラッグもフォーカスも伴わずに値だけが変わる
+            done |= r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged() && !r.has_focus());
         }
     });
     (changed, done)
@@ -683,11 +685,7 @@ impl App {
                 && ui.button("この時刻の姿勢をインスペクターへ").clicked()
                 && let Some(t) = sample(&keys, time)
             {
-                o.draft = Some((node.id.clone(), t));
-                commit = false;
-            }
-            if o.draft.as_ref().is_some_and(|d| d.0 == node.id) && ui.button("確定").clicked() {
-                settle = o.draft.take().map(|d| d.1);
+                settle = Some(t);
             }
         });
         let mut remove = None;
