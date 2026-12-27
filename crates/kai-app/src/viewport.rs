@@ -58,6 +58,11 @@ impl Viewport {
         self.bounds.clear();
     }
 
+    /// 掴んでいるモデルを、動かさずに手放す。
+    pub fn release(&mut self) {
+        self.grab = None;
+    }
+
     pub fn stats(&self) -> kai_render::Stats {
         self.renderer.stats
     }

@@ -358,15 +358,16 @@ impl App {
     fn name_and_place(&mut self, ui: &mut egui::Ui, node: &kai_core::model::Node) {
         let Some(o) = &mut self.open else { return };
         let mut patch = None;
+        let live = o.discard == 0;
         section(ui, "名前");
         let mut name = o.draft_name.as_ref().filter(|(id, _)| *id == node.id).map_or(node.name.clone(), |d| d.1.clone());
         let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY));
-        if r.changed() {
+        if live && r.changed() {
             o.draft_name = Some((node.id.clone(), name.clone()));
         }
         if r.lost_focus() {
             o.draft_name = None;
-            if name != node.name {
+            if live && name != node.name {
                 patch = Some(("名前を変更", NodePatch { name: Some(name), ..Default::default() }));
             }
         }
@@ -379,12 +380,12 @@ impl App {
         if b.0 {
             t.set_euler_deg(e);
         }
-        if a.0 || b.0 || c.0 {
+        if live && (a.0 || b.0 || c.0) {
             o.draft = Some((node.id.clone(), t));
         }
         if a.1 || b.1 || c.1 {
             o.draft = None;
-            if t != node.transform {
+            if live && t != node.transform {
                 patch = Some(("位置・回転・拡大を変更", NodePatch { transform: Some(t), ..Default::default() }));
             }
         }
@@ -445,14 +446,14 @@ impl App {
             Some(m) => {
                 let mut d = o.draft_material.as_ref().filter(|(id, _)| *id == node.id).map_or(m.clone(), |d| d.1.clone());
                 let (changed, done) = material_ui(ui, &mut d);
-                if changed {
+                if changed && o.discard == 0 {
                     o.draft_material = Some((node.id.clone(), d.clone()));
                 }
                 // 色の選択は別の窓なので、窓が閉じてマウスを離したら確定する
                 let settled = o.draft_material.is_some() && !changed && !ui.input(|i| i.pointer.any_down());
                 if done || settled {
                     o.draft_material = None;
-                    if d != *m {
+                    if d != *m && o.discard == 0 {
                         patch = Some(Some(d));
                     }
                 }

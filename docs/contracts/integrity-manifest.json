@@ -83,6 +83,11 @@
         {
           "file": "crates/kai-testkit/tests/it/storage.rs",
           "test": "stale_edits_are_refused"
+        },
+        {
+          "file": "crates/kai-app/src/ui_test.rs",
+          "test": "e2e_ui_does_not_overwrite_an_edit_that_arrived_while_typing_or_dragging",
+          "layer": "e2e"
         }
       ]
     },
@@ -148,6 +153,11 @@
           "file": "crates/kai-cli/tests/it/e2e.rs",
           "test": "e2e_the_same_parts_agree_in_both_engines",
           "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/e2e.rs",
+          "test": "e2e_gpu_mirrored_objects_show_their_outside",
+          "layer": "e2e"
         }
       ]
     },
@@ -175,6 +185,10 @@
         {
           "file": "crates/kai-testkit/tests/it/storage.rs",
           "test": "cad_originals_and_solids_are_kept_beside_the_mesh"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/storage.rs",
+          "test": "internal_folders_that_are_junctions_are_refused"
         }
       ]
     },
@@ -256,6 +270,10 @@
           "file": "crates/kai-cli/tests/it/e2e.rs",
           "test": "e2e_the_same_parts_agree_in_both_engines",
           "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/storage.rs",
+          "test": "inspection_rechecks_the_file_even_after_it_was_shown"
         }
       ]
     },

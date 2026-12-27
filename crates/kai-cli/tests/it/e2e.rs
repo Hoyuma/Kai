@@ -194,3 +194,29 @@ fn e2e_the_same_parts_agree_in_both_engines() {
     assert_eq!(files, ["source", "solid", "display"]);
     c.ok("asset_export", json!({"project": "e2e", "file": "part.step", "revision_id": s["revision_id"], "role": "solid"}));
 }
+
+// Integrity: INV-005
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_gpu_mirrored_objects_show_their_outside() {
+    use glam::{Mat4, Vec3};
+    use kai_core::geom::{Material, Model, Part, Primitive};
+    use kai_core::service::{PreviewItem, PreviewRequest};
+    let gpu = kai_render::Headless::default();
+    let draw = |p: Primitive, double_sided: bool, world: Mat4| {
+        let material = Material { base_color: [0.8, 0.02, 0.02, 1.0], double_sided, ..Default::default() };
+        let part = Part { name: "m".into(), parent: None, mesh: p.build().unwrap(), material };
+        let items = vec![PreviewItem { model: std::sync::Arc::new(Model { parts: vec![part], warnings: vec![] }), world, material: None }];
+        gpu.pixels(&PreviewRequest { items, width: 300, height: 300, yaw_deg: 35.0, pitch_deg: 30.0, wireframe: false }).unwrap()
+    };
+    for p in [Primitive::Plane { size: [2.0, 1.0] }, Primitive::Box { size: [2.0, 1.0, 1.0] }] {
+        for double in [false, true] {
+            // 左右対称の形は、鏡像にしても同じに見えるはず
+            let a = draw(p, double, Mat4::IDENTITY);
+            let b = draw(p, double, Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0)));
+            let differ = a.chunks(4).zip(b.chunks(4)).filter(|(x, y)| (0..3).any(|i| x[i].abs_diff(y[i]) > 12)).count();
+            assert!(differ < 300 * 300 / 200, "{p:?} 両面 {double}: {differ} 画素が違う");
+            assert!(a.chunks(4).filter(|x| x[0] > 90 && x[1] < 90).count() > 3000);
+        }
+    }
+}

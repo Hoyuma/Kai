@@ -1148,6 +1148,234 @@ Blender を起動して部品を組み合わせたモデルを作り、原本 (.
 }
 ```
 
+## solidcraft_generate
+
+SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッドを作り、原本 (.sc)・STEP・表示用 GLB を界に登録するジョブ。寸法精度の要る機械部品や、同じ形を Blender と比べたいときに使う。楕円の球・円柱と、球・ドーナツの角の丸めは作れない。segments は使わない。asset_id を渡すと、そのモデルの新しいリビジョンになる
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "asset_id": {
+      "description": "修正版を作るモデルの ID",
+      "type": "string"
+    },
+    "name": {
+      "description": "新しいモデルの名前",
+      "type": "string"
+    },
+    "note": {
+      "description": "変更の説明",
+      "type": "string"
+    },
+    "parts": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "bevel": {
+            "additionalProperties": false,
+            "properties": {
+              "segments": {
+                "description": "",
+                "maximum": 16,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "width": {
+                "description": "m",
+                "type": "number"
+              }
+            },
+            "required": [
+              "width"
+            ],
+            "type": "object"
+          },
+          "cuts": {
+            "description": "くり抜く形",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "location": {
+                  "description": "部品の中心からの位置 m",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "rotation_deg": {
+                  "description": "内在的 XYZ オイラー角。度",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "segments": {
+                  "description": "丸い形の分割数。4 の倍数",
+                  "maximum": 256,
+                  "minimum": 4,
+                  "type": "integer"
+                },
+                "shape": {
+                  "description": "cylinder と cone の軸は Y。torus は XZ 平面に寝て、太さは size の y",
+                  "enum": [
+                    "box",
+                    "sphere",
+                    "cylinder",
+                    "cone",
+                    "torus"
+                  ]
+                },
+                "size": {
+                  "description": "界の軸での外形 [x, y, z] m。Y が上",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "shape",
+                "size"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "location": {
+            "description": "中心の位置 m",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "material": {
+            "additionalProperties": false,
+            "description": "metallic-roughness の材質。色は線形 RGBA 0〜1",
+            "properties": {
+              "base_color": {
+                "items": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": "array"
+              },
+              "double_sided": {
+                "type": "boolean"
+              },
+              "emissive": {
+                "description": "発光 (線形 RGB)",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "metallic": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              "name": {
+                "type": "string"
+              },
+              "roughness": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "name": {
+            "description": "部品の名前。重複不可",
+            "type": "string"
+          },
+          "rotation_deg": {
+            "description": "内在的 XYZ オイラー角。度",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "segments": {
+            "description": "丸い形の分割数。4 の倍数",
+            "maximum": 256,
+            "minimum": 4,
+            "type": "integer"
+          },
+          "shape": {
+            "description": "cylinder と cone の軸は Y。torus は XZ 平面に寝て、太さは size の y",
+            "enum": [
+              "box",
+              "sphere",
+              "cylinder",
+              "cone",
+              "torus"
+            ]
+          },
+          "size": {
+            "description": "界の軸での外形 [x, y, z] m。Y が上",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "shape",
+          "size"
+        ],
+        "type": "object"
+      },
+      "maxItems": 500,
+      "minItems": 1,
+      "type": "array"
+    },
+    "project": {
+      "description": "プロジェクト名 (project_list で確認)",
+      "type": "string"
+    },
+    "prompt": {
+      "description": "人の依頼文。履歴に残る",
+      "type": "string"
+    },
+    "request_id": {
+      "description": "再送しても二重に適用しないための依頼 ID。依頼ごとに新しい値を使い、再送のときだけ同じ値にする",
+      "type": "string"
+    },
+    "wait_seconds": {
+      "description": "完了を待つ秒数。過ぎたら途中の状態を返す",
+      "maximum": 50,
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "project",
+    "parts"
+  ],
+  "type": "object"
+}
+```
+
 ## blender_render
 
 リビジョンを Blender の Cycles で描くジョブ。画像は derived/ に置く

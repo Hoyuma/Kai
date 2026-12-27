@@ -154,7 +154,7 @@ impl Store {
 
     pub fn jobs(&self) -> Result<Vec<Job>> {
         let mut out = Vec::new();
-        for e in fs::read_dir(self.root().join("jobs"))? {
+        for e in fs::read_dir(self.path("jobs")?)? {
             let name = e?.file_name().to_string_lossy().into_owned();
             if valid_id(&name, "job")
                 && let Ok(j) = self.job(&name)

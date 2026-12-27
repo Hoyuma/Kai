@@ -557,7 +557,11 @@ impl Kai {
     /// 界の計測をやり直し、保存した値と比べる。
     pub fn inspect_revision(&self, store: &Store, id: &str) -> Result<Value> {
         let rev = store.revision(id)?;
-        let model = self.model(store, &rev)?;
+        // 覚えている形状ではなく、保存してあるファイルを照合して読み直す。壊れていれば、ここで失敗する (INV-008)
+        for f in &rev.files {
+            store.revision_file(&rev, f.role)?;
+        }
+        let model = store.load_model(&rev)?;
         let now = measure(&model);
         let same = same_measurement(&now, &rev.measurement);
         Ok(json!({

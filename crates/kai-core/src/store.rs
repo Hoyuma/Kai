@@ -174,9 +174,13 @@ impl Store {
             return Err(KaiError::not_found("界のプロジェクトではありません (project.json がありません)"));
         }
         let store = Store { root: root.to_path_buf(), fault: None };
+        // 内部のフォルダがリンクだと、中を読むつもりで外へ出てしまう。読む前に断る (INV-006)
+        for d in DIRS {
+            store.path(d)?;
+        }
         store.load()?;
         for d in DIRS {
-            fs::create_dir_all(store.root.join(d))?;
+            fs::create_dir_all(store.path(d)?)?;
         }
         Ok(store)
     }
@@ -207,7 +211,7 @@ impl Store {
 
     fn read_project(&self) -> Result<(ProjectFile, Vec<String>)> {
         let read = |name: &str| -> Result<ProjectFile> {
-            let v: Value = parse(&fs::read(self.root.join(name))?, name)?;
+            let v: Value = parse(&fs::read(self.path(name)?)?, name)?;
             if v["format"] != FORMAT {
                 return Err(KaiError::corrupt("界のプロジェクトの形式ではありません"));
             }
@@ -228,7 +232,7 @@ impl Store {
     }
 
     fn read_state(&self, head: &HeadRef) -> Result<SceneState> {
-        let bytes = fs::read(self.root.join(format!("states/{:06}.json", head.seq)))
+        let bytes = fs::read(self.path(&format!("states/{:06}.json", head.seq))?)
             .map_err(|e| KaiError::corrupt(format!("シーンの版 {} がありません: {e}", head.seq)))?;
         if sha256(&bytes) != head.sha256 {
             return Err(KaiError::corrupt(format!("シーンの版 {} の内容が記録と一致しません", head.seq)));
@@ -242,10 +246,8 @@ impl Store {
             Ok(state) => Ok(Snapshot { project, state, warnings }),
             Err(e) => {
                 // 今の版が壊れていても、1 つ前の保存が無事ならそちらで開く
-                let bak: ProjectFile = fs::read(self.root.join("project.json.bak"))
-                    .ok()
-                    .and_then(|b| serde_json::from_slice(&b).ok())
-                    .ok_or_else(|| e.clone())?;
+                let bak: ProjectFile =
+                    fs::read(self.path("project.json.bak")?).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or_else(|| e.clone())?;
                 let state = self.read_state(&bak.head).map_err(|_| e.clone())?;
                 warnings.push(format!("{}。1 つ前の版で開きました", e.message));
                 Ok(Snapshot { project: ProjectFile { head: bak.head, ..project }, state, warnings })
@@ -255,16 +257,16 @@ impl Store {
 
     fn write_state(&self, s: &SceneState) -> Result<HeadRef> {
         let bytes = to_json(s)?;
-        write_atomic(&self.root.join(format!("states/{:06}.json", s.seq)), &bytes)?;
+        write_atomic(&self.path(&format!("states/{:06}.json", s.seq))?, &bytes)?;
         Ok(HeadRef { seq: s.seq, sha256: sha256(&bytes) })
     }
 
     fn write_project(&self, p: &ProjectFile) -> Result<()> {
-        write_atomic(&self.root.join("project.json"), &to_json(p)?)
+        write_atomic(&self.path("project.json")?, &to_json(p)?)
     }
 
     pub fn begin(&self) -> Result<Tx<'_>> {
-        let lock = lock_file(&self.root.join(".lock"), Duration::from_secs(10))?
+        let lock = lock_file(&self.path(".lock")?, Duration::from_secs(10))?
             .ok_or_else(|| KaiError::new("busy", "ほかの界がこのプロジェクトに書き込み中です。少し待ってやり直してください"))?;
         Ok(Tx { store: self, _lock: lock, snap: self.load()? })
     }
@@ -275,7 +277,7 @@ impl Store {
         if !valid_id(id, "rev") {
             return Err(KaiError::invalid("リビジョン ID の形式が不正です"));
         }
-        let p = self.root.join("revisions").join(id).join("revision.json");
+        let p = self.path(&format!("revisions/{id}/revision.json"))?;
         let bytes = fs::read(&p).map_err(|_| KaiError::not_found(format!("リビジョン {id} がありません")))?;
         parse(&bytes, "リビジョン")
     }
@@ -283,7 +285,7 @@ impl Store {
     /// あるモデルの全リビジョン。Undo した版も消えずに残る。
     pub fn revisions(&self, asset_id: &str) -> Result<Vec<Revision>> {
         let mut out: Vec<Revision> = Vec::new();
-        for e in fs::read_dir(self.root.join("revisions"))? {
+        for e in fs::read_dir(self.path("revisions")?)? {
             let name = e?.file_name().to_string_lossy().into_owned();
             if let Ok(r) = self.revision(&name)
                 && r.asset_id == asset_id
@@ -365,7 +367,7 @@ impl Tx<'_> {
     pub fn publish_revision(&mut self, d: RevisionDraft) -> Result<Revision> {
         let number = self.store.revisions(&d.asset_id)?.last().map_or(0, |r| r.number) + 1;
         let id = new_id("rev");
-        let staging = self.store.root.join("revisions").join(format!(".staging-{id}"));
+        let staging = self.store.path(&format!("revisions/.staging-{id}"))?;
         fs::create_dir(&staging)?;
         let built = (|| -> Result<Revision> {
             let mut files = Vec::new();
@@ -396,7 +398,7 @@ impl Tx<'_> {
             };
             write_atomic(&staging.join("revision.json"), &to_json(&rev)?)?;
             self.store.fault("revision.publish")?;
-            fs::rename(&staging, self.store.root.join("revisions").join(&id))?;
+            fs::rename(&staging, self.store.path(&format!("revisions/{id}"))?)?;
             Ok(rev)
         })();
         if built.is_err() {
@@ -410,7 +412,7 @@ impl Tx<'_> {
         let p = &self.snap.project;
         // 途中で落ちた版の番号とも重ならないようにする
         let mut seq = p.head.seq.max(p.redo.iter().map(|r| r.seq).max().unwrap_or(0)) + 1;
-        while self.store.root.join(format!("states/{seq:06}.json")).exists() {
+        while self.store.path(&format!("states/{seq:06}.json"))?.exists() {
             seq += 1;
         }
         let state = SceneState {
@@ -440,7 +442,7 @@ impl Tx<'_> {
     fn finish(self, mut next: ProjectFile, state: SceneState) -> Result<Snapshot> {
         next.generation += 1;
         if self.snap.warnings.is_empty() {
-            write_atomic(&self.store.root.join("project.json.bak"), &to_json(&self.snap.project)?)?;
+            write_atomic(&self.store.path("project.json.bak")?, &to_json(&self.snap.project)?)?;
         }
         self.store.fault("commit.head")?;
         self.store.write_project(&next)?;

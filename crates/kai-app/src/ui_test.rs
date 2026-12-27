@@ -143,3 +143,72 @@ fn e2e_ui_create_resize_move_undo_and_reopen() {
     drop(h);
     assert_eq!(open(d.path()).state().open.as_ref().unwrap().snap.state, state);
 }
+
+// Integrity: INV-003
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_ui_does_not_overwrite_an_edit_that_arrived_while_typing_or_dragging() {
+    let d = tempfile::tempdir().unwrap();
+    Kai::new(d.path().into(), "cli").create_project("画面").unwrap();
+    let mut h = open(d.path());
+    click(&mut h, "箱");
+    let ai = Kai::new(d.path().into(), "mcp");
+    let store = ai.open_project("画面").unwrap();
+    let move_to = |x: f32| {
+        let n = store.load().unwrap().state.nodes[0].clone();
+        let t = kai_core::geom::Transform { translation: [x, 0.5, 0.0], ..n.transform };
+        let p = kai_core::service::NodePatch { transform: Some(t), name: Some(format!("AI {x}")), ..Default::default() };
+        ai.update_node(&store, &kai_core::Edit { origin: "mcp".into(), ..Default::default() }, &n.id, p).unwrap();
+    };
+    let saved = || (store.load().unwrap().state.nodes[0].transform.translation[0], store.load().unwrap().state.nodes[0].name.clone());
+
+    // 数値を打っている途中
+    let at = field(&h, 0);
+    h.hover_at(at);
+    h.drag_at(at);
+    h.run_steps(1);
+    h.drop_at(at);
+    h.run_steps(2);
+    h.event(eframe::egui::Event::Text("9".into()));
+    h.run_steps(2);
+    move_to(3.0);
+    settle(&mut h);
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert_eq!(saved(), (3.0, "AI 3".into()));
+
+    // 名前を打っている途中
+    let name = h.query_all_by_role(Role::TextInput).next().expect("名前の欄").rect().center();
+    h.hover_at(name);
+    h.drag_at(name);
+    h.run_steps(1);
+    h.drop_at(name);
+    h.run_steps(2);
+    h.event(eframe::egui::Event::Text("人の名前".into()));
+    h.run_steps(2);
+    move_to(4.0);
+    settle(&mut h);
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert_eq!(saved(), (4.0, "AI 4".into()));
+
+    // 3D ビューで掴んでいる途中
+    h.state_mut().view.fit = true;
+    click(&mut h, "移動");
+    let c = h.state().view.rect.center();
+    h.hover_at(c);
+    h.run_steps(1);
+    h.drag_at(c);
+    h.run_steps(1);
+    h.hover_at(c + vec2(60.0, 0.0));
+    h.run_steps(2);
+    assert!(h.state().open.as_ref().unwrap().draft.is_some(), "掴めていません");
+    move_to(5.0);
+    settle(&mut h);
+    h.hover_at(c + vec2(90.0, 0.0));
+    h.run_steps(1);
+    h.drop_at(c + vec2(90.0, 0.0));
+    settle(&mut h);
+    assert_eq!(saved(), (5.0, "AI 5".into()));
+    assert_eq!(position(&h)[0], 5.0);
+}

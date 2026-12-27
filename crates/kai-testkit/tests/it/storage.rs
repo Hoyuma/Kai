@@ -331,3 +331,51 @@ fn cad_originals_and_solids_are_kept_beside_the_mesh() {
     assert_eq!(go(p("../../x.sc", "imports/p.step")).err().unwrap().code, "path_denied");
     assert_eq!(go(p("imports/p.sc", "imports/p.sc")).err().unwrap().code, "unsupported");
 }
+
+// Integrity: INV-006
+#[cfg(windows)]
+#[test]
+fn internal_folders_that_are_junctions_are_refused() {
+    let link = |to: &Path, at: &Path| {
+        assert!(std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(at).arg(to).output().unwrap().status.success());
+    };
+    for name in ["states", "revisions", "jobs", "derived", "exports", "work", "imports"] {
+        let b = bench();
+        let c = add(&b.kai, &b.store, 2.0);
+        let outside = b.dir.path().join("outside");
+        // 中身ごと外へ移し、元の場所をジャンクションにする
+        std::fs::rename(b.store.root().join(name), &outside).unwrap();
+        link(&outside, &b.store.root().join(name));
+        let before = tree(&outside);
+        assert_eq!(b.kai.open_project("試作").err().unwrap().code, "path_denied", "{name}");
+        // 開いたあとに差し替えられた場合も、外へ書かない
+        let r = b.kai.revise_primitive(&b.store, &Edit::default(), &c.asset_id, recipe(3.0), About::default());
+        assert_eq!(r.is_err(), ["states", "revisions"].contains(&name), "{name}");
+        assert_eq!(tree(&outside), before, "{name}");
+        std::fs::remove_dir(b.store.root().join(name)).unwrap();
+    }
+}
+
+// Integrity: INV-008
+#[test]
+fn inspection_rechecks_the_file_even_after_it_was_shown() {
+    let b = bench();
+    add(&b.kai, &b.store, 2.0);
+    b.kai.export_scene(&b.store, "a.glb").unwrap();
+    let p = ImportParams {
+        path: "exports/a.glb".into(),
+        source_path: None,
+        solid_path: None,
+        made_with: None,
+        name: None,
+        asset_id: None,
+        prompt: None,
+        note: None,
+    };
+    let Imported::Done(c) = b.kai.import(&b.store, &Edit::default(), p, JobOptions::default()).unwrap() else { panic!() };
+    // 1 度表示して、形状を覚えさせる
+    b.kai.model(&b.store, &b.store.revision(&c.revision_id).unwrap()).unwrap();
+    assert_eq!(b.kai.inspect_revision(&b.store, &c.revision_id).unwrap()["matches_record"], true);
+    std::fs::write(b.store.root().join(format!("revisions/{}/display.glb", c.revision_id)), b"broken").unwrap();
+    assert_eq!(b.kai.inspect_revision(&b.store, &c.revision_id).unwrap_err().code, "corrupt");
+}

@@ -1,6 +1,6 @@
 # STATUS
 
-最終更新: 2026-12-28 / 版 0.1.0 / ブランチ `feat/initial-studio` (push していない)
+最終更新: 2026-12-28 / 版 0.1.0 / [PR 1](https://github.com/Hoyuma/Kai/pull/1) (初期版) と、その上に積んだ SolidCraft アダプターの PR
 
 ## いま動くもの
 
@@ -8,22 +8,24 @@
 - 独自レンダラー: metallic-roughness、影、4x MSAA、ソリッド / ワイヤー、透視 / 正投影、グリッド、画面なしのプレビュー
 - 保存: 不変のリビジョン、Undo / Redo、版の切り替えと比較、改変の検出、1 つ前の保存からの復旧
 - Blender: 部品の組み合わせ・くり抜き・角の丸め、原本を元にした修正版、.blend の取り込み、Cycles での描画、複製を開く
-- MCP (23 ツール) と CLI、Claude Code・Codex 用の設定の表示
+- SolidCraft: Blender と同じ部品の指定から厳密なソリッドを作り、原本・STEP・GLB を登録。依頼・ソリッド・メッシュの差を検証
+- MCP (24 ツール) と CLI、Claude Code・Codex 用の設定の表示
 - 品質ゲート: Architecture Guard 8 ルール、不変条件 12 件、`fast` / `full` / `e2e`、`cargo deny`
 
 ## 確かめたこと (2026-12-28、i9-9900K / 32 GB / RTX 2070 SUPER / Windows 11)
 
 | 項目 | 方法 | 結果 |
 |---|---|---|
-| 全テスト | `cargo xtask full` | 51 件合格 |
-| Blender・GPU・画面の E2E | `cargo xtask e2e` | 4 件合格 |
+| 全テスト | `cargo xtask full` | 58 件合格 |
+| Blender・GPU・画面の E2E | `cargo xtask e2e` | 7 件合格 |
 | 依存の脆弱性・ライセンス・取得元 | `cargo deny check` | 問題なし |
 | 実際の窓 | 起動、選択、箱の追加、版の切り替え、比較、Undo、ワイヤー、閉じて再起動 | 動作 |
 | 別プロセスの編集が開いたままの画面に出る | 画面を開いたまま CLI で Blender 生成 | 反映された |
 | 数値の入力、欄と 3D ビューのドラッグ、ホイール | UI テスト (本物の画面のコードにイベントを流す) | 合格。**人の手での操作は未確認** |
 | Codex からの利用 | codex-cli 0.166.0-alpha.6 が一時設定で接続し、作品の作成 → Blender 生成 → 確認 | 成功 (2×1×0.5 m、検証合格) |
-| Claude Code からの接続 | Claude Code 2.1.358 が接続し 23 ツールを取得 | 接続まで成功。**モデルによる操作は未確認** (検証用の起動ではログインが使えなかった) |
-| SolidCraft 0.75.0 | CLI と MCP で部品を作り、原本・STEP・GLB を界に取り込み | 成功 ([ADR 0008](adr/0008-solidcraft.md)) |
+| Claude Code からの接続 | Claude Code 2.1.358 が接続し、全ツールを取得 | 接続まで成功。**モデルによる操作は未確認** (検証用の起動ではログインが使えなかった) |
+| SolidCraft 0.75.0 | 回転・くり抜き・丸めを含む左右非対称の部品 5 種を、同じ指定で Blender と両方で作る | 寸法 2 mm 以内・体積 0.2% 以内で一致 ([ADR 0008](adr/0008-solidcraft.md)) |
+| Codex のレビュー (PR 1) | 指摘 4 件。修正前は失敗し、修正後は合格するテストを付けた | すべて修正 |
 
 ### 性能 (`kai-cli bench`、release)
 
@@ -41,7 +43,6 @@
 
 ## 確かめていないこと
 
-- GitHub Actions での CI (設定はあるが push していない)
 - ほかの GPU・PC、GPU メモリが実際に足りなくなったときの動き
 - 実物の巨大な GLB、リギングや凝った材質を持つ .blend
 - 電源断。途中の失敗は障害注入で、プロセスの消失は記録を作って確かめた
@@ -54,15 +55,15 @@
 - パスの検査と読み込みの間に、同じ PC の別のプログラムがリンクを差し替える攻撃は防げない。
 - `--disable-autoexec` は Blender 自体の脆弱性を防がない。出所の分からない .blend は開かない。
 - リビジョンは増え続ける。整理の機能はない。画面の時刻は UTC。
-- SolidCraft のアダプターと Unreal は未実装。
+- SolidCraft で使えるのは部品の組み合わせだけ。スケッチ・拘束・ねじなどは、SolidCraft 自身の MCP で作って取り込む。通信を OS の側で止めてはいない。
+- Unreal は未実装。
 
 ## 次の一手
 
 1. README の手順で Claude Code につなぎ、AI に作らせて確かめる。
-2. push して CI を通す。
+2. スマホからのレビューの方針を決める ([PHONE-REVIEW.md](spec/PHONE-REVIEW.md))。
 3. 修正版の部品ごとの照合、テクスチャの表示。
-4. SolidCraft のアダプター (ADR 0008 の 2)。
-5. スマホからのレビューの方針を決める ([NEXT.md](spec/NEXT.md))。
+4. 界・Blender・SolidCraft の比較を数値で並べる仕組み。
 
 ## 再現
 
