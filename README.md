@@ -3,7 +3,7 @@
 AI と人が一緒に 3D を作り、**なぜ現実的なのかを測って確かめる**ための、Windows のローカルデスクトップアプリ。
 目的と範囲は [仕様](docs/spec/SPEC.md)、いま動くものと残りは [STATUS](docs/STATUS.md)、文書の地図は [docs/README.md](docs/README.md)。
 
-![試作車の 2 つの版を並べて比べる](docs/design/screens/compare.jpg)
+![試作車の 2 つの版を並べて比べる](docs/design/screens/compare.png)
 
 ## 必要なもの
 

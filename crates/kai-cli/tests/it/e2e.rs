@@ -294,7 +294,7 @@ fn e2e_editing_one_object_leaves_objects_sharing_its_mesh_alone() {
     let py = d.path().join("make.py");
     let blend = ws.join("x/imports/shared.blend");
     let code = format!(
-        "import bpy\nbpy.ops.wm.read_factory_settings(use_empty=True)\nm = [bpy.data.materials.new(n) for n in 'AB']\nbpy.ops.mesh.primitive_cube_add(size=1)\na = bpy.context.object\na.name = 'Left'\na.data.materials.append(m[0])\nb = a.copy()\nb.name = 'Right'\nb.location.x = 3\nbpy.context.collection.objects.link(b)\nbpy.ops.mesh.primitive_cube_add(size=1, location=(6, 0, 0))\nt = bpy.context.object\nt.name = 'Two'\nt.data.materials.append(m[0])\nt.data.materials.append(m[1])\nt.data.polygons[0].material_index = 1\nbpy.ops.wm.save_as_mainfile(filepath='{}')\n",
+        "import bpy\nbpy.ops.wm.read_factory_settings(use_empty=True)\nm = [bpy.data.materials.new(n) for n in 'AB']\nbpy.ops.mesh.primitive_cube_add(size=1)\na = bpy.context.object\na.name = 'Left'\na.data.materials.append(m[0])\nb = a.copy()\nb.name = 'Right'\nb.location.x = 3\nbpy.context.collection.objects.link(b)\nbpy.ops.mesh.primitive_cube_add(size=1, location=(6, 0, 0))\nt = bpy.context.object\nt.name = 'Two'\nt.data.materials.append(m[0])\nt.data.materials.append(m[1])\nt.data.polygons[0].material_index = 1\nbpy.ops.mesh.primitive_cube_add(size=1, location=(9, 0, 0))\ns = bpy.context.object\ns.name = 'Scaled'\ns.scale = (2, -3, 4)\nbpy.ops.wm.save_as_mainfile(filepath='{}')\n",
         blend.display().to_string().replace('\\', "/")
     );
     std::fs::write(&py, code).unwrap();
@@ -313,8 +313,25 @@ fn e2e_editing_one_object_leaves_objects_sharing_its_mesh_alone() {
     let edits = json!([{"object": "Left", "material": new}, {"object": two[0]["object"], "material": new}]);
     let e = c.ok("blender_generate", json!({"project": "x", "asset_id": i["result"]["asset_id"], "wait_seconds": 50, "edits": edits}));
     assert_eq!(e["status"], "succeeded", "{e}");
+    c.ok("revision_activate", json!({"project": "x", "asset_id": i["result"]["asset_id"], "revision_id": i["result"]["revision_id"], "base_generation": e["result"]["generation"]}));
     let after = parts(&mut c, &e);
     let of = |n: &str| after.iter().find(|p| p["object"] == n).unwrap()["material"].as_str().unwrap().to_string();
     assert!(of("Left").starts_with("新") && of("Two").starts_with("新"));
     assert_eq!(of("Right"), "A", "頼んでいない物体の材質が変わりました");
+
+    // 拡大率の残った物体を回しても、大きさは変わらない (Blender の 2×3×4 は、界では 2×4×3)
+    let size = |c: &mut Client, edit: Value| {
+        let r = c.ok(
+            "blender_generate",
+            json!({"project": "x", "asset_id": i["result"]["asset_id"], "wait_seconds": 50,
+            "edits": [{"object": "Left", "delete": true}, {"object": "Right", "delete": true}, {"object": "Two", "delete": true}, edit]}),
+        );
+        assert_eq!(r["status"], "succeeded", "{r}");
+        c.ok("revision_activate", json!({"project": "x", "asset_id": i["result"]["asset_id"], "revision_id": i["result"]["revision_id"], "base_generation": r["result"]["generation"]}));
+        r["result"]["measurement"]["size"].clone()
+    };
+    let turned = size(&mut c, json!({"object": "Scaled", "rotation_deg": [0, 90, 0]}));
+    assert!(near(&turned, [3.0, 4.0, 2.0]), "{turned}");
+    let sized = size(&mut c, json!({"object": "Scaled", "size": [1, 1, 1]}));
+    assert!(near(&sized, [1.0, 1.0, 1.0]), "{sized}");
 }

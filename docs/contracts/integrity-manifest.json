@@ -73,6 +73,10 @@
           "file": "crates/kai-app/src/ui_test.rs",
           "test": "e2e_ui_create_resize_move_undo_and_reopen",
           "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/storage.rs",
+          "test": "a_request_lost_with_a_damaged_state_can_be_sent_again"
         }
       ]
     },
@@ -116,6 +120,10 @@
         {
           "file": "crates/kai-testkit/tests/it/solid.rs",
           "test": "the_same_request_id_on_another_engine_is_another_job"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/storage.rs",
+          "test": "a_request_lost_with_a_damaged_state_can_be_sent_again"
         }
       ]
     },
@@ -316,6 +324,11 @@
         {
           "file": "crates/kai-app/src/ui_test.rs",
           "test": "e2e_ui_create_resize_move_undo_and_reopen",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-app/src/ui_test.rs",
+          "test": "e2e_ui_compares_versions_and_makes_parts_with_either_engine",
           "layer": "e2e"
         }
       ]

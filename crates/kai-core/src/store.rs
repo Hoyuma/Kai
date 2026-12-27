@@ -250,7 +250,9 @@ impl Store {
                     fs::read(self.path("project.json.bak")?).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or_else(|| e.clone())?;
                 let state = self.read_state(&bak.head).map_err(|_| e.clone())?;
                 warnings.push(format!("{}。1 つ前の版で開きました", e.message));
-                Ok(Snapshot { project: ProjectFile { head: bak.head, ..project }, state, warnings })
+                // 適用済みの依頼や、やり直しの列も、戻した版のものに揃える。失われた変更を「適用済み」と答えないため。
+                // 世代だけは進んだ値を保ち、古い編集を見分けられるようにする
+                Ok(Snapshot { project: ProjectFile { generation: project.generation, ..bak }, state, warnings })
             }
         }
     }

@@ -1,7 +1,12 @@
 # 画面
 
 - モック (構成の正本): [mock.html](mock.html)
-- 実装の画面 (2026-12-28、RTX 2070 SUPER): [試作車](screens/main.jpg)・[2 つの版の比較](screens/compare.jpg)
+- 実装の画面: [試作車](screens/main.png)・[2 つの版の比較](screens/compare.png)・[部品を作る窓](screens/part-dialog.png)
+- 画面は E2E テストが試作車 (`fixtures/screens/car.json`) を作って撮る。画面を変えたら撮り直す:
+
+```powershell
+$env:KAI_UI_SHOTS="$PWD\docs\design\screens"; cargo test -p kai-app -- --ignored compares
+```
 
 ## 方針
 
@@ -13,5 +18,4 @@
 
 ## モックとの差
 
-- エンジンの状態と、部品を作る窓の選択肢に SolidCraft を足した。スクリーンショットは足す前のもの。
 - 部品の寸法は「この寸法で新しい版を作る」を押して確定する。動かすたびに版が増えるのを避けるため。

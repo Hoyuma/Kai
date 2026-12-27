@@ -379,3 +379,22 @@ fn inspection_rechecks_the_file_even_after_it_was_shown() {
     std::fs::write(b.store.root().join(format!("revisions/{}/display.glb", c.revision_id)), b"broken").unwrap();
     assert_eq!(b.kai.inspect_revision(&b.store, &c.revision_id).unwrap_err().code, "corrupt");
 }
+
+// Integrity: INV-002, INV-004
+#[test]
+fn a_request_lost_with_a_damaged_state_can_be_sent_again() {
+    let b = bench();
+    add(&b.kai, &b.store, 2.0);
+    let e = Edit { request_id: Some("r".into()), payload: "箱".into(), ..Default::default() };
+    let make = || b.kai.create_primitive(&b.store, &e, "箱", recipe(3.0), Transform::default(), About::default());
+    let first = make().unwrap();
+    let p = b.store.load().unwrap().project;
+    std::fs::write(b.store.root().join(format!("states/{:06}.json", p.head.seq)), b"broken").unwrap();
+    let back = b.store.load().unwrap();
+    assert_eq!((back.state.nodes.len(), back.warnings.len(), back.project.generation), (1, 1, p.generation));
+    // 失われた依頼を送り直せば、もう一度作られる
+    assert_ne!(make().unwrap().revision_id, first.revision_id);
+    let now = b.store.load().unwrap();
+    assert_eq!((now.state.nodes.len(), now.warnings.len()), (2, 0));
+    assert!(now.project.generation > p.generation);
+}
