@@ -166,14 +166,18 @@ def edit_object(e):
     if e.get("size"):
         x, y, z = e["size"]
         co = [v.co for v in o.data.vertices]
-        now = [max(c[i] for c in co) - min(c[i] for c in co) for i in range(3)]
+        # 物体に拡大率が残っていれば、見えている寸法はその分だけ違う
+        scale = o.matrix_world.to_scale()
+        now = [(max(c[i] for c in co) - min(c[i] for c in co)) * abs(scale[i]) for i in range(3)]
         o.data.transform(Matrix.Diagonal([w / n if n > 0 else 1 for w, n in zip((x, z, y), now)] + [1]))
         o.data.update()
     if e.get("location") or e.get("rotation_deg"):
         cur = TO_KAI @ o.matrix_world @ TO_BLENDER
         loc = e.get("location") or list(cur.translation)
         if e.get("rotation_deg"):
-            o.matrix_world = kai_matrix(loc, e["rotation_deg"])
+            # 向きだけを替える。残っている拡大率や鏡像は、寸法が変わらないように保つ
+            keep = Matrix.LocRotScale(None, None, o.matrix_world.to_scale())
+            o.matrix_world = kai_matrix(loc, e["rotation_deg"]) @ keep
         else:
             cur.translation = Vector(loc)
             o.matrix_world = TO_BLENDER @ cur @ TO_KAI

@@ -73,6 +73,10 @@
           "file": "crates/kai-app/src/ui_test.rs",
           "test": "e2e_ui_create_resize_move_undo_and_reopen",
           "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/storage.rs",
+          "test": "a_request_lost_with_a_damaged_state_can_be_sent_again"
         }
       ]
     },
@@ -112,6 +116,10 @@
         {
           "file": "crates/kai-testkit/tests/it/storage.rs",
           "test": "parallel_writers_lose_nothing"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/storage.rs",
+          "test": "a_request_lost_with_a_damaged_state_can_be_sent_again"
         }
       ]
     },
