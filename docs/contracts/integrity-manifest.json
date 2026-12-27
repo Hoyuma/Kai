@@ -1,0 +1,302 @@
+{
+  "$comment": "不変条件と、守っているテスト・Guard の対応 (docs/contracts/invariants.md)。検査: cargo xtask fast",
+  "version": 1,
+  "retired": [],
+  "invariants": [
+    {
+      "id": "INV-001",
+      "title": "利用者の原本を無断で変更・消去しない",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "file": "crates/kai-cli/tests/it/e2e.rs",
+          "test": "e2e_generate_revise_restart_render_export",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/storage.rs",
+          "test": "history_is_append_only_and_undo_deletes_nothing"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/storage.rs",
+          "test": "originals_and_exports_are_never_overwritten"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/storage.rs",
+          "test": "a_tampered_original_is_detected_and_not_used"
+        }
+      ]
+    },
+    {
+      "id": "INV-002",
+      "title": "保存や処理が失敗しても、正常なリビジョンは失われない",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "file": "crates/kai-cli/tests/it/golden.rs",
+          "test": "golden_project_v1_opens_with_the_same_content"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/jobs.rs",
+          "test": "failures_are_explained_and_leave_the_project_usable"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/jobs.rs",
+          "test": "a_job_whose_owner_died_is_marked_interrupted_and_can_be_retried"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/storage.rs",
+          "test": "revisions_survive_restart_and_can_be_switched"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/storage.rs",
+          "test": "a_failure_at_any_step_leaves_the_project_intact"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/storage.rs",
+          "test": "a_damaged_head_falls_back_to_the_previous_save"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/storage.rs",
+          "test": "a_newer_format_is_refused_without_changes"
+        }
+      ]
+    },
+    {
+      "id": "INV-003",
+      "title": "古い AI の結果で、新しい人の編集を暗黙に上書きしない",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "file": "crates/kai-testkit/tests/it/jobs.rs",
+          "test": "a_late_ai_result_does_not_replace_a_newer_human_edit"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/storage.rs",
+          "test": "stale_edits_are_refused"
+        }
+      ]
+    },
+    {
+      "id": "INV-004",
+      "title": "同じ依頼の再送で、同じ変更を二重に適用しない",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "file": "crates/kai-testkit/tests/it/jobs.rs",
+          "test": "resending_a_job_does_not_run_it_twice"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/storage.rs",
+          "test": "resending_a_request_applies_it_once"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/storage.rs",
+          "test": "parallel_writers_lose_nothing"
+        }
+      ]
+    },
+    {
+      "id": "INV-005",
+      "title": "単位・座標・寸法を仕様どおりに変換し、情報の損失を隠さない",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "file": "crates/kai-cli/tests/it/e2e.rs",
+          "test": "e2e_generate_revise_restart_render_export",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/e2e.rs",
+          "test": "e2e_gpu_draws_the_right_shape_and_colour",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/golden.rs",
+          "test": "golden_project_v1_opens_with_the_same_content"
+        },
+        {
+          "file": "crates/kai-geom/tests/it/geometry.rs",
+          "test": "primitives_match_requested_dimensions"
+        },
+        {
+          "file": "crates/kai-geom/tests/it/glb.rs",
+          "test": "round_trip_keeps_geometry_material_and_hierarchy"
+        },
+        {
+          "file": "crates/kai-geom/tests/it/glb.rs",
+          "test": "ignored_features_are_reported"
+        }
+      ]
+    },
+    {
+      "id": "INV-006",
+      "title": "MCP から許可したプロジェクトの外のファイルに触れない",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "file": "crates/kai-geom/tests/it/glb.rs",
+          "test": "malformed_and_external_files_are_rejected"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/storage.rs",
+          "test": "paths_outside_the_project_are_refused"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/storage.rs",
+          "test": "junctions_out_of_the_project_are_refused"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/tools.rs",
+          "test": "tools_reject_unknown_fields_and_outside_paths"
+        }
+      ]
+    },
+    {
+      "id": "INV-007",
+      "title": "外部エンジンが無くても・失敗しても、界と既存作品は使える",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "guard": "AG-DEP-01"
+        },
+        {
+          "guard": "AG-GEOM-01"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/jobs.rs",
+          "test": "failures_are_explained_and_leave_the_project_usable"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/jobs.rs",
+          "test": "everything_but_blender_works_without_blender"
+        }
+      ]
+    },
+    {
+      "id": "INV-008",
+      "title": "確かめていない結果を、確かめたものとして扱わない",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "guard": "AG-TEST-01"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/e2e.rs",
+          "test": "e2e_generate_revise_restart_render_export",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-geom/tests/it/geometry.rs",
+          "test": "broken_geometry_is_reported_and_unverified_is_not_pass"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/jobs.rs",
+          "test": "a_successful_job_registers_original_display_and_provenance"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/jobs.rs",
+          "test": "wrong_or_missing_measurements_are_not_reported_as_verified"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/storage.rs",
+          "test": "a_tampered_original_is_detected_and_not_used"
+        },
+        {
+          "file": "crates/xtask/src/manifest.rs",
+          "test": "broken_links_are_found"
+        },
+        {
+          "file": "crates/xtask/src/manifest.rs",
+          "test": "zero_or_missing_runs_are_failures"
+        }
+      ]
+    },
+    {
+      "id": "INV-009",
+      "title": "UI・MCP・CLI は同じ Application Service とデータを使う",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "guard": "AG-UI-01"
+        },
+        {
+          "guard": "AG-DEP-01"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/mcp.rs",
+          "test": "mcp_cli_and_library_agree"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/tools.rs",
+          "test": "tools_and_direct_calls_see_the_same_state"
+        },
+        {
+          "file": "crates/xtask/src/guard.rs",
+          "test": "the_repository_passes"
+        }
+      ]
+    },
+    {
+      "id": "INV-010",
+      "title": "指定のない外部送信をせず、ログに秘密や素材の内容を出さない",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "guard": "AG-NET-01"
+        },
+        {
+          "guard": "AG-LOG-01"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/mcp.rs",
+          "test": "logs_do_not_contain_user_content"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/jobs.rs",
+          "test": "a_successful_job_registers_original_display_and_provenance"
+        },
+        {
+          "file": "crates/xtask/src/guard.rs",
+          "test": "the_repository_passes"
+        }
+      ]
+    },
+    {
+      "id": "INV-011",
+      "title": "素材に埋め込まれたコードを実行せず、任意コードの実行口を作らない",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "guard": "AG-PY-01"
+        },
+        {
+          "guard": "AG-PROC-01"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/e2e.rs",
+          "test": "e2e_embedded_scripts_do_not_run",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/tools.rs",
+          "test": "no_tool_accepts_code_or_commands"
+        }
+      ]
+    },
+    {
+      "id": "INV-012",
+      "title": "界が止めるのは、界が起動したプロセスだけ",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "guard": "AG-PROC-01"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/jobs.rs",
+          "test": "cancel_stops_the_whole_process_tree"
+        }
+      ]
+    }
+  ]
+}

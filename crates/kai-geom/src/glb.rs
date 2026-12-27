@@ -140,7 +140,7 @@ fn read_inner(bytes: &[u8]) -> Result<Model, GeomError> {
                     Some(i) => i.into_u32().collect(),
                     None => (0..mesh.positions.len() as u32).collect(),
                 };
-                if mesh.indices.len() % 3 != 0 || mesh.indices.iter().any(|i| *i as usize >= mesh.positions.len()) {
+                if !mesh.indices.len().is_multiple_of(3) || mesh.indices.iter().any(|i| *i as usize >= mesh.positions.len()) {
                     return Err(bad("インデックスが頂点の範囲外です"));
                 }
                 if mesh.positions.iter().flatten().any(|v| !v.is_finite()) {

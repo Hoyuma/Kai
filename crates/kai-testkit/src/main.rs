@@ -35,9 +35,9 @@ fn main() {
             exit(3);
         }
         "hang" => {
-            let c = std::process::Command::new(std::env::current_exe().unwrap()).arg("--sleep").spawn().unwrap();
+            let mut c = std::process::Command::new(std::env::current_exe().unwrap()).arg("--sleep").spawn().unwrap();
             fs::write("grandchild.pid", c.id().to_string()).unwrap();
-            sleep(Duration::from_secs(60));
+            let _ = c.wait();
         }
         "slow" => sleep(Duration::from_millis(1200)),
         "silent" => return,

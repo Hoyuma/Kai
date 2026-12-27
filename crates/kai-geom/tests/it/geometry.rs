@@ -48,7 +48,7 @@ fn normals_point_outward_and_agree_with_winding() {
         Primitive::Cylinder { radius: 1.0, height: 1.0, segments: 16 },
     ] {
         let m = p.build().unwrap();
-        for t in m.indices.chunks_exact(3) {
+        for t in m.indices.as_chunks::<3>().0 {
             let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
             let face = (b - a).cross(c - a);
             assert!(face.dot((a + b + c) / 3.0) > 0.0, "{p:?}");

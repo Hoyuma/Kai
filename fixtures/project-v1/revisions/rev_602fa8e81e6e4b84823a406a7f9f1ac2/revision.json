@@ -1,0 +1,145 @@
+{
+  "id": "rev_602fa8e81e6e4b84823a406a7f9f1ac2",
+  "asset_id": "ast_5c1acef052c644b8b7e12532c59133b9",
+  "number": 1,
+  "parent": null,
+  "created_at": "2026-12-27T22:42:59Z",
+  "note": "基本形状を作成",
+  "provenance": {
+    "engine": "kai",
+    "engine_version": "0.1.0",
+    "prompt": null,
+    "params": {
+      "material": {
+        "base_color": [
+          0.8999999761581421,
+          0.6000000238418579,
+          0.20000000298023224,
+          1.0
+        ],
+        "double_sided": false,
+        "emissive": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "metallic": 1.0,
+        "name": "金",
+        "roughness": 0.25
+      },
+      "primitive": {
+        "radius": 0.5,
+        "segments": 32,
+        "shape": "sphere"
+      }
+    },
+    "job_id": null,
+    "original_name": null
+  },
+  "recipe": {
+    "primitive": {
+      "shape": "sphere",
+      "radius": 0.5,
+      "segments": 32
+    },
+    "material": {
+      "name": "金",
+      "base_color": [
+        0.9,
+        0.6,
+        0.2,
+        1.0
+      ],
+      "metallic": 1.0,
+      "roughness": 0.25,
+      "emissive": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "double_sided": false
+    }
+  },
+  "files": [],
+  "measurement": {
+    "parts": 1,
+    "vertices": 561,
+    "triangles": 960,
+    "bounds": {
+      "min": [
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "max": [
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    "size": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "area": 3.1164234823721984,
+    "volume": 0.515242707670376,
+    "non_finite_vertices": 0,
+    "invalid_indices": 0,
+    "degenerate_triangles": 0,
+    "open_edges": 0,
+    "materials": [
+      {
+        "name": "金",
+        "base_color": [
+          0.9,
+          0.6,
+          0.2,
+          1.0
+        ],
+        "metallic": 1.0,
+        "roughness": 0.25,
+        "emissive": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "double_sided": false
+      }
+    ]
+  },
+  "checks": [
+    {
+      "id": "geometry.present",
+      "title": "形状がある",
+      "status": "pass",
+      "detail": "三角形 960"
+    },
+    {
+      "id": "geometry.finite",
+      "title": "座標がすべて有限値",
+      "status": "pass",
+      "detail": "異常な頂点 0"
+    },
+    {
+      "id": "geometry.indices",
+      "title": "インデックスが範囲内",
+      "status": "pass",
+      "detail": "異常な番号 0"
+    },
+    {
+      "id": "geometry.degenerate",
+      "title": "縮退面がない",
+      "status": "pass",
+      "detail": "縮退面 0"
+    },
+    {
+      "id": "request.size",
+      "title": "寸法が依頼どおり",
+      "status": "pass",
+      "detail": "期待 [1.0, 1.0, 1.0] m / 実測 [1.0, 1.0, 1.0] m / 差 0.000000 / 許容 0.000100"
+    }
+  ],
+  "status": "pass",
+  "warnings": []
+}

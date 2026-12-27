@@ -150,8 +150,7 @@ pub fn all() -> Vec<Tool> {
                     &a.name,
                     Recipe { primitive: a.primitive, material: a.material },
                     t,
-                    a.note.as_deref().unwrap_or("基本形状を作成"),
-                    a.prompt,
+                    About { note: a.note.unwrap_or_else(|| "基本形状を作成".into()), prompt: a.prompt },
                 )?;
                 created(&store, made)
             },
@@ -180,8 +179,7 @@ pub fn all() -> Vec<Tool> {
                     &edit,
                     &a.asset_id,
                     Recipe { primitive: a.primitive, material },
-                    a.note.as_deref().unwrap_or("寸法・材質を変更"),
-                    a.prompt,
+                    About { note: a.note.unwrap_or_else(|| "寸法・材質を変更".into()), prompt: a.prompt },
                 )?;
                 created(&store, made)
             },
@@ -460,11 +458,7 @@ pub fn all() -> Vec<Tool> {
                 let (value, png) = k.preview(
                     &k.open_project(&a.project)?,
                     a.revision_id.as_deref(),
-                    a.width,
-                    a.height,
-                    a.yaw_deg,
-                    a.pitch_deg,
-                    a.wireframe,
+                    Shot { width: a.width, height: a.height, yaw_deg: a.yaw_deg, pitch_deg: a.pitch_deg, wireframe: a.wireframe },
                 )?;
                 Ok(Output { value, png: Some(png) })
             },

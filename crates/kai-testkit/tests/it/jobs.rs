@@ -3,7 +3,7 @@ use kai_core::blender::{PartSpec, Shape};
 use kai_core::geom::{CheckStatus, Material, Primitive};
 use kai_core::job::{Job, JobStatus};
 use kai_core::model::{FileRole, Recipe};
-use kai_core::service::{GenerateParams, JobOptions, RenderParams};
+use kai_core::service::{About, GenerateParams, JobOptions, RenderParams};
 use kai_core::{Edit, KaiError, Store};
 use std::time::Duration;
 
@@ -74,7 +74,7 @@ fn failures_are_explained_and_leave_the_project_usable() {
     let after = b.store.load().unwrap();
     assert_eq!((after.state, after.project.generation), (before.state, before.project.generation));
     let r = Recipe { primitive: Primitive::Box { size: [1.0; 3] }, material: Material::default() };
-    b.kai.create_primitive(&b.store, &Edit::default(), "箱", r, Default::default(), "", None).unwrap();
+    b.kai.create_primitive(&b.store, &Edit::default(), "箱", r, Default::default(), About::default()).unwrap();
 }
 
 // Integrity: INV-007
@@ -85,7 +85,7 @@ fn everything_but_blender_works_without_blender() {
     assert_eq!(b.kai.generate(&b.store, params("車体", None), JobOptions::default()).unwrap_err().code, "disabled");
     assert!(b.store.jobs().unwrap().is_empty());
     let r = Recipe { primitive: Primitive::Sphere { radius: 1.0, segments: 16 }, material: Material::default() };
-    b.kai.create_primitive(&b.store, &Edit::default(), "球", r, Default::default(), "", None).unwrap();
+    b.kai.create_primitive(&b.store, &Edit::default(), "球", r, Default::default(), About::default()).unwrap();
     b.kai.export_scene(&b.store, "a.glb").unwrap();
     assert_eq!(b.kai.engines()[1]["status"], "unavailable");
 }

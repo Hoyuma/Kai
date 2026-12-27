@@ -9,3 +9,4 @@
 /work/
 .env*
 /.mcp.json
+!/fixtures/**

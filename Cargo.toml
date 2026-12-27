@@ -11,7 +11,7 @@ publish = false
 kai-core = { path = "crates/kai-core" }
 kai-geom = { path = "crates/kai-geom" }
 kai-render = { path = "crates/kai-render" }
-eframe = { version = "=0.38.1", default-features = false, features = ["wgpu", "default_fonts"] }
+eframe = { version = "=0.38.1", default-features = false, features = ["wgpu", "default_fonts", "accesskit"] }
 wgpu = "30.0"
 glam = { version = "=0.34.4", features = ["serde", "bytemuck"] }
 bytemuck = { version = "1", features = ["derive"] }

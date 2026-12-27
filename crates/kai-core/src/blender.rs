@@ -165,7 +165,7 @@ fn check_dims(size: &[f32; 3], loc: &[f32; 3], rot: &[f32; 3], seg: u32) -> Resu
     if !loc.iter().chain(rot).all(|v| v.is_finite() && v.abs() <= 1.0e5) {
         return Err(KaiError::invalid("位置か回転の値が不正です"));
     }
-    if !(4..=256).contains(&seg) || seg % 4 != 0 {
+    if !(4..=256).contains(&seg) || !seg.is_multiple_of(4) {
         return Err(KaiError::invalid("分割数は 4〜256 の 4 の倍数で指定してください"));
     }
     Ok(())

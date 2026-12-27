@@ -21,6 +21,9 @@ const GENERATE_TIMEOUT: Duration = Duration::from_secs(300);
 const RENDER_TIMEOUT: Duration = Duration::from_secs(900);
 const MODEL_CACHE: usize = 32;
 
+/// 読み込み済みの形状。古いものから捨てる
+type ModelCache = Vec<(String, Arc<Model>)>;
+
 pub struct PreviewItem {
     pub model: Arc<Model>,
     pub world: Mat4,
@@ -50,7 +53,7 @@ pub struct Kai {
     renderer: Option<Arc<dyn PreviewRenderer>>,
     blender: Arc<Mutex<Option<Result<Install>>>>,
     heavy_lock: PathBuf,
-    models: Arc<Mutex<Vec<(String, Arc<Model>)>>>,
+    models: Arc<Mutex<ModelCache>>,
     threads: Arc<Mutex<Vec<JoinHandle<()>>>>,
     stopping: Arc<AtomicBool>,
 }
@@ -75,6 +78,29 @@ pub struct Created {
     pub generation: u64,
     /// 見えている版をこの結果に切り替えたか
     pub activated: bool,
+}
+
+/// 変更の説明と、人や AI が書いた依頼文。履歴に残る。
+#[derive(Debug, Clone, Default)]
+pub struct About {
+    pub note: String,
+    pub prompt: Option<String>,
+}
+
+impl About {
+    pub fn note(note: &str) -> Self {
+        Self { note: note.into(), prompt: None }
+    }
+}
+
+/// 界のエンジンで描く画像の条件。
+#[derive(Debug, Clone, Copy)]
+pub struct Shot {
+    pub width: u32,
+    pub height: u32,
+    pub yaw_deg: f32,
+    pub pitch_deg: f32,
+    pub wireframe: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -150,7 +176,7 @@ pub struct ImportParams {
 
 pub enum Imported {
     Done(Created),
-    Job(Job),
+    Job(Box<Job>),
 }
 
 /// 新しいリビジョンの中身。どのエンジンの結果も同じ道で登録する。
@@ -274,22 +300,13 @@ impl Kai {
         name: &str,
         recipe: Recipe,
         transform: Transform,
-        note: &str,
-        prompt: Option<String>,
+        about: About,
     ) -> Result<Created> {
-        self.register(store, edit, recipe_incoming(None, None, name, recipe, note, prompt, transform)?)
+        self.register(store, edit, recipe_incoming(None, None, name, recipe, about, transform)?)
     }
 
     /// 基本形状の寸法や材質を変えた新しいリビジョンを作る。元の版は残る。
-    pub fn revise_primitive(
-        &self,
-        store: &Store,
-        edit: &Edit,
-        asset_id: &str,
-        recipe: Recipe,
-        note: &str,
-        prompt: Option<String>,
-    ) -> Result<Created> {
+    pub fn revise_primitive(&self, store: &Store, edit: &Edit, asset_id: &str, recipe: Recipe, about: About) -> Result<Created> {
         let snap = store.load()?;
         let asset = find_asset(&snap.state, asset_id)?;
         if store.revision(&asset.current)?.recipe.is_none() {
@@ -300,7 +317,7 @@ impl Kai {
         self.register(
             store,
             edit,
-            recipe_incoming(Some(asset_id.into()), Some(asset.current.clone()), &asset.name, recipe, note, prompt, Transform::default())?,
+            recipe_incoming(Some(asset_id.into()), Some(asset.current.clone()), &asset.name, recipe, about, Transform::default())?,
         )
     }
 
@@ -632,17 +649,9 @@ impl Kai {
         Ok(json!({"path": path, "bytes": bytes.len(), "role": role, "warnings": rev.warnings}))
     }
 
-    pub fn preview(
-        &self,
-        store: &Store,
-        revision: Option<&str>,
-        width: u32,
-        height: u32,
-        yaw_deg: f32,
-        pitch_deg: f32,
-        wireframe: bool,
-    ) -> Result<(Value, Vec<u8>)> {
+    pub fn preview(&self, store: &Store, revision: Option<&str>, shot: Shot) -> Result<(Value, Vec<u8>)> {
         let r = self.renderer.as_ref().ok_or_else(|| KaiError::new("unsupported", "この起動方法ではプレビューを描けません"))?;
+        let Shot { width, height, yaw_deg, pitch_deg, wireframe } = shot;
         if !(64..=2048).contains(&width) || !(64..=2048).contains(&height) || !yaw_deg.is_finite() || !(-89.0..=89.0).contains(&pitch_deg) {
             return Err(KaiError::invalid("画像は 64〜2048 px、見下ろす角度は ±89 度以内で指定してください"));
         }
@@ -737,9 +746,13 @@ impl Kai {
                     },
                 )?))
             }
-            Some("blend") => {
-                Ok(Imported::Job(self.start_job(store, "import", serde_json::to_value(&p).expect("json"), p.asset_id.clone(), opt)?))
-            }
+            Some("blend") => Ok(Imported::Job(Box::new(self.start_job(
+                store,
+                "import",
+                serde_json::to_value(&p).expect("json"),
+                p.asset_id.clone(),
+                opt,
+            )?))),
             _ => Err(KaiError::new("unsupported", "取り込めるのは .glb と .blend です")),
         }
     }
@@ -1068,8 +1081,7 @@ fn recipe_incoming(
     base: Option<String>,
     name: &str,
     recipe: Recipe,
-    note: &str,
-    prompt: Option<String>,
+    about: About,
     transform: Transform,
 ) -> Result<Incoming> {
     let model = build_recipe(&recipe)?;
@@ -1078,11 +1090,11 @@ fn recipe_incoming(
         asset_id,
         base_revision: base,
         name: name.into(),
-        note: note.into(),
+        note: about.note,
         provenance: Provenance {
             engine: "kai".into(),
             engine_version: env!("CARGO_PKG_VERSION").into(),
-            prompt,
+            prompt: about.prompt,
             params: json!(recipe),
             job_id: None,
             original_name: None,

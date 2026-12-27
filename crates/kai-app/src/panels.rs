@@ -4,7 +4,7 @@ use kai_core::blender::{Bevel, PartSpec, Shape};
 use kai_core::geom::{CheckStatus, Keyframe, Material, Primitive, Transform, sample};
 use kai_core::job::{Job, JobStatus};
 use kai_core::model::{FileRole, Recipe, Revision};
-use kai_core::service::{GenerateParams, JobOptions, NodePatch, RenderParams};
+use kai_core::service::{About, GenerateParams, JobOptions, NodePatch, RenderParams};
 use serde_json::json;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -218,7 +218,14 @@ impl App {
         if let Some(p) = add {
             let t = Transform { translation: [0.0, p.nominal_size()[1] / 2.0, 0.0], ..Default::default() };
             let made = self.act(&format!("{}を追加", p.label()), |k, s, e| {
-                k.create_primitive(s, e, p.label(), Recipe { primitive: p, material: Material::default() }, t, "基本形状を作成", None)
+                k.create_primitive(
+                    s,
+                    e,
+                    p.label(),
+                    Recipe { primitive: p, material: Material::default() },
+                    t,
+                    About::note("基本形状を作成"),
+                )
             });
             if let (Some(c), Some(o)) = (made, &mut self.open) {
                 o.selected = c.node_id;
@@ -406,7 +413,7 @@ impl App {
         let changed = d != *recipe;
         o.draft_recipe = changed.then(|| (rev.to_string(), d.clone()));
         if ui.add_enabled(changed, egui::Button::new("この寸法で新しい版を作る")).clicked() {
-            self.act("寸法を変更", |k, s, e| k.revise_primitive(s, e, asset, d, "寸法を変更", None));
+            self.act("寸法を変更", |k, s, e| k.revise_primitive(s, e, asset, d, About::note("寸法を変更")));
             if let Some(o) = &mut self.open {
                 o.draft_recipe = None;
             }

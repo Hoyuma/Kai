@@ -15,7 +15,7 @@ pub fn raycast(model: &Model, world: Mat4, origin: Vec3, dir: Vec3) -> Option<f3
             continue;
         }
         let p = &part.mesh.positions;
-        for t in part.mesh.indices.chunks_exact(3) {
+        for t in part.mesh.indices.as_chunks::<3>().0 {
             let (Some(a), Some(b), Some(c)) = (p.get(t[0] as usize), p.get(t[1] as usize), p.get(t[2] as usize)) else { continue };
             if let Some(h) = triangle(o, d, Vec3::from(*a), Vec3::from(*b), Vec3::from(*c))
                 && best.is_none_or(|x| h < x)

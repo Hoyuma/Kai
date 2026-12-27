@@ -101,7 +101,7 @@ pub fn measure(model: &Model) -> Measurement {
         }
         let ids = weld(m);
         let mut edges: Vec<(u32, u32)> = Vec::with_capacity(m.indices.len());
-        for t in m.indices.chunks_exact(3) {
+        for t in m.indices.as_chunks::<3>().0 {
             let idx = [t[0] as usize, t[1] as usize, t[2] as usize];
             if idx.iter().any(|i| *i >= m.positions.len()) {
                 continue;

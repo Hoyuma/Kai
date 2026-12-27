@@ -1,7 +1,7 @@
 use crate::bench;
 use kai_core::geom::{Material, Primitive, Transform};
 use kai_core::model::*;
-use kai_core::service::{Created, ImportParams, Imported, JobOptions, NodePatch};
+use kai_core::service::{About, Created, ImportParams, Imported, JobOptions, NodePatch};
 use kai_core::store::sha256_file;
 use kai_core::{Edit, Kai, Store, paths};
 use std::collections::BTreeMap;
@@ -13,7 +13,7 @@ fn recipe(x: f32) -> Recipe {
 }
 
 fn add(kai: &Kai, s: &Store, x: f32) -> Created {
-    kai.create_primitive(s, &Edit::default(), "箱", recipe(x), Transform::default(), "", None).unwrap()
+    kai.create_primitive(s, &Edit::default(), "箱", recipe(x), Transform::default(), About::default()).unwrap()
 }
 
 fn tree(root: &Path) -> BTreeMap<String, String> {
@@ -43,8 +43,7 @@ fn revisions_survive_restart_and_can_be_switched() {
             &Edit { base_generation: Some(one.generation), ..Default::default() },
             &one.asset_id,
             recipe(3.0),
-            "幅を広げる",
-            Some("もっと広く".into()),
+            About { note: "幅を広げる".into(), prompt: Some("もっと広く".into()) },
         )
         .unwrap();
     let before = b.kai.inspect_scene(&b.store).unwrap();
@@ -115,7 +114,7 @@ fn a_newer_format_is_refused_without_changes() {
 fn history_is_append_only_and_undo_deletes_nothing() {
     let b = bench();
     let one = add(&b.kai, &b.store, 2.0);
-    b.kai.revise_primitive(&b.store, &Edit::default(), &one.asset_id, recipe(3.0), "", None).unwrap();
+    b.kai.revise_primitive(&b.store, &Edit::default(), &one.asset_id, recipe(3.0), About::default()).unwrap();
     b.kai.remove_node(&b.store, &Edit::default(), one.node_id.as_ref().unwrap()).unwrap();
     let files = tree(b.store.root());
     for _ in 0..3 {
@@ -189,7 +188,7 @@ fn stale_edits_are_refused() {
 fn resending_a_request_applies_it_once() {
     let b = bench();
     let e = Edit { request_id: Some("r1".into()), payload: "箱 2m".into(), ..Default::default() };
-    let make = |e: &Edit| b.kai.create_primitive(&b.store, e, "箱", recipe(2.0), Transform::default(), "", None);
+    let make = |e: &Edit| b.kai.create_primitive(&b.store, e, "箱", recipe(2.0), Transform::default(), About::default());
     let first = make(&e).unwrap();
     assert_eq!(make(&e).unwrap().revision_id, first.revision_id);
     assert_eq!(b.store.load().unwrap().state.nodes.len(), 1);

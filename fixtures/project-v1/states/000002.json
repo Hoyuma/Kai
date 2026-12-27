@@ -1,0 +1,46 @@
+{
+  "seq": 2,
+  "parent": {
+    "seq": 1,
+    "sha256": "af46d09d63a937e1135ad98c453d5c98d75cf21ba334b00f2b7d9cea29c29c77"
+  },
+  "created_at": "2026-12-27T22:42:59Z",
+  "origin": "cli",
+  "label": "寸法・材質を変更",
+  "assets": [
+    {
+      "id": "ast_52b65e7d4097419b930b7ebb622df36d",
+      "name": "台座",
+      "current": "rev_fa980606047a4b4cab222c90fafaa123"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "nod_948456c0ecd541f9b7854d39eb133815",
+      "name": "台座",
+      "parent": null,
+      "asset": "ast_52b65e7d4097419b930b7ebb622df36d",
+      "transform": {
+        "translation": [
+          0.0,
+          0.1,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "material": null,
+      "visible": true,
+      "keyframes": []
+    }
+  ]
+}

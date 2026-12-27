@@ -18,7 +18,7 @@ impl Mesh {
     /// 法線が無いとき、面積で重み付けした頂点法線を作る。
     pub fn compute_normals(&mut self) {
         let mut acc = vec![Vec3::ZERO; self.positions.len()];
-        for t in self.indices.chunks_exact(3) {
+        for t in self.indices.as_chunks::<3>().0 {
             let idx = [t[0] as usize, t[1] as usize, t[2] as usize];
             if idx.iter().any(|i| *i >= self.positions.len()) {
                 continue;
@@ -37,7 +37,7 @@ impl Mesh {
         let mut indices = self.indices.clone();
         // 鏡像の変換では面の向きを戻す
         if Mat3::from_mat4(m).determinant() < 0.0 {
-            for t in indices.chunks_exact_mut(3) {
+            for t in indices.as_chunks_mut::<3>().0 {
                 t.swap(1, 2);
             }
         }
