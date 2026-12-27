@@ -62,7 +62,9 @@ fn main() {
 
 fn cargo(root: &Path, args: &[&str]) -> Result<String, String> {
     let exe = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let o = Command::new(exe).args(args).current_dir(root).output().map_err(|e| e.to_string())?;
+    // CI は毎回ほぼ最初からビルドするので、依存の最適化を省いて時間を縮める。確かめる内容は変わらない
+    let fast: &[&str] = if std::env::var_os("CI").is_some() { &["--config", "profile.dev.package.\"*\".opt-level=0"] } else { &[] };
+    let o = Command::new(exe).args(fast).args(args).current_dir(root).output().map_err(|e| e.to_string())?;
     let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     if o.status.success() {
         return Ok(text);
