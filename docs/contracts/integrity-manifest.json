@@ -189,6 +189,10 @@
         {
           "file": "crates/kai-testkit/tests/it/storage.rs",
           "test": "internal_folders_that_are_junctions_are_refused"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/jobs.rs",
+          "test": "job_files_that_are_links_are_neither_read_nor_written"
         }
       ]
     },

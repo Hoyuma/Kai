@@ -234,3 +234,42 @@ fn render_goes_to_derived() {
     let path = j.result.unwrap()["path"].as_str().unwrap().to_string();
     assert!(path.starts_with("derived/") && b.store.path(&path).unwrap().is_file());
 }
+
+// Integrity: INV-006
+#[cfg(windows)]
+#[test]
+fn job_files_that_are_links_are_neither_read_nor_written() {
+    let b = bench();
+    let j = done(&b, &start(&b, "車体"));
+    let secret = b.dir.path().join("secret.txt");
+    std::fs::write(&secret, "ひみつ").unwrap();
+    let dir = b.store.root().join("jobs").join(&j.id);
+    // ファイルのリンクは、開発者モードか管理者でないと作れない。作れない環境では、フォルダのジャンクションで同じ経路を確かめる
+    let link = |name: &str| {
+        let at = dir.join(name);
+        let _ = std::fs::remove_file(&at);
+        if std::os::windows::fs::symlink_file(&secret, &at).is_err() {
+            let ok = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&at)
+                .arg(b.dir.path())
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "リンクを作れません");
+        }
+    };
+    link("log.txt");
+    assert_eq!(b.store.job_log(&j.id, 1000).unwrap_err().code, "path_denied");
+    link("cancel");
+    // 実行中に見せかけて、中止のファイルを書かせる
+    let running = Job { status: JobStatus::Running, finished_at: None, ..j.clone() };
+    std::fs::write(dir.join("job.json"), serde_json::to_vec(&running).unwrap()).unwrap();
+    let hold = std::fs::File::options().write(true).create(true).truncate(false).open(dir.join("owner.lock")).unwrap();
+    hold.lock().unwrap();
+    assert_eq!(b.store.request_cancel(&j.id).unwrap_err().code, "path_denied");
+    assert_eq!(std::fs::read_to_string(&secret).unwrap(), "ひみつ");
+    link("job.json");
+    assert_eq!(b.store.job(&j.id).unwrap_err().code, "path_denied");
+}

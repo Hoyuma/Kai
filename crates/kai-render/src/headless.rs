@@ -120,7 +120,8 @@ impl Headless {
         let mut r = Renderer::new(device.clone(), queue.clone());
         r.resize([req.width, req.height]);
         let mut all: Option<Bounds> = None;
-        let keys: Vec<String> = (0..req.items.len()).map(|i| i.to_string()).collect();
+        // 同じ形状を何度置いても、GPU に送るのは 1 度だけ
+        let keys: Vec<String> = req.items.iter().map(|i| format!("{:p}", std::sync::Arc::as_ptr(&i.model))).collect();
         let items = req
             .items
             .iter()
