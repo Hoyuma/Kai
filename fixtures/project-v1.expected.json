@@ -1,0 +1,239 @@
+{
+  "assets": [
+    {
+      "current": "rev_fa980606047a4b4cab222c90fafaa123",
+      "id": "ast_52b65e7d4097419b930b7ebb622df36d",
+      "name": "台座"
+    },
+    {
+      "current": "rev_602fa8e81e6e4b84823a406a7f9f1ac2",
+      "id": "ast_5c1acef052c644b8b7e12532c59133b9",
+      "name": "球"
+    }
+  ],
+  "axes": "right_handed_y_up",
+  "can_redo": false,
+  "can_undo": true,
+  "generation": 5,
+  "last_edit": {
+    "at": "2026-12-27T22:43:00Z",
+    "label": "球を変更",
+    "origin": "cli"
+  },
+  "nodes": [
+    {
+      "asset_id": "ast_52b65e7d4097419b930b7ebb622df36d",
+      "keyframes": [],
+      "location": [
+        0.0,
+        0.10000000149011612,
+        0.0
+      ],
+      "material_override": null,
+      "name": "台座",
+      "node_id": "nod_948456c0ecd541f9b7854d39eb133815",
+      "parent": null,
+      "revision": {
+        "area_m2": 28.000000044703484,
+        "asset_id": "ast_52b65e7d4097419b930b7ebb622df36d",
+        "created_at": "2026-12-27T22:42:59Z",
+        "engine": "kai",
+        "engine_version": "0.1.0",
+        "files": [],
+        "job_id": null,
+        "materials": [
+          {
+            "base_color": [
+              0.4000000059604645,
+              0.3799999952316284,
+              0.3499999940395355,
+              1.0
+            ],
+            "double_sided": false,
+            "emissive": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "metallic": 0.0,
+            "name": "石",
+            "roughness": 0.8999999761581421
+          }
+        ],
+        "note": "広げる",
+        "number": 2,
+        "parent": "rev_1b5f4038cbe54db8aaa1065d689f510f",
+        "prompt": null,
+        "revision_id": "rev_fa980606047a4b4cab222c90fafaa123",
+        "size_m": [
+          5.0,
+          0.20000000298023224,
+          2.5
+        ],
+        "triangles": 12,
+        "verification": "pass",
+        "vertices": 24,
+        "volume_m3": 2.500000037252903,
+        "warnings": []
+      },
+      "rotation_deg": [
+        -0.0,
+        0.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "visible": true,
+      "world_bounds": {
+        "max": [
+          2.5,
+          0.20000000298023224,
+          1.25
+        ],
+        "min": [
+          -2.5,
+          0.0,
+          -1.25
+        ]
+      },
+      "world_size": [
+        5.0,
+        0.20000000298023224,
+        2.5
+      ]
+    },
+    {
+      "asset_id": "ast_5c1acef052c644b8b7e12532c59133b9",
+      "keyframes": [
+        {
+          "time": 0.0,
+          "transform": {
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "translation": [
+              -1.0,
+              0.6000000238418579,
+              0.0
+            ]
+          }
+        },
+        {
+          "time": 2.0,
+          "transform": {
+            "rotation": [
+              0.0,
+              -0.0,
+              0.7071068286895752,
+              0.7071068286895752
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "translation": [
+              1.0,
+              0.6000000238418579,
+              0.0
+            ]
+          }
+        }
+      ],
+      "location": [
+        0.0,
+        0.6000000238418579,
+        0.0
+      ],
+      "material_override": null,
+      "name": "球",
+      "node_id": "nod_73f9e870fb8b45c89004e65978c392a3",
+      "parent": "nod_948456c0ecd541f9b7854d39eb133815",
+      "revision": {
+        "area_m2": 3.1164234823721984,
+        "asset_id": "ast_5c1acef052c644b8b7e12532c59133b9",
+        "created_at": "2026-12-27T22:42:59Z",
+        "engine": "kai",
+        "engine_version": "0.1.0",
+        "files": [],
+        "job_id": null,
+        "materials": [
+          {
+            "base_color": [
+              0.8999999761581421,
+              0.6000000238418579,
+              0.20000000298023224,
+              1.0
+            ],
+            "double_sided": false,
+            "emissive": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "metallic": 1.0,
+            "name": "金",
+            "roughness": 0.25
+          }
+        ],
+        "note": "基本形状を作成",
+        "number": 1,
+        "parent": null,
+        "prompt": null,
+        "revision_id": "rev_602fa8e81e6e4b84823a406a7f9f1ac2",
+        "size_m": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "triangles": 960,
+        "verification": "pass",
+        "vertices": 561,
+        "volume_m3": 0.515242707670376,
+        "warnings": []
+      },
+      "rotation_deg": [
+        -0.0,
+        0.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        2.0,
+        1.0
+      ],
+      "visible": true,
+      "world_bounds": {
+        "max": [
+          0.5,
+          1.7000000476837158,
+          0.5
+        ],
+        "min": [
+          -0.5,
+          -0.2999999523162842,
+          -0.5
+        ]
+      },
+      "world_size": [
+        1.0,
+        2.0,
+        1.0
+      ]
+    }
+  ],
+  "project": "project-v1",
+  "units": "meter",
+  "warnings": []
+}

@@ -1,0 +1,131 @@
+use glam::{Mat3, Mat4, Vec3};
+use serde::{Deserialize, Serialize};
+
+/// 三角形リストのメッシュ。面は表から見て反時計回り。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Mesh {
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub uvs: Vec<[f32; 2]>,
+    pub indices: Vec<u32>,
+}
+
+impl Mesh {
+    pub fn triangle_count(&self) -> usize {
+        self.indices.len() / 3
+    }
+
+    /// 法線が無いとき、面積で重み付けした頂点法線を作る。
+    pub fn compute_normals(&mut self) {
+        let mut acc = vec![Vec3::ZERO; self.positions.len()];
+        for t in self.indices.as_chunks::<3>().0 {
+            let idx = [t[0] as usize, t[1] as usize, t[2] as usize];
+            if idx.iter().any(|i| *i >= self.positions.len()) {
+                continue;
+            }
+            let [a, b, c] = idx.map(|i| Vec3::from(self.positions[i]));
+            let n = (b - a).cross(c - a);
+            for i in idx {
+                acc[i] += n;
+            }
+        }
+        self.normals = acc.into_iter().map(|n| n.try_normalize().unwrap_or(Vec3::Y).to_array()).collect();
+    }
+
+    pub fn transformed(&self, m: Mat4) -> Mesh {
+        let normal = Mat3::from_mat4(m).inverse().transpose();
+        let mut indices = self.indices.clone();
+        // 鏡像の変換では面の向きを戻す
+        if Mat3::from_mat4(m).determinant() < 0.0 {
+            for t in indices.as_chunks_mut::<3>().0 {
+                t.swap(1, 2);
+            }
+        }
+        Mesh {
+            positions: self.positions.iter().map(|p| m.transform_point3(Vec3::from(*p)).to_array()).collect(),
+            normals: self.normals.iter().map(|n| (normal * Vec3::from(*n)).try_normalize().unwrap_or(Vec3::Y).to_array()).collect(),
+            uvs: self.uvs.clone(),
+            indices,
+        }
+    }
+}
+
+/// metallic-roughness の係数。色は線形 RGB。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Material {
+    #[serde(default = "default_name")]
+    pub name: String,
+    #[serde(default = "default_color")]
+    pub base_color: [f32; 4],
+    #[serde(default)]
+    pub metallic: f32,
+    #[serde(default = "default_roughness")]
+    pub roughness: f32,
+    #[serde(default)]
+    pub emissive: [f32; 3],
+    #[serde(default)]
+    pub double_sided: bool,
+}
+
+fn default_name() -> String {
+    "標準".into()
+}
+fn default_color() -> [f32; 4] {
+    [0.6, 0.6, 0.6, 1.0]
+}
+fn default_roughness() -> f32 {
+    0.5
+}
+
+impl Default for Material {
+    fn default() -> Self {
+        Self {
+            name: default_name(),
+            base_color: default_color(),
+            metallic: 0.0,
+            roughness: default_roughness(),
+            emissive: [0.0; 3],
+            double_sided: false,
+        }
+    }
+}
+
+impl Material {
+    pub fn check(&self) -> Result<(), crate::GeomError> {
+        let unit = |v: f32| (0.0..=1.0).contains(&v);
+        if !self.base_color.iter().all(|v| unit(*v)) || !unit(self.metallic) || !unit(self.roughness) {
+            return Err(crate::GeomError::new("invalid_argument", "材質の色・金属・粗さは 0〜1 で指定してください"));
+        }
+        if !self.emissive.iter().all(|v| v.is_finite() && (0.0..=1000.0).contains(v)) {
+            return Err(crate::GeomError::new("invalid_argument", "発光は 0〜1000 で指定してください"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    pub name: String,
+    /// 元ファイルでの親の名前 (階層の確認用)
+    pub parent: Option<String>,
+    /// 材質ごとに分けて読んだときの、分ける前の物体の名前
+    pub object: Option<String>,
+    pub mesh: Mesh,
+    pub material: Material,
+}
+
+impl Part {
+    /// 元ファイルでの物体の名前。Blender の部品を直すときに使う。
+    pub fn object_name(&self) -> &str {
+        self.object.as_deref().unwrap_or(&self.name)
+    }
+}
+
+/// 1 つのリビジョンの形状。部品の座標はモデルの原点を基準に焼き込み済み。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Model {
+    pub parts: Vec<Part>,
+    /// 読み込みで失われた情報など
+    pub warnings: Vec<String>,
+}

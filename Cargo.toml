@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[workspace.dependencies]
+kai-core = { path = "crates/kai-core" }
+kai-geom = { path = "crates/kai-geom" }
+kai-render = { path = "crates/kai-render" }
+eframe = { version = "=0.38.1", default-features = false, features = ["wgpu", "default_fonts", "accesskit"] }
+wgpu = "30.0"
+glam = { version = "=0.34.4", features = ["serde", "bytemuck"] }
+bytemuck = { version = "1", features = ["derive"] }
+gltf = { version = "=1.4.1", default-features = false, features = ["utils", "names"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+uuid = { version = "1", features = ["v4"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+rfd = "0.18"
+tempfile = "3"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security", "Win32_System_ProcessStatus"] }
+pollster = "0.4"
+egui_kittest = { version = "=0.38.1", features = ["wgpu", "eframe"] }
+
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 2
+[profile.release]
+lto = "thin"

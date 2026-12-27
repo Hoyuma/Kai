@@ -1,0 +1,353 @@
+"""界の定義済み Blender ワーカー。界だけが起動し、構造化した依頼 (JSON) しか受け取らない。
+
+座標: 依頼と報告は界の座標 (右手系・Y が上・m)。kai (x, y, z) = blender (x, z, -y)。
+"""
+import json
+import math
+import os
+import sys
+
+import bpy
+from mathutils import Matrix, Vector
+
+TO_BLENDER = Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
+TO_KAI = TO_BLENDER.inverted()
+
+
+def progress(p, message):
+    print("KAI_PROGRESS " + json.dumps({"progress": p, "message": message}), flush=True)
+
+
+def kai_matrix(location, rotation_deg):
+    m = Matrix.Translation(Vector(location))
+    for angle, axis in zip(rotation_deg, "XYZ"):
+        m = m @ Matrix.Rotation(math.radians(angle), 4, axis)
+    return TO_BLENDER @ m @ TO_KAI
+
+
+def clear_scene():
+    for o in list(bpy.data.objects):
+        bpy.data.objects.remove(o, do_unlink=True)
+
+
+def make_material(spec):
+    m = bpy.data.materials.new(spec["name"])
+    m.use_nodes = True
+    apply_material(m, spec)
+    return m
+
+
+def apply_material(m, spec):
+    b = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    b.inputs["Base Color"].default_value = spec["base_color"]
+    b.inputs["Metallic"].default_value = spec["metallic"]
+    b.inputs["Roughness"].default_value = spec["roughness"]
+    b.inputs["Alpha"].default_value = spec["base_color"][3]
+    strength = max(spec["emissive"])
+    if strength > 0:
+        b.inputs["Emission Color"].default_value = [c / strength for c in spec["emissive"]] + [1.0]
+        b.inputs["Emission Strength"].default_value = strength
+    m.use_backface_culling = not spec["double_sided"]
+
+
+def add_shape(p):
+    """原点に、界の軸で size = [x, y, z] の外形になる形を作る。"""
+    x, y, z = p["size"]
+    n = p["segments"]
+    s = p["shape"]
+    if s == "box":
+        bpy.ops.mesh.primitive_cube_add(size=1)
+    elif s == "sphere":
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=0.5, segments=n, ring_count=n // 2)
+    elif s == "cylinder":
+        bpy.ops.mesh.primitive_cylinder_add(radius=0.5, depth=1, vertices=n)
+    elif s == "cone":
+        bpy.ops.mesh.primitive_cone_add(radius1=0.5, radius2=0, depth=1, vertices=n)
+    elif s == "torus":
+        # 太さは高さ y で決まる
+        r = y / 2
+        bpy.ops.mesh.primitive_torus_add(major_radius=x / 2 - r, minor_radius=r, major_segments=n, minor_segments=max(12, n // 8 * 4))
+    else:
+        raise ValueError("unknown shape " + s)
+    o = bpy.context.object
+    me = o.data
+    if s == "torus":
+        me.transform(Matrix.Diagonal((1, z / x, 1, 1)))
+    else:
+        me.transform(Matrix.Diagonal((x, z, y, 1)))
+    me.update()
+    o.name = p["name"]
+    if s != "box":
+        for f in me.polygons:
+            f.use_smooth = s in ("sphere", "torus") or abs(f.normal.z) < 0.99
+    o.matrix_world = kai_matrix(p["location"], p["rotation_deg"])
+    return o
+
+
+def apply_modifier(o, mod):
+    with bpy.context.temp_override(object=o, active_object=o, selected_objects=[o]):
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+
+
+def add_part(p, materials):
+    o = add_shape(p)
+    size = raw_size(o)
+    set_bevel(o, p.get("bevel"))
+    if p["cuts"] and p.get("bevel"):
+        # 先に丸めてからくり抜く。逆にすると、切り口に押されて丸めの幅が縮む
+        apply_modifier(o, o.modifiers[0])
+    for i, c in enumerate(p["cuts"]):
+        c = dict(c, name="%s_cut%d" % (p["name"], i))
+        cutter = add_shape(c)
+        # 切り抜く形の位置は部品の中心から測る
+        cutter.matrix_world = o.matrix_world @ cutter.matrix_world
+        bpy.context.view_layer.update()
+        mod = o.modifiers.new("cut", "BOOLEAN")
+        mod.operation, mod.solver, mod.object = "DIFFERENCE", "EXACT", cutter
+        apply_modifier(o, mod)
+        bpy.data.objects.remove(cutter, do_unlink=True)
+    key = json.dumps(p["material"], sort_keys=True)
+    if key not in materials:
+        materials[key] = make_material(p["material"])
+    o.data.materials.clear()
+    o.data.materials.append(materials[key])
+    return o, size
+
+
+def set_bevel(o, b):
+    if not b:
+        return
+    for m in [m for m in o.modifiers if m.type == "BEVEL"]:
+        o.modifiers.remove(m)
+    mod = o.modifiers.new("角の丸め", "BEVEL")
+    mod.width, mod.segments, mod.limit_method, mod.angle_limit = b["width"], b["segments"], "ANGLE", math.radians(40)
+    mod.harden_normals = False
+
+
+def world_size(o):
+    dg = bpy.context.evaluated_depsgraph_get()
+    e = o.evaluated_get(dg)
+    me = e.to_mesh()
+    pts = [TO_KAI @ (e.matrix_world @ v.co) for v in me.vertices]
+    e.to_mesh_clear()
+    lo = [min(p[i] for p in pts) for i in range(3)] if pts else [0, 0, 0]
+    hi = [max(p[i] for p in pts) for i in range(3)] if pts else [0, 0, 0]
+    return lo, hi
+
+
+def raw_size(o):
+    """丸めやくり抜きの前の、形そのものの寸法 (界の軸)。"""
+    co = [v.co for v in o.data.vertices]
+    x, z, y = [max(c[i] for c in co) - min(c[i] for c in co) for i in range(3)]
+    return [x, y, z]
+
+
+def part_report(requested, o, size):
+    """加工前の寸法 size と、加工後の外形 (どちらも回転を掛ける前)、置いた位置。"""
+    e = o.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    me = e.to_mesh()
+    co = [v.co for v in me.vertices]
+    x, z, y = [max(c[i] for c in co) - min(c[i] for c in co) for i in range(3)]
+    e.to_mesh_clear()
+    return {"requested": requested, "object": o.name, "size": size, "outer": [x, y, z], "location": list(TO_KAI @ o.matrix_world.translation)}
+
+
+def edit_object(e):
+    o = bpy.data.objects.get(e["object"])
+    if o is None or o.type != "MESH":
+        names = ", ".join(x.name for x in bpy.data.objects if x.type == "MESH")
+        raise ValueError("部品「%s」がありません。あるのは: %s" % (e["object"], names))
+    if e.get("delete"):
+        bpy.data.objects.remove(o, do_unlink=True)
+        return
+    # 形を共有しているほかの物体まで変えないよう、先に自分専用にする
+    if (e.get("size") or e.get("material")) and o.data.users > 1:
+        o.data = o.data.copy()
+    if e.get("size"):
+        x, y, z = e["size"]
+        co = [v.co for v in o.data.vertices]
+        # 物体に拡大率が残っていれば、見えている寸法はその分だけ違う
+        scale = o.matrix_world.to_scale()
+        now = [(max(c[i] for c in co) - min(c[i] for c in co)) * abs(scale[i]) for i in range(3)]
+        o.data.transform(Matrix.Diagonal([w / n if n > 0 else 1 for w, n in zip((x, z, y), now)] + [1]))
+        o.data.update()
+    if e.get("location") or e.get("rotation_deg"):
+        cur = TO_KAI @ o.matrix_world @ TO_BLENDER
+        loc = e.get("location") or list(cur.translation)
+        if e.get("rotation_deg"):
+            # 向きだけを替える。残っている拡大率や鏡像は、寸法が変わらないように保つ
+            keep = Matrix.LocRotScale(None, None, o.matrix_world.to_scale())
+            o.matrix_world = kai_matrix(loc, e["rotation_deg"]) @ keep
+        else:
+            cur.translation = Vector(loc)
+            o.matrix_world = TO_BLENDER @ cur @ TO_KAI
+    if e.get("material"):
+        o.data.materials.clear()
+        o.data.materials.append(make_material(e["material"]))
+    set_bevel(o, e.get("bevel"))
+
+
+def measure_all():
+    bpy.context.view_layer.update()
+    dg = bpy.context.evaluated_depsgraph_get()
+    lo, hi, tris, area, objects = [math.inf] * 3, [-math.inf] * 3, 0, 0.0, []
+    for o in [o for o in bpy.context.scene.objects if o.type == "MESH" and not o.hide_render]:
+        e = o.evaluated_get(dg)
+        me = e.to_mesh()
+        me.calc_loop_triangles()
+        pts = [e.matrix_world @ v.co for v in me.vertices]
+        for t in me.loop_triangles:
+            a, b, c = (pts[i] for i in t.vertices)
+            area += (b - a).cross(c - a).length / 2
+        tris += len(me.loop_triangles)
+        for p in pts:
+            k = TO_KAI @ p
+            lo = [min(a, b) for a, b in zip(lo, k)]
+            hi = [max(a, b) for a, b in zip(hi, k)]
+        e.to_mesh_clear()
+        a, b = world_size(o)
+        objects.append({"name": o.name, "size": [q - p for p, q in zip(a, b)], "center": [(p + q) / 2 for p, q in zip(a, b)]})
+    if tris == 0:
+        raise ValueError("メッシュがありません")
+    return {"min": lo, "max": hi, "size": [b - a for a, b in zip(lo, hi)], "triangles": tris, "area": area, "objects": objects}
+
+
+def losses():
+    out = []
+    if any(i.source not in ("VIEWER", "GENERATED") for i in bpy.data.images):
+        out.append("テクスチャ画像は界の表示に使いません (原本の .blend には残っています)")
+    if bpy.data.armatures:
+        out.append("骨 (アーマチュア) は界へ渡りません (原本には残っています)")
+    if bpy.data.actions:
+        out.append("アニメーションは界へ渡りません (原本には残っています)")
+    if any(o.type in ("CURVE", "SURFACE", "META", "FONT", "VOLUME") for o in bpy.data.objects):
+        out.append("メッシュ以外の形状は界の計測に含めません (原本には残っています)")
+    if bpy.data.libraries:
+        out.append("外部の .blend へのリンクは読み込みません")
+    return out
+
+
+def export(req):
+    progress(0.75, "計測中")
+    report = {"blender": bpy.app.version_string, "measured": measure_all(), "warnings": losses()}
+    progress(0.8, "原本を保存中")
+    bpy.context.preferences.filepaths.save_version = 0
+    if req["save_source"]:
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath("source.blend"), compress=True, relative_remap=False)
+    progress(0.9, "表示用の GLB を書き出し中")
+    bpy.ops.export_scene.gltf(
+        filepath=os.path.abspath("display.glb"), export_format="GLB", export_yup=True, export_apply=True, use_renderable=True,
+        export_animations=False, export_skins=False, export_morph=False, export_cameras=False, export_lights=False, export_image_format="NONE",
+    )
+    return report
+
+
+def generate(req):
+    materials = {}
+    if req.get("base"):
+        progress(0.1, "元のモデルを開いています")
+        bpy.ops.wm.open_mainfile(filepath=os.path.abspath(req["base"]), load_ui=False, use_scripts=False)
+        for e in req["edits"]:
+            edit_object(e)
+    else:
+        clear_scene()
+    parts = req["parts"]
+    made = []
+    for i, p in enumerate(parts):
+        progress(0.15 + 0.55 * i / max(1, len(parts)), "形状を作成中 (%d/%d) %s" % (i + 1, len(parts), p["name"]))
+        made.append(add_part(p, materials))
+    scene = bpy.context.scene
+    scene.unit_settings.system, scene.unit_settings.scale_length = "METRIC", 1.0
+    report = export(req)
+    report["parts"] = [part_report(p["name"], o, size) for p, (o, size) in zip(parts, made)]
+    return report
+
+
+def convert(req):
+    progress(0.1, "Blender ファイルを開いています")
+    bpy.ops.wm.open_mainfile(filepath=os.path.abspath(req["base"]), load_ui=False, use_scripts=False)
+    return export(req)
+
+
+def look_at(o, target):
+    o.rotation_euler = (target - o.location).to_track_quat("-Z", "Y").to_euler()
+
+
+def use_gpu():
+    prefs = bpy.context.preferences.addons["cycles"].preferences
+    for kind in ("OPTIX", "CUDA"):
+        try:
+            prefs.compute_device_type = kind
+            prefs.get_devices()
+        except TypeError:
+            continue
+        gpus = [d for d in prefs.devices if d.type == kind]
+        if gpus:
+            for d in prefs.devices:
+                d.use = d.type == kind
+            return "%s (%s)" % (gpus[0].name, kind)
+    return None
+
+
+def render(req):
+    clear_scene()
+    progress(0.05, "モデルを読み込み中")
+    bpy.ops.import_scene.gltf(filepath=os.path.abspath(req["base"]))
+    m = measure_all()
+    scene = bpy.context.scene
+    center = TO_BLENDER @ Vector([(a + b) / 2 for a, b in zip(m["min"], m["max"])])
+    radius = max(1e-4, Vector(m["size"]).length / 2)
+    yaw, pitch = math.radians(req["yaw_deg"]), math.radians(req["pitch_deg"])
+    d = TO_BLENDER.to_3x3() @ Vector((math.sin(yaw) * math.cos(pitch), math.sin(pitch), math.cos(yaw) * math.cos(pitch)))
+    cam = bpy.data.objects.new("camera", bpy.data.cameras.new("camera"))
+    scene.collection.objects.link(cam)
+    fov = math.radians(40)
+    cam.data.sensor_fit = "VERTICAL"
+    cam.data.angle = fov
+    aspect = min(1.0, req["width"] / req["height"])
+    cam.location = center + d * radius * 1.1 / math.sin(math.atan(math.tan(fov / 2) * aspect))
+    cam.data.clip_start, cam.data.clip_end = radius * 0.01, radius * 100
+    look_at(cam, center)
+    scene.camera = cam
+    for name, off, energy, size in (("key", (-1.2, -1.5, 2.2), 1.0, 1.2), ("fill", (2.0, -1.0, 1.0), 0.35, 2.0), ("rim", (0.5, 2.2, 1.6), 0.6, 1.0)):
+        light = bpy.data.objects.new(name, bpy.data.lights.new(name, "AREA"))
+        scene.collection.objects.link(light)
+        light.location = center + Vector(off) * radius * 2
+        # 距離の 2 乗に合わせて、モデルの大きさによらず同じ明るさにする
+        light.data.energy, light.data.size = 260 * energy * radius * radius, size * radius
+        look_at(light, center)
+    bpy.ops.mesh.primitive_plane_add(size=radius * 40, location=(center.x, center.y, (TO_BLENDER @ Vector(m["min"])).z))
+    bpy.context.object.data.materials.append(make_material({"name": "床", "base_color": [0.18, 0.18, 0.19, 1], "metallic": 0, "roughness": 0.6, "emissive": [0, 0, 0], "double_sided": True}))
+    world = bpy.data.worlds.new("world")
+    world.color = (0.05, 0.055, 0.06)
+    scene.world = world
+    r = scene.render
+    r.resolution_x, r.resolution_y, r.resolution_percentage = req["width"], req["height"], 100
+    r.image_settings.file_format = "PNG"
+    r.filepath = os.path.abspath("render.png")
+    r.engine = "CYCLES"
+    scene.cycles.samples = req["samples"]
+    scene.cycles.use_denoising = True
+    device = use_gpu()
+    scene.cycles.device = "GPU" if device else "CPU"
+    progress(0.2, "レンダリング中 (%s)" % (device or "CPU"))
+    bpy.ops.render.render(write_still=True)
+    return {"blender": bpy.app.version_string, "device": device or "CPU", "warnings": []}
+
+
+def main():
+    with open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8") as f:
+        req = json.load(f)
+    try:
+        report = {"generate": generate, "convert": convert, "render": render}[req["mode"]](req)
+        report["ok"] = True
+    except Exception as e:  # 理由を界へ返してから失敗で終わる
+        with open("report.json", "w", encoding="utf-8") as f:
+            json.dump({"ok": False, "error": str(e)}, f, ensure_ascii=False)
+        raise
+    with open("report.json", "w", encoding="utf-8") as f:
+        json.dump(report, f, ensure_ascii=False)
+    progress(1.0, "界へ渡しています")
+
+
+main()

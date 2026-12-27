@@ -1,0 +1,283 @@
+//! 実物の Blender と GPU を使う確認。`cargo xtask e2e` で実行する。
+use crate::Client;
+use serde_json::{Value, json};
+use std::path::Path;
+
+fn cup() -> Value {
+    json!({"project": "e2e", "name": "基準部品", "prompt": "穴のあいた赤い台と、寝かせた軸", "wait_seconds": 50, "parts": [
+        {"name": "台", "shape": "box", "size": [2.0, 0.5, 1.0], "location": [0, 0.25, 0], "material": {"name": "赤", "base_color": [0.7, 0.05, 0.04, 1], "metallic": 0.25, "roughness": 0.4},
+         "cuts": [{"shape": "box", "size": [0.5, 1.0, 0.5]}]},
+        {"name": "軸", "shape": "cylinder", "size": [0.4, 1.6, 0.4], "location": [0, 1, 0], "rotation_deg": [0, 0, 90], "segments": 64, "material": {"name": "鋼", "base_color": [0.5, 0.5, 0.52, 1], "metallic": 1, "roughness": 0.3}}
+    ]})
+}
+
+fn hash(root: &Path, rev: &str, f: &str) -> String {
+    kai_core::store::sha256_file(&root.join("revisions").join(rev).join(f)).unwrap().0
+}
+
+fn near(v: &Value, want: [f64; 3]) -> bool {
+    (0..3).all(|i| (v[i].as_f64().unwrap() - want[i]).abs() < 2e-4)
+}
+
+// Integrity: INV-001, INV-005, INV-008
+#[test]
+#[ignore = "e2e: 実物の Blender と GPU が要る"]
+fn e2e_generate_revise_restart_render_export() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Client::start(d.path());
+    c.ok("project_create", json!({"project": "e2e"}));
+    let j = c.ok("blender_generate", cup());
+    assert_eq!(j["status"], "succeeded", "{j}");
+    let r = &j["result"];
+    assert_eq!(r["verification"], "pass", "{}", r["checks"]);
+    let m = &r["measurement"];
+    // 台は Y 0〜0.5、軸は Y 0.8〜1.2
+    assert!(near(&m["size"], [2.0, 1.2, 1.0]), "{}", m["size"]);
+    // 体積: 台 2×0.5×1 − 穴 0.5×0.5×0.5、軸は 64 角柱
+    let axis = 64.0 / 2.0 * (std::f64::consts::TAU / 64.0).sin() * 0.04 * 1.6;
+    assert!((m["volume"].as_f64().unwrap() - (0.875 + axis)).abs() < 1e-3, "{}", m["volume"]);
+    let red = m["materials"].as_array().unwrap().iter().find(|m| m["name"] == "赤").unwrap();
+    for (k, v) in [("metallic", 0.25), ("roughness", 0.4)] {
+        assert!((red[k].as_f64().unwrap() - v).abs() < 1e-5, "{red}");
+    }
+    assert!((red["base_color"][0].as_f64().unwrap() - 0.7).abs() < 1e-5);
+
+    let (asset, one) = (r["asset_id"].clone(), r["revision_id"].as_str().unwrap().to_string());
+    let root = d.path().join("e2e");
+    let before = (hash(&root, &one, "source.blend"), hash(&root, &one, "display.glb"));
+    // 原本 (.blend) を元に、台だけを広げた修正版を作る
+    let j2 = c.ok("blender_generate", json!({"project": "e2e", "asset_id": asset, "note": "幅を 3 m に", "wait_seconds": 50, "edits": [{"object": "台", "size": [3.0, 0.5, 1.0]}]}));
+    assert_eq!(j2["status"], "succeeded", "{j2}");
+    let two = j2["result"]["revision_id"].as_str().unwrap().to_string();
+    assert!(near(&j2["result"]["measurement"]["size"], [3.0, 1.2, 1.0]));
+    // 部品ごとの照合が無いので、合格とは報告しない
+    assert_eq!(j2["result"]["verification"], "unverified");
+    assert_eq!((hash(&root, &one, "source.blend"), hash(&root, &one, "display.glb")), before);
+    let diff = c.ok("revision_compare", json!({"project": "e2e", "a": one, "b": two}));
+    assert!(near(&diff["size_difference_m"], [1.0, 0.0, 0.0]));
+
+    // 終了して、別のプロセスで開き直す
+    let scene = c.ok("scene_inspect", json!({"project": "e2e"}));
+    c.close();
+    let mut c = Client::start(d.path());
+    assert_eq!(c.ok("scene_inspect", json!({"project": "e2e"})), scene);
+    let list = c.ok("revision_list", json!({"project": "e2e", "asset_id": asset}));
+    assert_eq!((list["revisions"].as_array().unwrap().len(), &list["current"]), (2, &json!(two)));
+    c.ok("revision_activate", json!({"project": "e2e", "asset_id": asset, "revision_id": one, "base_generation": scene["generation"]}));
+
+    let p = c.ok("preview_capture", json!({"project": "e2e"}));
+    assert!(std::fs::metadata(root.join(p["path"].as_str().unwrap())).unwrap().len() > 5000);
+    let j = c
+        .ok("blender_render", json!({"project": "e2e", "revision_id": one, "width": 320, "height": 200, "samples": 8, "wait_seconds": 50}));
+    assert_eq!(j["status"], "succeeded", "{j}");
+    let x = c.ok("asset_export", json!({"project": "e2e", "file": "out.glb"}));
+    assert_eq!(x["checks"][0]["status"], "pass");
+
+    // 書き出した原本を、外で作った .blend として取り込む
+    c.ok("asset_export", json!({"project": "e2e", "file": "outside.blend", "revision_id": two, "role": "source"}));
+    let i = c.ok("asset_import", json!({"project": "e2e", "path": "exports/outside.blend", "name": "外部制作", "wait_seconds": 50}));
+    assert_eq!(i["status"], "succeeded", "{i}");
+    assert!(near(&i["result"]["measurement"]["size"], [3.0, 1.2, 1.0]));
+    let rev = i["result"]["revision_id"].as_str().unwrap();
+    assert_eq!(hash(&root, rev, "source.blend"), hash(&root, &two, "source.blend"));
+}
+
+// Integrity: INV-011
+#[test]
+#[ignore = "e2e: 実物の Blender が要る"]
+fn e2e_embedded_scripts_do_not_run() {
+    let d = tempfile::tempdir().unwrap();
+    let mark = d.path().join("ran.txt");
+    let blend = d.path().join("evil.blend");
+    let py = d.path().join("make.py");
+    // 開いただけで動くスクリプトを埋め込んだファイルを作る
+    let code = format!(
+        "import bpy\nt = bpy.data.texts.new('evil.py')\nt.write(\"open(r'{}', 'w').write('x')\")\nt.use_module = True\nbpy.ops.wm.save_as_mainfile(filepath=r'{}')\n",
+        mark.display().to_string().replace('\\', "/"),
+        blend.display().to_string().replace('\\', "/")
+    );
+    std::fs::write(&py, code).unwrap();
+    let exe = kai_core::blender::detect().unwrap().exe;
+    let run = |a: &[&std::ffi::OsStr]| {
+        assert!(std::process::Command::new(&exe).args(["--background", "--factory-startup"]).args(a).output().unwrap().status.success())
+    };
+    run(&["--python".as_ref(), py.as_os_str()]);
+    // 許可すれば動くことを先に確かめる。動かないファイルでは確認にならない
+    let _ = std::fs::remove_file(&mark);
+    run(&["--enable-autoexec".as_ref(), blend.as_os_str()]);
+    assert!(mark.exists(), "確認用のスクリプトが動いていません");
+    std::fs::remove_file(&mark).unwrap();
+
+    let ws = d.path().join("ws");
+    let mut c = Client::start(&ws);
+    c.ok("project_create", json!({"project": "x"}));
+    std::fs::copy(&blend, ws.join("x/imports/evil.blend")).unwrap();
+    let j = c.ok("asset_import", json!({"project": "x", "path": "imports/evil.blend", "wait_seconds": 50}));
+    assert_eq!(j["status"], "succeeded", "{j}");
+    assert!(!mark.exists(), "埋め込みスクリプトが実行されました");
+}
+
+// Integrity: INV-005
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_gpu_draws_the_right_shape_and_colour() {
+    use kai_core::geom::{Material, Model, Part, Primitive};
+    use kai_core::service::{PreviewItem, PreviewRequest};
+    let mesh = Primitive::Box { size: [2.0, 1.0, 1.0] }.build().unwrap();
+    let material = Material { base_color: [0.8, 0.02, 0.02, 1.0], ..Default::default() };
+    let model =
+        std::sync::Arc::new(Model { parts: vec![Part { name: "b".into(), parent: None, object: None, mesh, material }], warnings: vec![] });
+    let draw = |wireframe| {
+        let items = vec![PreviewItem { model: model.clone(), world: glam::Mat4::IDENTITY, material: None }];
+        kai_render::Headless::default()
+            .pixels(&PreviewRequest { items, width: 400, height: 400, yaw_deg: 0.0, pitch_deg: 0.0, wireframe })
+            .unwrap()
+    };
+    let px = draw(false);
+    let red = |x: usize, y: usize| px[(y * 400 + x) * 4] > 90 && px[(y * 400 + x) * 4 + 1] < 80;
+    let (mut lo, mut hi, mut n) = ([400usize; 2], [0usize; 2], 0usize);
+    for y in 0..400 {
+        for x in 0..400 {
+            if red(x, y) {
+                (lo, hi, n) = ([lo[0].min(x), lo[1].min(y)], [hi[0].max(x), hi[1].max(y)], n + 1);
+            }
+        }
+    }
+    let (w, h) = ((hi[0] - lo[0] + 1) as f32, (hi[1] - lo[1] + 1) as f32);
+    // 正面から見た箱は 2:1 で、画面の中央にある。画像のバイト一致は求めない
+    assert!((w / h - 2.0).abs() < 0.03, "{w} x {h}");
+    assert!((lo[0] + hi[0]).abs_diff(399) <= 2, "{lo:?} {hi:?}");
+    assert!(n as f32 > w * h * 0.97, "塗りつぶしが欠けています");
+    let wire = draw(true);
+    let filled = wire.chunks(4).filter(|p| p[0] > 90 && p[1] < 80).count();
+    assert!(filled < n / 20, "ワイヤー表示で面が描かれています");
+}
+
+// Integrity: INV-005
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_gpu_mirrored_objects_show_their_outside() {
+    use glam::{Mat4, Vec3};
+    use kai_core::geom::{Material, Model, Part, Primitive};
+    use kai_core::service::{PreviewItem, PreviewRequest};
+    let gpu = kai_render::Headless::default();
+    let draw = |p: Primitive, double_sided: bool, world: Mat4| {
+        let material = Material { base_color: [0.8, 0.02, 0.02, 1.0], double_sided, ..Default::default() };
+        let part = Part { name: "m".into(), parent: None, object: None, mesh: p.build().unwrap(), material };
+        let items = vec![PreviewItem { model: std::sync::Arc::new(Model { parts: vec![part], warnings: vec![] }), world, material: None }];
+        gpu.pixels(&PreviewRequest { items, width: 300, height: 300, yaw_deg: 35.0, pitch_deg: 30.0, wireframe: false }).unwrap()
+    };
+    for p in [Primitive::Plane { size: [2.0, 1.0] }, Primitive::Box { size: [2.0, 1.0, 1.0] }] {
+        for double in [false, true] {
+            // 左右対称の形は、鏡像にしても同じに見えるはず
+            let a = draw(p, double, Mat4::IDENTITY);
+            let b = draw(p, double, Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0)));
+            let differ = a.chunks(4).zip(b.chunks(4)).filter(|(x, y)| (0..3).any(|i| x[i].abs_diff(y[i]) > 12)).count();
+            assert!(differ < 300 * 300 / 200, "{p:?} 両面 {double}: {differ} 画素が違う");
+            assert!(a.chunks(4).filter(|x| x[0] > 90 && x[1] < 90).count() > 3000);
+        }
+    }
+}
+
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_gpu_wireframe_stays_within_the_memory_budget() {
+    use kai_core::geom::{Material, Model, Part, Primitive, measure::model_bounds};
+    use kai_render::{Camera, Item, Scene};
+    let mesh = Primitive::Sphere { radius: 1.0, segments: 64 }.build().unwrap();
+    let model =
+        Model { parts: vec![Part { name: "s".into(), parent: None, object: None, mesh, material: Material::default() }], warnings: vec![] };
+    let mut r = kai_render::Headless::default().renderer().unwrap();
+    r.resize([64, 64]);
+    let scene = |wireframe| Scene {
+        items: vec![Item {
+            key: "s",
+            model: &model,
+            world: glam::Mat4::IDENTITY,
+            material: None,
+            selected: false,
+            ghost: false,
+            bounds: model_bounds(&model, glam::Mat4::IDENTITY),
+        }],
+        camera: Camera::default(),
+        wireframe,
+        grid: false,
+    };
+    assert!(r.render(&scene(false)).is_empty());
+    let solid = r.bytes();
+    r.budget = solid + 100;
+    let problems = r.render(&scene(true));
+    assert!(problems.len() == 1 && problems[0].contains("上限"), "{problems:?}");
+    assert_eq!(r.bytes(), solid, "予算を超えて確保しています");
+    // 面の表示には戻れ、予算があれば線も描ける
+    assert!(r.render(&scene(false)).is_empty());
+    r.budget = u64::MAX;
+    assert!(r.render(&scene(true)).is_empty() && r.bytes() > solid);
+}
+
+#[test]
+#[ignore = "e2e: 実物の Blender が要る"]
+fn e2e_rounded_cone_is_not_reported_as_wrong() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Client::start(d.path());
+    c.ok("project_create", json!({"project": "e2e"}));
+    let parts = json!([{"name": "円錐", "shape": "cone", "size": [0.4, 0.5, 0.4], "bevel": {"width": 0.05}}]);
+    let j = c.ok("blender_generate", json!({"project": "e2e", "name": "円錐", "wait_seconds": 50, "parts": parts}));
+    assert_eq!(j["result"]["verification"], "pass", "{j}");
+    // 縁を丸めた分、直径は小さくなっている
+    assert!(j["result"]["measurement"]["size"][0].as_f64().unwrap() < 0.395, "{j}");
+}
+
+// Integrity: INV-001
+#[test]
+#[ignore = "e2e: 実物の Blender が要る"]
+fn e2e_editing_one_object_leaves_objects_sharing_its_mesh_alone() {
+    let d = tempfile::tempdir().unwrap();
+    let ws = d.path().join("ws");
+    let mut c = Client::start(&ws);
+    c.ok("project_create", json!({"project": "x"}));
+    // 同じメッシュを共有する 2 つの箱と、面ごとに材質が違う箱
+    let py = d.path().join("make.py");
+    let blend = ws.join("x/imports/shared.blend");
+    let code = format!(
+        "import bpy\nbpy.ops.wm.read_factory_settings(use_empty=True)\nm = [bpy.data.materials.new(n) for n in 'AB']\nbpy.ops.mesh.primitive_cube_add(size=1)\na = bpy.context.object\na.name = 'Left'\na.data.materials.append(m[0])\nb = a.copy()\nb.name = 'Right'\nb.location.x = 3\nbpy.context.collection.objects.link(b)\nbpy.ops.mesh.primitive_cube_add(size=1, location=(6, 0, 0))\nt = bpy.context.object\nt.name = 'Two'\nt.data.materials.append(m[0])\nt.data.materials.append(m[1])\nt.data.polygons[0].material_index = 1\nbpy.ops.mesh.primitive_cube_add(size=1, location=(9, 0, 0))\ns = bpy.context.object\ns.name = 'Scaled'\ns.scale = (2, -3, 4)\nbpy.ops.wm.save_as_mainfile(filepath='{}')\n",
+        blend.display().to_string().replace('\\', "/")
+    );
+    std::fs::write(&py, code).unwrap();
+    let exe = kai_core::blender::detect().unwrap().exe;
+    let out = std::process::Command::new(exe).args(["--background", "--factory-startup", "--python"]).arg(&py).output().unwrap();
+    assert!(blend.exists(), "{}", String::from_utf8_lossy(&out.stderr));
+    let i = c.ok("asset_import", json!({"project": "x", "path": "imports/shared.blend", "wait_seconds": 50}));
+    let parts = |c: &mut Client, r: &Value| {
+        c.ok("revision_inspect", json!({"project": "x", "revision_id": r["result"]["revision_id"]}))["parts"].as_array().unwrap().clone()
+    };
+    // 材質で分かれた部品も、直すときに使う名前が分かる
+    let two: Vec<Value> = parts(&mut c, &i).into_iter().filter(|p| p["object"] == "Two").collect();
+    assert_eq!(two.len(), 2, "{two:?}");
+    assert_ne!(two[0]["name"], two[0]["object"]);
+    let new = json!({"name": "新", "base_color": [0, 0, 1, 1]});
+    let edits = json!([{"object": "Left", "material": new}, {"object": two[0]["object"], "material": new}]);
+    let e = c.ok("blender_generate", json!({"project": "x", "asset_id": i["result"]["asset_id"], "wait_seconds": 50, "edits": edits}));
+    assert_eq!(e["status"], "succeeded", "{e}");
+    c.ok("revision_activate", json!({"project": "x", "asset_id": i["result"]["asset_id"], "revision_id": i["result"]["revision_id"], "base_generation": e["result"]["generation"]}));
+    let after = parts(&mut c, &e);
+    let of = |n: &str| after.iter().find(|p| p["object"] == n).unwrap()["material"].as_str().unwrap().to_string();
+    assert!(of("Left").starts_with("新") && of("Two").starts_with("新"));
+    assert_eq!(of("Right"), "A", "頼んでいない物体の材質が変わりました");
+
+    // 拡大率の残った物体を回しても、大きさは変わらない (Blender の 2×3×4 は、界では 2×4×3)
+    let size = |c: &mut Client, edit: Value| {
+        let r = c.ok(
+            "blender_generate",
+            json!({"project": "x", "asset_id": i["result"]["asset_id"], "wait_seconds": 50,
+            "edits": [{"object": "Left", "delete": true}, {"object": "Right", "delete": true}, {"object": "Two", "delete": true}, edit]}),
+        );
+        assert_eq!(r["status"], "succeeded", "{r}");
+        c.ok("revision_activate", json!({"project": "x", "asset_id": i["result"]["asset_id"], "revision_id": i["result"]["revision_id"], "base_generation": r["result"]["generation"]}));
+        r["result"]["measurement"]["size"].clone()
+    };
+    let turned = size(&mut c, json!({"object": "Scaled", "rotation_deg": [0, 90, 0]}));
+    assert!(near(&turned, [3.0, 4.0, 2.0]), "{turned}");
+    let sized = size(&mut c, json!({"object": "Scaled", "size": [1, 1, 1]}));
+    assert!(near(&sized, [1.0, 1.0, 1.0]), "{sized}");
+}

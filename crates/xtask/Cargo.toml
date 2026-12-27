@@ -1,0 +1,10 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Kai Architecture Integrity (docs/adr/0006)。Guard・不変条件の追跡・品質ゲート"
+
+[dependencies]
+serde_json.workspace = true

@@ -1,0 +1,16 @@
+{
+  "format": "kai.project",
+  "format_version": 1,
+  "id": "prj_8f77665207894e3ebcc3dd4eab14eb0f",
+  "name": "project-v1",
+  "created_at": "2026-12-27T22:42:59Z",
+  "units": "meter",
+  "axes": "right_handed_y_up",
+  "generation": 5,
+  "head": {
+    "seq": 4,
+    "sha256": "ca5537093b4811b91b8c02d3a6aa4422ea39ddd7350d07d41775a40fba20ffbe"
+  },
+  "redo": [],
+  "applied": []
+}
