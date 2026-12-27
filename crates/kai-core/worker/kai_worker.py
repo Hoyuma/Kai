@@ -149,7 +149,7 @@ def part_report(requested, o, size):
     co = [v.co for v in me.vertices]
     x, z, y = [max(c[i] for c in co) - min(c[i] for c in co) for i in range(3)]
     e.to_mesh_clear()
-    return {"requested": requested, "size": size, "outer": [x, y, z], "location": list(TO_KAI @ o.matrix_world.translation)}
+    return {"requested": requested, "object": o.name, "size": size, "outer": [x, y, z], "location": list(TO_KAI @ o.matrix_world.translation)}
 
 
 def edit_object(e):
@@ -160,12 +160,13 @@ def edit_object(e):
     if e.get("delete"):
         bpy.data.objects.remove(o, do_unlink=True)
         return
+    # 形を共有しているほかの物体まで変えないよう、先に自分専用にする
+    if (e.get("size") or e.get("material")) and o.data.users > 1:
+        o.data = o.data.copy()
     if e.get("size"):
         x, y, z = e["size"]
         co = [v.co for v in o.data.vertices]
         now = [max(c[i] for c in co) - min(c[i] for c in co) for i in range(3)]
-        if o.data.users > 1:
-            o.data = o.data.copy()
         o.data.transform(Matrix.Diagonal([w / n if n > 0 else 1 for w, n in zip((x, z, y), now)] + [1]))
         o.data.update()
     if e.get("location") or e.get("rotation_deg"):

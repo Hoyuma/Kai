@@ -28,6 +28,11 @@
         {
           "file": "crates/kai-testkit/tests/it/storage.rs",
           "test": "cad_originals_and_solids_are_kept_beside_the_mesh"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/e2e.rs",
+          "test": "e2e_editing_one_object_leaves_objects_sharing_its_mesh_alone",
+          "layer": "e2e"
         }
       ]
     },
@@ -244,6 +249,10 @@
         {
           "file": "crates/kai-testkit/tests/it/storage.rs",
           "test": "inspection_rechecks_the_file_even_after_it_was_shown"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/jobs.rs",
+          "test": "a_part_with_the_wrong_orientation_fails_even_if_size_and_position_match"
         }
       ]
     },

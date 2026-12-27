@@ -161,6 +161,7 @@ fn read_inner(bytes: &[u8]) -> Result<Model, GeomError> {
                 parts.push(Part {
                     name: if many { format!("{name}#{}", prim.index()) } else { name.clone() },
                     parent: parent_name.clone(),
+                    object: many.then(|| name.clone()),
                     mesh: mesh.transformed(world),
                     material: Material {
                         name: m.name().unwrap_or("材質なし").to_owned(),

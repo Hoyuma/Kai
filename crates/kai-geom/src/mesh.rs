@@ -109,8 +109,17 @@ pub struct Part {
     pub name: String,
     /// 元ファイルでの親の名前 (階層の確認用)
     pub parent: Option<String>,
+    /// 材質ごとに分けて読んだときの、分ける前の物体の名前
+    pub object: Option<String>,
     pub mesh: Mesh,
     pub material: Material,
+}
+
+impl Part {
+    /// 元ファイルでの物体の名前。Blender の部品を直すときに使う。
+    pub fn object_name(&self) -> &str {
+        self.object.as_deref().unwrap_or(&self.name)
+    }
 }
 
 /// 1 つのリビジョンの形状。部品の座標はモデルの原点を基準に焼き込み済み。

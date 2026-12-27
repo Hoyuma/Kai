@@ -229,6 +229,8 @@ pub struct Measured {
 #[derive(Debug, Clone, Deserialize)]
 pub struct PartReport {
     pub requested: String,
+    /// Blender での実際の名前 (重なると番号が付く)
+    pub object: String,
     /// 丸めやくり抜きの前の寸法
     pub size: [f32; 3],
     /// 加工後の外形

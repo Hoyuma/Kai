@@ -100,7 +100,7 @@ pub fn all() -> Vec<Tool> {
         &["object"],
         with(
             bevel,
-            json!({"object": s("直す部品の名前 (revision_inspect の parts で確認)"), "delete": {"type": "boolean"}, "size": vec3("新しい外形 m"), "location": vec3("新しい位置 m"), "rotation_deg": vec3("度"), "material": material()}),
+            json!({"object": s("直す部品の名前 (revision_inspect の parts の object)"), "delete": {"type": "boolean"}, "size": vec3("新しい外形 m"), "location": vec3("新しい位置 m"), "rotation_deg": vec3("度"), "material": material()}),
         ),
     );
     vec![

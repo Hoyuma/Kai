@@ -125,7 +125,8 @@ fn e2e_gpu_draws_the_right_shape_and_colour() {
     use kai_core::service::{PreviewItem, PreviewRequest};
     let mesh = Primitive::Box { size: [2.0, 1.0, 1.0] }.build().unwrap();
     let material = Material { base_color: [0.8, 0.02, 0.02, 1.0], ..Default::default() };
-    let model = std::sync::Arc::new(Model { parts: vec![Part { name: "b".into(), parent: None, mesh, material }], warnings: vec![] });
+    let model =
+        std::sync::Arc::new(Model { parts: vec![Part { name: "b".into(), parent: None, object: None, mesh, material }], warnings: vec![] });
     let draw = |wireframe| {
         let items = vec![PreviewItem { model: model.clone(), world: glam::Mat4::IDENTITY, material: None }];
         kai_render::Headless::default()
@@ -162,7 +163,7 @@ fn e2e_gpu_mirrored_objects_show_their_outside() {
     let gpu = kai_render::Headless::default();
     let draw = |p: Primitive, double_sided: bool, world: Mat4| {
         let material = Material { base_color: [0.8, 0.02, 0.02, 1.0], double_sided, ..Default::default() };
-        let part = Part { name: "m".into(), parent: None, mesh: p.build().unwrap(), material };
+        let part = Part { name: "m".into(), parent: None, object: None, mesh: p.build().unwrap(), material };
         let items = vec![PreviewItem { model: std::sync::Arc::new(Model { parts: vec![part], warnings: vec![] }), world, material: None }];
         gpu.pixels(&PreviewRequest { items, width: 300, height: 300, yaw_deg: 35.0, pitch_deg: 30.0, wireframe: false }).unwrap()
     };
@@ -184,7 +185,8 @@ fn e2e_gpu_wireframe_stays_within_the_memory_budget() {
     use kai_core::geom::{Material, Model, Part, Primitive, measure::model_bounds};
     use kai_render::{Camera, Item, Scene};
     let mesh = Primitive::Sphere { radius: 1.0, segments: 64 }.build().unwrap();
-    let model = Model { parts: vec![Part { name: "s".into(), parent: None, mesh, material: Material::default() }], warnings: vec![] };
+    let model =
+        Model { parts: vec![Part { name: "s".into(), parent: None, object: None, mesh, material: Material::default() }], warnings: vec![] };
     let mut r = kai_render::Headless::default().renderer().unwrap();
     r.resize([64, 64]);
     let scene = |wireframe| Scene {
@@ -224,4 +226,41 @@ fn e2e_rounded_cone_is_not_reported_as_wrong() {
     assert_eq!(j["result"]["verification"], "pass", "{j}");
     // 縁を丸めた分、直径は小さくなっている
     assert!(j["result"]["measurement"]["size"][0].as_f64().unwrap() < 0.395, "{j}");
+}
+
+// Integrity: INV-001
+#[test]
+#[ignore = "e2e: 実物の Blender が要る"]
+fn e2e_editing_one_object_leaves_objects_sharing_its_mesh_alone() {
+    let d = tempfile::tempdir().unwrap();
+    let ws = d.path().join("ws");
+    let mut c = Client::start(&ws);
+    c.ok("project_create", json!({"project": "x"}));
+    // 同じメッシュを共有する 2 つの箱と、面ごとに材質が違う箱
+    let py = d.path().join("make.py");
+    let blend = ws.join("x/imports/shared.blend");
+    let code = format!(
+        "import bpy\nbpy.ops.wm.read_factory_settings(use_empty=True)\nm = [bpy.data.materials.new(n) for n in 'AB']\nbpy.ops.mesh.primitive_cube_add(size=1)\na = bpy.context.object\na.name = 'Left'\na.data.materials.append(m[0])\nb = a.copy()\nb.name = 'Right'\nb.location.x = 3\nbpy.context.collection.objects.link(b)\nbpy.ops.mesh.primitive_cube_add(size=1, location=(6, 0, 0))\nt = bpy.context.object\nt.name = 'Two'\nt.data.materials.append(m[0])\nt.data.materials.append(m[1])\nt.data.polygons[0].material_index = 1\nbpy.ops.wm.save_as_mainfile(filepath='{}')\n",
+        blend.display().to_string().replace('\\', "/")
+    );
+    std::fs::write(&py, code).unwrap();
+    let exe = kai_core::blender::detect().unwrap().exe;
+    let out = std::process::Command::new(exe).args(["--background", "--factory-startup", "--python"]).arg(&py).output().unwrap();
+    assert!(blend.exists(), "{}", String::from_utf8_lossy(&out.stderr));
+    let i = c.ok("asset_import", json!({"project": "x", "path": "imports/shared.blend", "wait_seconds": 50}));
+    let parts = |c: &mut Client, r: &Value| {
+        c.ok("revision_inspect", json!({"project": "x", "revision_id": r["result"]["revision_id"]}))["parts"].as_array().unwrap().clone()
+    };
+    // 材質で分かれた部品も、直すときに使う名前が分かる
+    let two: Vec<Value> = parts(&mut c, &i).into_iter().filter(|p| p["object"] == "Two").collect();
+    assert_eq!(two.len(), 2, "{two:?}");
+    assert_ne!(two[0]["name"], two[0]["object"]);
+    let new = json!({"name": "新", "base_color": [0, 0, 1, 1]});
+    let edits = json!([{"object": "Left", "material": new}, {"object": two[0]["object"], "material": new}]);
+    let e = c.ok("blender_generate", json!({"project": "x", "asset_id": i["result"]["asset_id"], "wait_seconds": 50, "edits": edits}));
+    assert_eq!(e["status"], "succeeded", "{e}");
+    let after = parts(&mut c, &e);
+    let of = |n: &str| after.iter().find(|p| p["object"] == n).unwrap()["material"].as_str().unwrap().to_string();
+    assert!(of("Left").starts_with("新") && of("Two").starts_with("新"));
+    assert_eq!(of("Right"), "A", "頼んでいない物体の材質が変わりました");
 }

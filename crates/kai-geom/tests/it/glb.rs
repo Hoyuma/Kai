@@ -6,7 +6,13 @@ fn sample_model() -> Model {
     let material =
         Material { name: "赤".into(), base_color: [0.8, 0.1, 0.05, 1.0], metallic: 0.25, roughness: 0.35, ..Default::default() };
     Model {
-        parts: vec![Part { name: "箱".into(), parent: None, mesh: Primitive::Box { size: [4.0, 1.5, 2.0] }.build().unwrap(), material }],
+        parts: vec![Part {
+            name: "箱".into(),
+            parent: None,
+            object: None,
+            mesh: Primitive::Box { size: [4.0, 1.5, 2.0] }.build().unwrap(),
+            material,
+        }],
         warnings: vec![],
     }
 }

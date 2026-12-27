@@ -101,6 +101,19 @@ fn wrong_or_missing_measurements_are_not_reported_as_verified() {
     assert_eq!(missing.status, CheckStatus::Unverified);
 }
 
+// Integrity: INV-008
+#[test]
+fn a_part_with_the_wrong_orientation_fails_even_if_size_and_position_match() {
+    let b = bench();
+    let check = |name: &str| {
+        let mut p = params(name, None);
+        (p.parts[0].rotation_deg, p.parts[0].location) = ([0.0, 90.0, 10.0], [1.0, 2.0, 3.0]);
+        let j = b.kai.generate(&b.store, p, JobOptions::default()).unwrap();
+        rev(&b, &done(&b, &j)).status
+    };
+    assert_eq!((check("車体"), check("unturned")), (CheckStatus::Pass, CheckStatus::Fail));
+}
+
 // Integrity: INV-012
 #[test]
 fn cancel_stops_the_whole_process_tree() {

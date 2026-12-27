@@ -3,7 +3,7 @@ use kai_geom::*;
 
 fn model(p: Primitive) -> Model {
     Model {
-        parts: vec![Part { name: "p".into(), parent: None, mesh: p.build().unwrap(), material: Material::default() }],
+        parts: vec![Part { name: "p".into(), parent: None, object: None, mesh: p.build().unwrap(), material: Material::default() }],
         warnings: vec![],
     }
 }
@@ -123,7 +123,7 @@ fn a_closed_shape_split_by_material_is_still_closed() {
             uvs: cube.uvs[v].to_vec(),
             indices: vec![0, 1, 2, 0, 2, 3],
         };
-        Part { name: format!("{i}"), parent: None, mesh, material: Material { name: format!("{i}"), ..Default::default() } }
+        Part { name: format!("{i}"), parent: None, object: None, mesh, material: Material { name: format!("{i}"), ..Default::default() } }
     };
     let mut m = Model { parts: (0..6).map(face).collect(), warnings: vec![] };
     let r = measure(&m);
