@@ -84,7 +84,7 @@ pub fn all() -> Vec<Tool> {
     let t = |name, read_only, description, schema, run| Tool { name, description, read_only, schema, run };
     let part_common = json!({"size": vec3("界の軸での外形 [x, y, z] m。Y が上"), "location": vec3("中心の位置 m"), "rotation_deg": vec3("内在的 XYZ オイラー角。度"), "segments": int("丸い形の分割数。4 の倍数", 4, 256)});
     let shape = json!({"shape": {"enum": ["box", "sphere", "cylinder", "cone", "torus"], "description": "cylinder と cone の軸は Y。torus は XZ 平面に寝て、太さは size の y"}});
-    let bevel = json!({"bevel": obj(&["width"], json!({"width": {"type": "number", "description": "m"}, "segments": int("", 1, 16)}))});
+    let bevel = json!({"bevel": obj(&["width"], json!({"width": {"type": "number", "description": "m"}, "segments": int("丸めの分割数。solidcraft_generate では使わない", 1, 16)}))});
     let cut = obj(&["shape", "size"], with(shape.clone(), with(part_common.clone(), json!({"location": vec3("部品の中心からの位置 m")}))));
     let part = obj(
         &["name", "shape", "size"],
@@ -100,7 +100,7 @@ pub fn all() -> Vec<Tool> {
         &["object"],
         with(
             bevel,
-            json!({"object": s("直す部品の名前 (revision_inspect の parts の object)"), "delete": {"type": "boolean"}, "size": vec3("新しい外形 m"), "location": vec3("新しい位置 m"), "rotation_deg": vec3("度"), "material": material()}),
+            json!({"object": s("直す部品の名前 (revision_inspect の parts の object)"), "delete": {"type": "boolean"}, "size": vec3("新しい外形 m。くり抜いた部品では、穴と角の丸めも一緒に伸び縮みする (警告が付く)"), "location": vec3("新しい位置 m"), "rotation_deg": vec3("度"), "material": material()}),
         ),
     );
     vec![
@@ -307,18 +307,36 @@ pub fn all() -> Vec<Tool> {
         t(
             "blender_generate",
             false,
-            "Blender を起動して部品を組み合わせたモデルを作り、原本 (.blend) と表示用 (GLB) を界に登録するジョブ。asset_id と edits を渡すと、元を残したまま既存モデルの修正版を作る。wait_seconds で完了を待つか、job_status で確認する",
+            "Blender を起動して部品を組み合わせたモデルを作り、原本 (.blend) と表示用 (GLB) を界に登録するジョブ。新しく作るときは name と parts、既存モデルの修正版は asset_id と edits (部品を足すなら parts も) を渡す。元の版は残る。新しいモデルは原点を基準に置かれるので、並べるときは node_update で動かす。wait_seconds で完了を待つか、job_status で確認する",
             obj(
                 &["project"],
                 with(
                     with(project(), with(request(), wait())),
-                    json!({"name": s("新しいモデルの名前"), "asset_id": s("修正版を作るモデルの ID"), "parts": {"type": "array", "maxItems": 500, "items": part}, "edits": {"type": "array", "maxItems": 500, "items": edit}, "note": s("変更の説明"), "prompt": s("人の依頼文。履歴に残る")}),
+                    json!({"name": s("新しいモデルの名前"), "asset_id": s("修正版を作るモデルの ID"), "parts": {"type": "array", "maxItems": 500, "items": part.clone()}, "edits": {"type": "array", "maxItems": 500, "items": edit}, "note": s("変更の説明"), "prompt": s("人の依頼文。履歴に残る")}),
                 ),
             ),
             |k, mut v| {
                 let (wait, request_id) = take_job(&mut v)?;
                 let store = take_project(k, &mut v)?;
                 let j = k.generate(&store, args(v)?, JobOptions { request_id, retry_of: None })?;
+                Ok(json!(k.wait_job(&store, &j.id, wait)?).into())
+            },
+        ),
+        t(
+            "solidcraft_generate",
+            false,
+            "SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッドを作り、原本 (.sc)・STEP・表示用 GLB を界に登録するジョブ。寸法精度の要る機械部品や、同じ形を Blender と比べたいときに使う。楕円の球・円柱と、球・ドーナツの角の丸めは作れない。segments (bevel の中も) は使わない。新しく作るときは name と parts を渡す。部品ごとの修正 (edits) はできないので、既存モデルを直すときは asset_id と、作り直す parts の全部を渡す",
+            obj(
+                &["project", "parts"],
+                with(
+                    with(project(), with(request(), wait())),
+                    json!({"name": s("新しいモデルの名前"), "asset_id": s("修正版を作るモデルの ID"), "parts": {"type": "array", "minItems": 1, "maxItems": 500, "items": part}, "note": s("変更の説明"), "prompt": s("人の依頼文。履歴に残る")}),
+                ),
+            ),
+            |k, mut v| {
+                let (wait, request_id) = take_job(&mut v)?;
+                let store = take_project(k, &mut v)?;
+                let j = k.generate_solid(&store, args(v)?, JobOptions { request_id, retry_of: None })?;
                 Ok(json!(k.wait_job(&store, &j.id, wait)?).into())
             },
         ),
@@ -452,7 +470,7 @@ pub fn all() -> Vec<Tool> {
         t(
             "preview_capture",
             true,
-            "界のエンジンでシーン、または 1 つのリビジョンを描いた画像を返す",
+            "界のエンジンでシーン、または 1 つのリビジョンを描いた画像を返す。path はプロジェクトのフォルダからの相対パス",
             obj(
                 &["project"],
                 with(

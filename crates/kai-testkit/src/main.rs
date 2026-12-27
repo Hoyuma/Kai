@@ -9,6 +9,9 @@ fn main() {
         println!("Blender 5.3.1 (fake)");
         return;
     }
+    if std::env::args().nth(1).as_deref() == Some("run") {
+        return solid();
+    }
     if std::env::args().any(|a| a == "--sleep") {
         sleep(Duration::from_secs(60));
         return;
@@ -84,4 +87,57 @@ fn main() {
     };
     let _ = asked;
     fs::write("report.json", json!({"ok": true, "measured": measured, "parts": parts, "warnings": []}).to_string()).unwrap();
+}
+
+/// 偽の SolidCraft。最初の箱だけを作り、本物と同じ並びで結果を返す。
+fn solid() {
+    let script: Vec<Value> = serde_json::from_slice(&fs::read("script.json").unwrap()).unwrap();
+    let first = &script[0]["params"];
+    let name = first["body_name"].as_str().unwrap();
+    if name == "error" {
+        fs::write("result.json", json!({"results": [], "error": {"step": 1, "error": "半径が大きすぎます"}}).to_string()).unwrap();
+        exit(1);
+    }
+    let mm = ["length", "width", "height"].map(|k| first[k].as_f64().unwrap());
+    let size = [mm[0], mm[2], mm[1]].map(|v| (v / 1000.0) as f32);
+    let m = Model {
+        parts: vec![Part {
+            name: name.into(),
+            parent: None,
+            object: None,
+            mesh: Primitive::Box { size }.build().unwrap(),
+            material: Material::default(),
+        }],
+        warnings: vec![],
+    };
+    fs::write("source.sc", b"parametric").unwrap();
+    fs::write("solid.step", b"ISO-10303-21;").unwrap();
+    let mut at = [0.0; 3];
+    let volume = mm.iter().product::<f64>() * if name == "bad-solid" { 1.1 } else { 1.0 };
+    let area = 2.0 * (mm[0] * mm[1] + mm[1] * mm[2] + mm[2] * mm[0]);
+    let results: Vec<Value> = script
+        .iter()
+        .map(|s| {
+            if s["command"] == "solid.move" {
+                at = serde_json::from_value(s["params"]["translate"].clone()).unwrap();
+            }
+            // 頼まれた場所に置かなかった CAD のふりをする
+            let c = if name == "misplaced" { [0.0; 3] } else { at };
+            let edge = |k: f64| -> Vec<f64> { (0..3).map(|i| c[i] + k * mm[i] / 2.0).collect() };
+            match s["command"].as_str() {
+                Some("inspect.measure") => json!({
+                    "bodies": [{"name": name, "closed": true, "center_of_mass": c, "bbox": {"min": edge(-1.0), "max": edge(1.0)}}],
+                    "total": {"volume_mm3": volume, "area_mm2": area, "faces": 6, "edges": 12}
+                }),
+                _ => json!({}),
+            }
+        })
+        .collect();
+    // mm・Z が上から、m・Y が上へ
+    let moved = [at[0], at[2], -at[1]].map(|v: f64| (v / 1000.0) as f32);
+    let translation = if ["misplaced", "mesh-at-origin"].contains(&name) { [0.0; 3] } else { moved };
+    let transform = Transform { translation, ..Default::default() };
+    let node = glb::ExportNode { name: name.into(), parent: None, transform, model: Some(&m) };
+    fs::write("display.glb", glb::write(&[node]).unwrap()).unwrap();
+    fs::write("result.json", json!(results).to_string()).unwrap();
 }

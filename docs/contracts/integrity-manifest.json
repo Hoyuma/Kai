@@ -118,6 +118,10 @@
           "test": "parallel_writers_lose_nothing"
         },
         {
+          "file": "crates/kai-testkit/tests/it/solid.rs",
+          "test": "the_same_request_id_on_another_engine_is_another_job"
+        },
+        {
           "file": "crates/kai-testkit/tests/it/storage.rs",
           "test": "a_request_lost_with_a_damaged_state_can_be_sent_again"
         },
@@ -157,6 +161,15 @@
         {
           "file": "crates/kai-geom/tests/it/glb.rs",
           "test": "ignored_features_are_reported"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/solid.rs",
+          "test": "solids_keep_the_original_the_step_and_exact_values"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/e2e.rs",
+          "test": "e2e_the_same_parts_agree_in_both_engines",
+          "layer": "e2e"
         },
         {
           "file": "crates/kai-cli/tests/it/e2e.rs",
@@ -218,6 +231,10 @@
         {
           "file": "crates/kai-testkit/tests/it/jobs.rs",
           "test": "everything_but_blender_works_without_blender"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/solid.rs",
+          "test": "a_missing_or_failing_cad_leaves_the_project_usable"
         }
       ]
     },
@@ -263,12 +280,29 @@
           "test": "cad_originals_and_solids_are_kept_beside_the_mesh"
         },
         {
+          "file": "crates/kai-testkit/tests/it/solid.rs",
+          "test": "solids_keep_the_original_the_step_and_exact_values"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/solid.rs",
+          "test": "a_solid_that_differs_from_the_request_or_the_mesh_fails_verification"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/e2e.rs",
+          "test": "e2e_the_same_parts_agree_in_both_engines",
+          "layer": "e2e"
+        },
+        {
           "file": "crates/kai-testkit/tests/it/storage.rs",
           "test": "inspection_rechecks_the_file_even_after_it_was_shown"
         },
         {
           "file": "crates/kai-testkit/tests/it/jobs.rs",
           "test": "a_part_with_the_wrong_orientation_fails_even_if_size_and_position_match"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/solid.rs",
+          "test": "a_solid_with_the_wrong_orientation_fails_verification"
         }
       ]
     },
@@ -298,6 +332,11 @@
         {
           "file": "crates/kai-app/src/ui_test.rs",
           "test": "e2e_ui_create_resize_move_undo_and_reopen",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-app/src/ui_test.rs",
+          "test": "e2e_ui_compares_versions_and_makes_parts_with_either_engine",
           "layer": "e2e"
         }
       ]
@@ -346,6 +385,10 @@
         {
           "file": "crates/kai-testkit/tests/it/tools.rs",
           "test": "no_tool_accepts_code_or_commands"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/solid.rs",
+          "test": "only_known_commands_are_sent_and_impossible_parts_are_refused"
         }
       ]
     },

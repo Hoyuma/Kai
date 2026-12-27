@@ -3,13 +3,15 @@
 AI と人が一緒に 3D を作り、**なぜ現実的なのかを測って確かめる**ための、Windows のローカルデスクトップアプリ。
 目的と範囲は [仕様](docs/spec/SPEC.md)、いま動くものと残りは [STATUS](docs/STATUS.md)、文書の地図は [docs/README.md](docs/README.md)。
 
-![試作車の 2 つの版を並べて比べる](docs/design/screens/compare.jpg)
+![試作車の 2 つの版を並べて比べる](docs/design/screens/compare.png)
 
 ## 必要なもの
 
 - Windows 10 / 11 (x64)、Vulkan か DirectX 12 が使える GPU
 - [Rust](https://rustup.rs/) と Visual Studio Build Tools (C++)。版は `rust-toolchain.toml` で固定
 - [Blender](https://www.blender.org/download/) 4.2 以降 (確認済みは 5.3.1)。無くても、界だけの機能は使える
+
+- [SolidCraft](https://github.com/tangency-labs/solidcraft/releases) 0.75 以降 (任意)。寸法精度の要る部品を CAD のソリッドとして作る。ポータブル版を `<ユーザー>\SolidCraft\` に展開するか、`KAI_SOLIDCRAFT` に `solidcraft-cli.exe` を指定する
 
 Blender は `C:\Program Files\Blender Foundation\` と `<ユーザー>\Blender\` から自動で探す。ほかの場所なら環境変数 `KAI_BLENDER` に `blender.exe` を指定する。
 
@@ -36,6 +38,7 @@ cargo build --release
 | 動かす | `G` で移動に切り替えてドラッグ (Shift で上下)。または右の数値 |
 | 寸法を変える | 右の「形状の寸法」→「この寸法で新しい版を作る」 |
 | 版を比べる・戻す | モデルを選び、左のリビジョンで「比べる」「この版を使う」 |
+| 外部エンジンで部品を作る | 左の「部品を作る…」で Blender か SolidCraft を選ぶ |
 | Blender で直す | 「Blender で開く」で複製を直し、保存して「取り込み」 |
 | 外で作ったものを入れる | 「取り込み」(.glb / .blend)、または `kai-cli import <作品> <ファイル>` |
 | 動きを付ける | 下の「動き」で時刻を選び、姿勢を記録して再生 |

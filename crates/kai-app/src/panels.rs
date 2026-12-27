@@ -14,7 +14,8 @@ pub enum Tab {
     Engines,
 }
 
-pub struct BlenderForm {
+pub struct PartForm {
+    solid: bool,
     name: String,
     shape: Shape,
     size: [f32; 3],
@@ -34,6 +35,7 @@ pub fn engine_name(e: &str) -> &str {
 
 pub fn job_name(j: &Job) -> &'static str {
     match j.kind.as_str() {
+        "generate" if j.engine == "solidcraft" => "SolidCraft 生成",
         "generate" => "Blender 生成",
         "render" => "Blender レンダリング",
         "import" => "Blender ファイルの変換",
@@ -234,10 +236,16 @@ impl App {
                 self.view.fit = o.snap.state.nodes.len() == 1;
             }
         }
-        section(ui, "追加 (Blender)");
-        if ui.button("Blender で部品を作る…").clicked() {
-            self.blender_form =
-                Some(BlenderForm { name: "部品".into(), shape: Shape::Box, size: [1.0; 3], bevel: 0.05, material: Material::default() });
+        section(ui, "追加 (外部エンジン)");
+        if ui.button("部品を作る…").clicked() {
+            self.part_form = Some(PartForm {
+                solid: false,
+                name: "部品".into(),
+                shape: Shape::Box,
+                size: [1.0; 3],
+                bevel: 0.05,
+                material: Material::default(),
+            });
         }
         self.revisions(ui);
     }
@@ -470,6 +478,10 @@ impl App {
                 ("表面積", format!("{:.4} m²", m.area)),
                 ("体積", m.volume.map_or("開いた形のため算出せず".into(), |v| format!("{v:.4} m³"))),
                 ("部品", m.parts.to_string()),
+                (
+                    "ソリッドの体積",
+                    r.solid.as_ref().map_or("なし (メッシュのみ)".into(), |s| format!("{:.6} m³ (面 {})", s.volume, s.faces)),
+                ),
             ] {
                 ui.label(RichText::new(k).color(MUTED));
                 ui.label(v);
@@ -567,7 +579,12 @@ impl App {
                 row("三角形", p.triangles as f64, q.triangles as f64, 0);
             });
             ui.label(
-                RichText::new(if x.measurement.materials == y.measurement.materials { "材質は同じ" } else { "材質が違う" }).size(12.5),
+                RichText::new(if kai_core::geom::measure::same_materials(&x.measurement.materials, &y.measurement.materials) {
+                    "材質は同じ"
+                } else {
+                    "材質が違う"
+                })
+                .size(12.5),
             );
         }
         if close {
@@ -805,9 +822,13 @@ impl App {
                 self.open_store(ctx, r);
             }
         }
-        if let Some(mut f) = self.blender_form.take() {
+        if let Some(mut f) = self.part_form.take() {
             let (mut keep, mut go) = (true, false);
-            window("Blender で部品を作る").show(ctx, |ui| {
+            window("外部エンジンで部品を作る").show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut f.solid, false, "Blender").on_hover_text("自由な形と材質。編集できる .blend が残る");
+                    ui.selectable_value(&mut f.solid, true, "SolidCraft").on_hover_text("厳密な寸法のソリッド。CAD の原本と STEP が残る");
+                });
                 ui.text_edit_singleline(&mut f.name);
                 ui.horizontal(|ui| {
                     for (s, n) in [
@@ -848,13 +869,18 @@ impl App {
                     prompt: None,
                     note: Some("画面から作成".into()),
                 };
-                if self.act("Blender 生成", |k, s, _| k.generate(s, p, JobOptions::default())).is_some() {
+                if self
+                    .act("外部エンジンで生成", |k, s, _| {
+                        if f.solid { k.generate_solid(s, p, JobOptions::default()) } else { k.generate(s, p, JobOptions::default()) }
+                    })
+                    .is_some()
+                {
                     self.tab = Tab::Jobs;
                     keep = false;
                 }
             }
             if keep {
-                self.blender_form = Some(f);
+                self.part_form = Some(f);
             }
         }
     }

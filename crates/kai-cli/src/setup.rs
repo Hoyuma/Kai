@@ -32,6 +32,7 @@ pub fn doctor(kai: &Kai) -> Result<String> {
         show(ws, "保存先"),
         show(Headless::default().adapter(), "GPU"),
         show(kai.blender().map(|b| format!("{} ({})", b.version, b.exe.display())), "Blender"),
+        show(kai.solidcraft().map(|b| format!("{} ({})", b.version, b.exe.display())), "SolidCraft"),
     ]
     .join("\n"))
 }

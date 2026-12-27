@@ -7,6 +7,7 @@ pub mod model;
 pub mod paths;
 pub mod process;
 pub mod service;
+pub mod solidcraft;
 pub mod store;
 pub mod time;
 pub mod tools;

@@ -125,9 +125,22 @@ pub struct Revision {
     pub recipe: Option<Recipe>,
     pub files: Vec<RevisionFile>,
     pub measurement: Measurement,
+    /// CAD が厳密なソリッドから求めた値。メッシュの近似を含まない
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solid: Option<SolidMeasurement>,
     pub checks: Vec<Check>,
     pub status: CheckStatus,
     pub warnings: Vec<String>,
+}
+
+/// ソリッドの厳密な計測。単位は m、軸は界と同じ。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SolidMeasurement {
+    pub size: [f64; 3],
+    pub volume: f64,
+    pub area: f64,
+    pub faces: u64,
+    pub edges: u64,
 }
 
 impl Revision {

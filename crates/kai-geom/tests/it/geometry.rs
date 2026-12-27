@@ -113,6 +113,17 @@ fn raycast_hits_nearest_surface() {
 }
 
 #[test]
+fn materials_are_compared_by_look_not_by_rounding() {
+    let m = |name: &str, r: f32| Material { name: name.into(), base_color: [r, 0.02, 0.02, 1.0], ..Default::default() };
+    let same = measure::same_materials;
+    // SolidCraft が 8 ビットの色に丸めた実際の値
+    assert!(same(&[m("赤", 0.8), m("黒", 0.0)], &[m("黒", 0.0), m("赤", 0.7991)]));
+    assert!(!same(&[m("赤", 0.8)], &[m("赤", 0.78)]));
+    assert!(!same(&[m("赤", 0.8)], &[m("朱", 0.8)]));
+    assert!(!same(&[m("赤", 0.8)], &[m("赤", 0.8), m("黒", 0.0)]));
+}
+
+#[test]
 fn a_closed_shape_split_by_material_is_still_closed() {
     let cube = Primitive::Box { size: [2.0, 3.0, 4.0] }.build().unwrap();
     let face = |i: usize| {

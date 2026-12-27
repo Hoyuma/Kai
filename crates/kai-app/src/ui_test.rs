@@ -212,3 +212,72 @@ fn e2e_ui_does_not_overwrite_an_edit_that_arrived_while_typing_or_dragging() {
     assert_eq!(saved(), (5.0, "AI 5".into()));
     assert_eq!(position(&h)[0], 5.0);
 }
+
+/// KAI_UI_SHOTS にフォルダを指定すると、文書用の画面を撮る。
+fn shoot(h: &mut Ui, name: &str) {
+    let image = h.render().unwrap();
+    if let Some(d) = std::env::var_os("KAI_UI_SHOTS") {
+        image.save(Path::new(&d).join(name)).unwrap();
+    }
+}
+
+fn wait_jobs(h: &mut Ui) {
+    for _ in 0..80 {
+        settle(h);
+        let o = h.state().open.as_ref().unwrap();
+        if !o.jobs.is_empty()
+            && o.jobs.iter().all(|j| j.status.is_done())
+            && o.snap.state.assets.iter().all(|a| o.models.contains_key(&a.current))
+        {
+            return;
+        }
+    }
+    panic!("ジョブが終わりません");
+}
+
+// Integrity: INV-009
+#[test]
+#[ignore = "e2e: 実物の Blender・SolidCraft・GPU が要る"]
+fn e2e_ui_compares_versions_and_makes_parts_with_either_engine() {
+    use kai_core::service::{GenerateParams, JobOptions};
+    let d = tempfile::tempdir().unwrap();
+    let kai = Kai::new(d.path().into(), "mcp");
+    let store = kai.create_project("画面").unwrap();
+    let base = serde_json::json!({"project": "画面", "name": "展示台", "primitive": {"shape": "box", "size": [7, 0.1, 4]}, "location": [0, -0.05, 0],
+        "material": {"name": "コンクリート", "base_color": [0.32, 0.32, 0.33, 1], "roughness": 0.9}});
+    kai_core::tools::call(&kai, "mesh_create_primitive", base).unwrap();
+    let car: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/screens/car.json")).unwrap();
+    let make = |v: &serde_json::Value, asset: Option<&str>| {
+        let mut p: GenerateParams = serde_json::from_value(v.clone()).unwrap();
+        p.asset_id = asset.map(String::from);
+        let j = kai.generate(&store, p, JobOptions::default()).unwrap();
+        kai.wait_job(&store, &j.id, Duration::from_secs(60)).unwrap().result.unwrap()
+    };
+    let one = make(&car["first"], None);
+    make(&car["second"], one["asset_id"].as_str());
+
+    let mut h = open(d.path());
+    click(&mut h, "小型車");
+    let place = h.state().view.rect;
+    drag(&mut h, place.center(), vec2(-40.0, 0.0));
+    let o = h.state().open.as_ref().unwrap();
+    assert_eq!(o.current(o.node().unwrap()).unwrap().number, 2);
+    shoot(&mut h, "main.png");
+    click(&mut h, "比べる");
+    settle(&mut h);
+    let o = h.state().open.as_ref().unwrap();
+    assert!(o.compare.is_some() && o.models.len() == 3);
+    shoot(&mut h, "compare.png");
+    click(&mut h, "比較を終える");
+
+    click(&mut h, "部品を作る…");
+    click(&mut h, "SolidCraft");
+    shoot(&mut h, "part-dialog.png");
+    click(&mut h, "作る");
+    wait_jobs(&mut h);
+    let o = h.state().open.as_ref().unwrap();
+    let made = o.snap.state.nodes.last().unwrap();
+    let rev = o.current(made).unwrap();
+    assert_eq!((made.name.as_str(), rev.provenance.engine.as_str()), ("部品", "solidcraft"));
+    assert!(rev.solid.is_some() && rev.status == kai_core::geom::CheckStatus::Pass, "{:?}", rev.checks);
+}

@@ -70,7 +70,7 @@ pub struct App {
     rx: Receiver<Msg>,
     pub new_name: Option<String>,
     pub show_open: Option<Vec<Value>>,
-    pub blender_form: Option<crate::panels::BlenderForm>,
+    pub part_form: Option<crate::panels::PartForm>,
     pub tab: crate::panels::Tab,
     pub memory: (Instant, Option<u64>),
 }
@@ -90,7 +90,7 @@ impl App {
             rx,
             new_name: None,
             show_open: None,
-            blender_form: None,
+            part_form: None,
             tab: crate::panels::Tab::Jobs,
             memory: (Instant::now(), None),
         };

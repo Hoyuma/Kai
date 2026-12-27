@@ -10,7 +10,7 @@ use std::time::Duration;
 
 const WORKER: &str = include_str!("../worker/kai_worker.py");
 pub const MIN_VERSION: (u32, u32) = (4, 2);
-const MEMORY_LIMIT: u64 = 12 * 1024 * 1024 * 1024;
+pub(crate) const MEMORY_LIMIT: u64 = 12 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Install {
@@ -45,7 +45,7 @@ pub fn detect() -> Result<Install> {
         })
 }
 
-fn parse_version(v: &str) -> Option<(u32, u32, u32)> {
+pub(crate) fn parse_version(v: &str) -> Option<(u32, u32, u32)> {
     let mut it = v.split('.').map(|s| s.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok());
     Some((it.next()??, it.next()??, it.next().flatten().unwrap_or(0)))
 }
@@ -54,28 +54,7 @@ pub fn probe(exe: &Path) -> Result<Install> {
     if !exe.is_file() {
         return Err(KaiError::new("engine_unavailable", "指定された場所に Blender がありません"));
     }
-    let dir = std::env::temp_dir().join(format!("kai-probe-{}", uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir(&dir)?;
-    let mut version = None;
-    let run = process::run(
-        Spec {
-            exe,
-            args: vec!["--version".into()],
-            cwd: &dir,
-            env: vec![],
-            log: dir.join("log.txt"),
-            timeout: Duration::from_secs(20),
-            memory_limit: MEMORY_LIMIT,
-        },
-        |l| {
-            if version.is_none() {
-                version = l.strip_prefix("Blender ").map(|v| v.split(' ').next().unwrap_or(v).to_string());
-            }
-        },
-        || false,
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-    run?;
+    let version = process::first_line_version(exe, "Blender ")?;
     let version = version.ok_or_else(|| KaiError::new("engine_unavailable", "Blender の版を確認できません"))?;
     match parse_version(&version) {
         Some((a, b, _)) if (a, b) >= MIN_VERSION => Ok(Install { exe: exe.to_path_buf(), version }),

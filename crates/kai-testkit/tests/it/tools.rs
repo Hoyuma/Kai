@@ -79,11 +79,15 @@ fn a_resent_request_gets_its_first_answer_even_after_the_target_is_gone() {
     let generate = json!({"project": "試作", "asset_id": made["asset_id"], "parts": part, "request_id": "g"});
     let job = wait(call("blender_generate", generate.clone()).unwrap());
     assert_eq!(job["status"], "succeeded", "{job}");
+    let mut solid = generate.clone();
+    solid["request_id"] = json!("s");
+    let cad = wait(call("solidcraft_generate", solid.clone()).unwrap());
     // 作る前まで取り消して、ノードもモデルもシーンから無くす
     while b.kai.undo(&b.store, None).is_ok() {}
     assert!(b.store.load().unwrap().state.assets.is_empty());
     assert_eq!(call("node_update", update).unwrap()["generation"], first);
     assert_eq!(call("mesh_revise_primitive", revise).unwrap()["revision_id"], second);
     assert_eq!(call("blender_generate", generate).unwrap()["id"], job["id"]);
+    assert_eq!(call("solidcraft_generate", solid).unwrap()["id"], cad["id"]);
     assert!(b.store.load().unwrap().state.assets.is_empty());
 }

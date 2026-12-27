@@ -16,6 +16,7 @@ Claude Code・Codex・その他の自動化に同じ強さで適用する。**AI
 | `crates/kai-geom` | 形状・計測・GLB・補間。ファイルも GPU も知らない研究の中核 |
 | `crates/kai-core` | Application Service (`service.rs`)、保存 (`store.rs`)、ジョブ、Blender、ツール一覧 (`tools.rs`) |
 | `crates/kai-core/worker/kai_worker.py` | Blender の中で動く唯一の Python |
+| `crates/kai-core/src/solidcraft.rs` | SolidCraft のスクリプトを組み立てる唯一の場所。使うコマンドは `COMMANDS` だけ |
 | `crates/kai-render` | 独自レンダラー (wgpu・WGSL) |
 | `crates/kai-app` / `crates/kai-cli` | 画面 / CLI と MCP。処理は持たない |
 | `crates/kai-testkit` | 偽の Blender と、保存・ジョブ・ツールの結合テスト |
@@ -39,4 +40,5 @@ Claude Code・Codex・その他の自動化に同じ強さで適用する。**AI
 1. `cargo xtask full`。Blender・描画・画面に触れたら `cargo xtask e2e` も。依存を変えたら `cargo deny check`。
 2. 画面を変えたら `docs/design/` のモックとスクリーンショットを直す。
 3. `docs/STATUS.md` に、確かめたこと・確かめていないこと・次の一手・再現コマンドを書く。
-4. 意図した差分だけをコミットする。push と公開は、人に頼まれたときだけ。
+4. 意図した差分だけをコミットする。push と公開は、人に頼まれたときだけ。作者のメールは GitHub の noreply アドレスを使う (公開リポジトリのため)。
+5. PR では CI の `integrity` を通し、Codex のレビューは再現テストを付けて直し、返信してから解決済みにする。マージは人が決める。

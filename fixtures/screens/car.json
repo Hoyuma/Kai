@@ -1,0 +1,633 @@
+{
+ "first": {
+  "name": "小型車",
+  "prompt": "赤い小型車の試作",
+  "note": "最初の形",
+  "parts": [
+   {
+    "name": "車体",
+    "shape": "box",
+    "size": [
+     4.2,
+     0.62,
+     1.8
+    ],
+    "location": [
+     0,
+     0.6,
+     0
+    ],
+    "bevel": {
+     "width": 0.14,
+     "segments": 6
+    },
+    "cuts": [
+     {
+      "shape": "cylinder",
+      "size": [
+       0.78,
+       0.6,
+       0.78
+      ],
+      "location": [
+       1.3,
+       -0.27,
+       0.9
+      ],
+      "rotation_deg": [
+       90,
+       0,
+       0
+      ],
+      "segments": 64
+     },
+     {
+      "shape": "cylinder",
+      "size": [
+       0.78,
+       0.6,
+       0.78
+      ],
+      "location": [
+       1.3,
+       -0.27,
+       -0.9
+      ],
+      "rotation_deg": [
+       90,
+       0,
+       0
+      ],
+      "segments": 64
+     },
+     {
+      "shape": "cylinder",
+      "size": [
+       0.78,
+       0.6,
+       0.78
+      ],
+      "location": [
+       -1.3,
+       -0.27,
+       0.9
+      ],
+      "rotation_deg": [
+       90,
+       0,
+       0
+      ],
+      "segments": 64
+     },
+     {
+      "shape": "cylinder",
+      "size": [
+       0.78,
+       0.6,
+       0.78
+      ],
+      "location": [
+       -1.3,
+       -0.27,
+       -0.9
+      ],
+      "rotation_deg": [
+       90,
+       0,
+       0
+      ],
+      "segments": 64
+     }
+    ],
+    "material": {
+     "name": "車体塗装",
+     "base_color": [
+      0.5,
+      0.02,
+      0.015,
+      1
+     ],
+     "metallic": 0.35,
+     "roughness": 0.28
+    }
+   },
+   {
+    "name": "キャビン",
+    "shape": "box",
+    "size": [
+     2.2,
+     0.62,
+     1.5
+    ],
+    "location": [
+     -0.25,
+     1.13,
+     0
+    ],
+    "bevel": {
+     "width": 0.24,
+     "segments": 8
+    },
+    "material": {
+     "name": "窓",
+     "base_color": [
+      0.02,
+      0.025,
+      0.03,
+      1
+     ],
+     "roughness": 0.06
+    }
+   },
+   {
+    "name": "屋根",
+    "shape": "box",
+    "size": [
+     1.6,
+     0.05,
+     1.2
+    ],
+    "location": [
+     -0.25,
+     1.43,
+     0
+    ],
+    "bevel": {
+     "width": 0.02,
+     "segments": 3
+    },
+    "material": {
+     "name": "車体塗装",
+     "base_color": [
+      0.5,
+      0.02,
+      0.015,
+      1
+     ],
+     "metallic": 0.35,
+     "roughness": 0.28
+    }
+   },
+   {
+    "name": "タイヤ前左",
+    "shape": "cylinder",
+    "size": [
+     0.66,
+     0.22,
+     0.66
+    ],
+    "location": [
+     1.3,
+     0.33,
+     0.78
+    ],
+    "rotation_deg": [
+     90,
+     0,
+     0
+    ],
+    "segments": 64,
+    "bevel": {
+     "width": 0.03,
+     "segments": 3
+    },
+    "material": {
+     "name": "ゴム",
+     "base_color": [
+      0.018,
+      0.018,
+      0.018,
+      1
+     ],
+     "roughness": 0.85
+    }
+   },
+   {
+    "name": "ホイール前左",
+    "shape": "cylinder",
+    "size": [
+     0.42,
+     0.24,
+     0.42
+    ],
+    "location": [
+     1.3,
+     0.33,
+     0.78
+    ],
+    "rotation_deg": [
+     90,
+     0,
+     0
+    ],
+    "segments": 48,
+    "bevel": {
+     "width": 0.02,
+     "segments": 2
+    },
+    "material": {
+     "name": "ホイール",
+     "base_color": [
+      0.62,
+      0.63,
+      0.65,
+      1
+     ],
+     "metallic": 1,
+     "roughness": 0.25
+    }
+   },
+   {
+    "name": "タイヤ前右",
+    "shape": "cylinder",
+    "size": [
+     0.66,
+     0.22,
+     0.66
+    ],
+    "location": [
+     1.3,
+     0.33,
+     -0.78
+    ],
+    "rotation_deg": [
+     90,
+     0,
+     0
+    ],
+    "segments": 64,
+    "bevel": {
+     "width": 0.03,
+     "segments": 3
+    },
+    "material": {
+     "name": "ゴム",
+     "base_color": [
+      0.018,
+      0.018,
+      0.018,
+      1
+     ],
+     "roughness": 0.85
+    }
+   },
+   {
+    "name": "ホイール前右",
+    "shape": "cylinder",
+    "size": [
+     0.42,
+     0.24,
+     0.42
+    ],
+    "location": [
+     1.3,
+     0.33,
+     -0.78
+    ],
+    "rotation_deg": [
+     90,
+     0,
+     0
+    ],
+    "segments": 48,
+    "bevel": {
+     "width": 0.02,
+     "segments": 2
+    },
+    "material": {
+     "name": "ホイール",
+     "base_color": [
+      0.62,
+      0.63,
+      0.65,
+      1
+     ],
+     "metallic": 1,
+     "roughness": 0.25
+    }
+   },
+   {
+    "name": "タイヤ後左",
+    "shape": "cylinder",
+    "size": [
+     0.66,
+     0.22,
+     0.66
+    ],
+    "location": [
+     -1.3,
+     0.33,
+     0.78
+    ],
+    "rotation_deg": [
+     90,
+     0,
+     0
+    ],
+    "segments": 64,
+    "bevel": {
+     "width": 0.03,
+     "segments": 3
+    },
+    "material": {
+     "name": "ゴム",
+     "base_color": [
+      0.018,
+      0.018,
+      0.018,
+      1
+     ],
+     "roughness": 0.85
+    }
+   },
+   {
+    "name": "ホイール後左",
+    "shape": "cylinder",
+    "size": [
+     0.42,
+     0.24,
+     0.42
+    ],
+    "location": [
+     -1.3,
+     0.33,
+     0.78
+    ],
+    "rotation_deg": [
+     90,
+     0,
+     0
+    ],
+    "segments": 48,
+    "bevel": {
+     "width": 0.02,
+     "segments": 2
+    },
+    "material": {
+     "name": "ホイール",
+     "base_color": [
+      0.62,
+      0.63,
+      0.65,
+      1
+     ],
+     "metallic": 1,
+     "roughness": 0.25
+    }
+   },
+   {
+    "name": "タイヤ後右",
+    "shape": "cylinder",
+    "size": [
+     0.66,
+     0.22,
+     0.66
+    ],
+    "location": [
+     -1.3,
+     0.33,
+     -0.78
+    ],
+    "rotation_deg": [
+     90,
+     0,
+     0
+    ],
+    "segments": 64,
+    "bevel": {
+     "width": 0.03,
+     "segments": 3
+    },
+    "material": {
+     "name": "ゴム",
+     "base_color": [
+      0.018,
+      0.018,
+      0.018,
+      1
+     ],
+     "roughness": 0.85
+    }
+   },
+   {
+    "name": "ホイール後右",
+    "shape": "cylinder",
+    "size": [
+     0.42,
+     0.24,
+     0.42
+    ],
+    "location": [
+     -1.3,
+     0.33,
+     -0.78
+    ],
+    "rotation_deg": [
+     90,
+     0,
+     0
+    ],
+    "segments": 48,
+    "bevel": {
+     "width": 0.02,
+     "segments": 2
+    },
+    "material": {
+     "name": "ホイール",
+     "base_color": [
+      0.62,
+      0.63,
+      0.65,
+      1
+     ],
+     "metallic": 1,
+     "roughness": 0.25
+    }
+   },
+   {
+    "name": "前灯左",
+    "shape": "box",
+    "size": [
+     0.08,
+     0.12,
+     0.32
+    ],
+    "location": [
+     2.07,
+     0.68,
+     0.6
+    ],
+    "bevel": {
+     "width": 0.03,
+     "segments": 3
+    },
+    "material": {
+     "name": "前照灯",
+     "base_color": [
+      0.9,
+      0.9,
+      0.85,
+      1
+     ],
+     "emissive": [
+      0.9,
+      0.88,
+      0.75
+     ],
+     "roughness": 0.2
+    }
+   },
+   {
+    "name": "前灯右",
+    "shape": "box",
+    "size": [
+     0.08,
+     0.12,
+     0.32
+    ],
+    "location": [
+     2.07,
+     0.68,
+     -0.6
+    ],
+    "bevel": {
+     "width": 0.03,
+     "segments": 3
+    },
+    "material": {
+     "name": "前照灯",
+     "base_color": [
+      0.9,
+      0.9,
+      0.85,
+      1
+     ],
+     "emissive": [
+      0.9,
+      0.88,
+      0.75
+     ],
+     "roughness": 0.2
+    }
+   },
+   {
+    "name": "尾灯左",
+    "shape": "box",
+    "size": [
+     0.08,
+     0.12,
+     0.32
+    ],
+    "location": [
+     -2.07,
+     0.68,
+     0.6
+    ],
+    "bevel": {
+     "width": 0.03,
+     "segments": 3
+    },
+    "material": {
+     "name": "尾灯",
+     "base_color": [
+      0.6,
+      0.01,
+      0.01,
+      1
+     ],
+     "emissive": [
+      0.5,
+      0.01,
+      0.01
+     ],
+     "roughness": 0.3
+    }
+   },
+   {
+    "name": "尾灯右",
+    "shape": "box",
+    "size": [
+     0.08,
+     0.12,
+     0.32
+    ],
+    "location": [
+     -2.07,
+     0.68,
+     -0.6
+    ],
+    "bevel": {
+     "width": 0.03,
+     "segments": 3
+    },
+    "material": {
+     "name": "尾灯",
+     "base_color": [
+      0.6,
+      0.01,
+      0.01,
+      1
+     ],
+     "emissive": [
+      0.5,
+      0.01,
+      0.01
+     ],
+     "roughness": 0.3
+    }
+   }
+  ]
+ },
+ "second": {
+  "note": "銀色の案",
+  "prompt": "車体を銀に、屋根を少し高く",
+  "edits": [
+   {
+    "object": "車体",
+    "material": {
+     "name": "銀塗装",
+     "base_color": [
+      0.55,
+      0.57,
+      0.6,
+      1
+     ],
+     "metallic": 0.9,
+     "roughness": 0.3
+    }
+   },
+   {
+    "object": "屋根",
+    "material": {
+     "name": "銀塗装",
+     "base_color": [
+      0.55,
+      0.57,
+      0.6,
+      1
+     ],
+     "metallic": 0.9,
+     "roughness": 0.3
+    },
+    "location": [
+     -0.25,
+     1.53,
+     0
+    ]
+   },
+   {
+    "object": "キャビン",
+    "size": [
+     2.2,
+     0.72,
+     1.5
+    ],
+    "location": [
+     -0.25,
+     1.16,
+     0
+    ]
+   }
+  ]
+ }
+}
