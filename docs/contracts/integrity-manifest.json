@@ -120,6 +120,10 @@
         {
           "file": "crates/kai-testkit/tests/it/storage.rs",
           "test": "a_request_lost_with_a_damaged_state_can_be_sent_again"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/tools.rs",
+          "test": "a_resent_request_gets_its_first_answer_even_after_the_target_is_gone"
         }
       ]
     },

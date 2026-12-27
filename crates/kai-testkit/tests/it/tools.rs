@@ -61,3 +61,29 @@ fn no_tool_accepts_code_or_commands() {
         }
     }
 }
+
+// Integrity: INV-004
+#[test]
+fn a_resent_request_gets_its_first_answer_even_after_the_target_is_gone() {
+    let b = bench();
+    let call = |n: &str, v: Value| tools::call(&b.kai, n, v).map(|o| o.value);
+    let wait = |j: Value| call("job_status", json!({"project": "試作", "job_id": j["id"], "wait_seconds": 20})).unwrap();
+    let made =
+        call("mesh_create_primitive", json!({"project": "試作", "name": "台", "primitive": {"shape": "box", "size": [1, 1, 1]}})).unwrap();
+    let update =
+        json!({"project": "試作", "node_id": made["node_id"], "base_generation": made["generation"], "visible": false, "request_id": "u"});
+    let revise = json!({"project": "試作", "asset_id": made["asset_id"], "base_generation": 3, "primitive": {"shape": "box", "size": [2, 1, 1]}, "request_id": "v"});
+    let first = call("node_update", update.clone()).unwrap()["generation"].clone();
+    let second = call("mesh_revise_primitive", revise.clone()).unwrap()["revision_id"].clone();
+    let part = json!([{"name": "車体", "shape": "box", "size": [1, 1, 1]}]);
+    let generate = json!({"project": "試作", "asset_id": made["asset_id"], "parts": part, "request_id": "g"});
+    let job = wait(call("blender_generate", generate.clone()).unwrap());
+    assert_eq!(job["status"], "succeeded", "{job}");
+    // 作る前まで取り消して、ノードもモデルもシーンから無くす
+    while b.kai.undo(&b.store, None).is_ok() {}
+    assert!(b.store.load().unwrap().state.assets.is_empty());
+    assert_eq!(call("node_update", update).unwrap()["generation"], first);
+    assert_eq!(call("mesh_revise_primitive", revise).unwrap()["revision_id"], second);
+    assert_eq!(call("blender_generate", generate).unwrap()["id"], job["id"]);
+    assert!(b.store.load().unwrap().state.assets.is_empty());
+}

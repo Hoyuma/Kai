@@ -59,6 +59,11 @@ pub struct Job {
     pub warnings: Vec<String>,
 }
 
+fn request_job_id(engine: &str, kind: &str, request_id: &str) -> String {
+    let engine = if engine == "blender" { String::new() } else { format!("{engine}:") };
+    format!("job_{}", &sha256(format!("{engine}{kind}:{request_id}").as_bytes())[..32])
+}
+
 /// 実行中のジョブの持ち主。落とすとロックが外れ、ほかから「中断」と分かる。
 pub struct Owner {
     pub job: Job,
@@ -86,12 +91,33 @@ impl Store {
         write_atomic(&self.job_file(&j.id, "job.json")?, &bytes)
     }
 
+    /// 同じ依頼のジョブがあれば返す。対象のモデルやファイルが後で無くなっていても、再送には前の結果を返せる (INV-004)。
+    pub fn replay_job(&self, engine: &str, kind: &str, params: &Value, request_id: Option<&str>) -> Result<Option<Job>> {
+        let Some(r) = request_id else { return Ok(None) };
+        let id = request_job_id(engine, kind, r);
+        if !self.job_file(&id, "job.json")?.is_file() {
+            return Ok(None);
+        }
+        self.same_job(&id, &sha256(params.to_string().as_bytes())).map(Some)
+    }
+
+    fn same_job(&self, id: &str, payload_sha256: &str) -> Result<Job> {
+        let old = self.job(id)?;
+        if old.payload_sha256 != payload_sha256 {
+            return Err(KaiError::new(
+                "idempotency_mismatch",
+                "同じ request_id で内容の違うジョブが届きました。新しい request_id を使ってください",
+            ));
+        }
+        Ok(old)
+    }
+
     /// 新しいジョブを作る。同じ request_id なら新しく作らず、前のジョブを返す (INV-004)。
     pub fn create_job(&self, mut job: Job) -> Result<(Job, Option<Owner>)> {
         job.payload_sha256 = sha256(job.params.to_string().as_bytes());
         // request_id から ID を決めるので、同時に届いてもフォルダの作成が 1 度しか成功しない
         job.id = match &job.request_id {
-            Some(r) => format!("job_{}", &sha256(format!("{}:{r}", job.kind).as_bytes())[..32]),
+            Some(r) => request_job_id(&job.engine, &job.kind, r),
             None => new_id("job"),
         };
         let dir = self.job_dir(&job.id)?;
@@ -109,14 +135,7 @@ impl Store {
             let _ = fs::remove_dir_all(&staging);
         }
         if !made? {
-            let old = self.job(&job.id)?;
-            if old.payload_sha256 != job.payload_sha256 {
-                return Err(KaiError::new(
-                    "idempotency_mismatch",
-                    "同じ request_id で内容の違うジョブが届きました。新しい request_id を使ってください",
-                ));
-            }
-            return Ok((old, None));
+            return Ok((self.same_job(&job.id, &job.payload_sha256)?, None));
         }
         let lock =
             lock_file(&dir.join("owner.lock"), Duration::from_secs(5))?.ok_or_else(|| KaiError::new("busy", "ジョブを開始できません"))?;

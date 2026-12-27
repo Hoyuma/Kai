@@ -1,0 +1,1 @@
+{"version":"0.0.1","configurations":[{"name":"kai-review","runtimeExecutable":"python","runtimeArgs":["-m","http.server","8787","--bind","127.0.0.1","--directory","work"],"port":8787}]}

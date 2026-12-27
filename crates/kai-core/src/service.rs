@@ -314,8 +314,19 @@ impl Kai {
         self.register(store, edit, recipe_incoming(None, None, name, recipe, about, transform)?)
     }
 
+    /// 適用済みの依頼の再送なら、そのときの結果を返す。対象が今もあるかを調べる前に呼ぶ (INV-004)。
+    pub fn replayed<T: serde::de::DeserializeOwned>(&self, store: &Store, edit: &Edit) -> Result<Option<T>> {
+        if edit.request_id.is_none() {
+            return Ok(None);
+        }
+        store.begin()?.replay(edit)
+    }
+
     /// 基本形状の寸法や材質を変えた新しいリビジョンを作る。元の版は残る。
     pub fn revise_primitive(&self, store: &Store, edit: &Edit, asset_id: &str, recipe: Recipe, about: About) -> Result<Created> {
+        if let Some(done) = self.replayed(store, edit)? {
+            return Ok(done);
+        }
         let snap = store.load()?;
         let asset = find_asset(&snap.state, asset_id)?;
         if store.revision(&asset.current)?.recipe.is_none() {
@@ -719,6 +730,12 @@ impl Kai {
     }
 
     pub fn import(&self, store: &Store, edit: &Edit, p: ImportParams, opt: JobOptions) -> Result<Imported> {
+        if let Some(done) = self.replayed(store, edit)? {
+            return Ok(Imported::Done(done));
+        }
+        if let Some(job) = store.replay_job("blender", "import", &serde_json::to_value(&p).expect("json"), opt.request_id.as_deref())? {
+            return Ok(Imported::Job(Box::new(job)));
+        }
         let path = store.path(&p.path)?;
         let meta = std::fs::metadata(&path).map_err(|_| KaiError::not_found(format!("{} がありません", p.path)))?;
         if !meta.is_file() || meta.len() > glb::MAX_BYTES as u64 {
@@ -787,6 +804,9 @@ impl Kai {
     // ---- ジョブ ----
 
     pub fn generate(&self, store: &Store, p: GenerateParams, opt: JobOptions) -> Result<Job> {
+        if let Some(job) = store.replay_job("blender", "generate", &serde_json::to_value(&p).expect("json"), opt.request_id.as_deref())? {
+            return Ok(job);
+        }
         blender::check_parts(&p.parts, &p.edits)?;
         match &p.asset_id {
             None if p.parts.is_empty() || !p.edits.is_empty() => {

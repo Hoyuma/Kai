@@ -68,7 +68,7 @@ pub struct Measurement {
     pub non_finite_vertices: usize,
     pub invalid_indices: usize,
     pub degenerate_triangles: usize,
-    /// 同じ位置の頂点をまとめたあと、2 枚の面に挟まれていない辺の数
+    /// 隣の面と正しくつながっていない辺の数 (同じ位置の頂点はまとめて数える)。面の向きの食い違いも含む
     pub open_edges: usize,
     pub materials: Vec<Material>,
 }
@@ -92,7 +92,7 @@ pub fn measure(model: &Model) -> Measurement {
     let mut volume = 0.0f64;
     // 材質ごとに部品が分かれていても、同じ位置の頂点はつながっているとみなす
     let mut welded = std::collections::HashMap::new();
-    let mut edges: Vec<(u32, u32)> = Vec::new();
+    let mut edges: Vec<(u32, u32, i8)> = Vec::new();
     for part in &model.parts {
         let m = &part.mesh;
         out.vertices += m.positions.len();
@@ -124,12 +124,13 @@ pub fn measure(model: &Model) -> Measurement {
             volume += DVec3::dot(a, b.cross(c)) / 6.0;
             let w = idx.map(|i| ids[i]);
             for (p, q) in [(w[0], w[1]), (w[1], w[2]), (w[2], w[0])] {
-                edges.push((p.min(q), p.max(q)));
+                edges.push(if p < q { (p, q, 1) } else { (q, p, -1) });
             }
         }
     }
+    // 閉じた立体では、どの辺も両隣の面から逆向きに 1 度ずつ通られる。枚数の偶奇だけでは、重なった開いた面を閉じていると誤る
     edges.sort_unstable();
-    out.open_edges = edges.chunk_by(|a, b| a == b).filter(|g| g.len() % 2 != 0).count();
+    out.open_edges = edges.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)).filter(|g| g.iter().map(|e| i64::from(e.2)).sum::<i64>() != 0).count();
     if out.triangles > 0 && out.open_edges == 0 && out.invalid_indices == 0 && out.non_finite_vertices == 0 {
         out.volume = Some(volume);
     }
