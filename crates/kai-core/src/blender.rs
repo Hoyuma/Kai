@@ -208,7 +208,10 @@ pub struct Measured {
 #[derive(Debug, Clone, Deserialize)]
 pub struct PartReport {
     pub requested: String,
+    /// 丸めやくり抜きの前の寸法
     pub size: [f32; 3],
+    /// 加工後の外形
+    pub outer: [f32; 3],
     pub location: [f32; 3],
 }
 

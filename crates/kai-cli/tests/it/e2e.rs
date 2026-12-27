@@ -229,3 +229,53 @@ fn e2e_gpu_mirrored_objects_show_their_outside() {
         }
     }
 }
+
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_gpu_wireframe_stays_within_the_memory_budget() {
+    use kai_core::geom::{Material, Model, Part, Primitive, measure::model_bounds};
+    use kai_render::{Camera, Item, Scene};
+    let mesh = Primitive::Sphere { radius: 1.0, segments: 64 }.build().unwrap();
+    let model = Model { parts: vec![Part { name: "s".into(), parent: None, mesh, material: Material::default() }], warnings: vec![] };
+    let mut r = kai_render::Headless::default().renderer().unwrap();
+    r.resize([64, 64]);
+    let scene = |wireframe| Scene {
+        items: vec![Item {
+            key: "s",
+            model: &model,
+            world: glam::Mat4::IDENTITY,
+            material: None,
+            selected: false,
+            ghost: false,
+            bounds: model_bounds(&model, glam::Mat4::IDENTITY),
+        }],
+        camera: Camera::default(),
+        wireframe,
+        grid: false,
+    };
+    assert!(r.render(&scene(false)).is_empty());
+    let solid = r.bytes();
+    r.budget = solid + 100;
+    let problems = r.render(&scene(true));
+    assert!(problems.len() == 1 && problems[0].contains("上限"), "{problems:?}");
+    assert_eq!(r.bytes(), solid, "予算を超えて確保しています");
+    // 面の表示には戻れ、予算があれば線も描ける
+    assert!(r.render(&scene(false)).is_empty());
+    r.budget = u64::MAX;
+    assert!(r.render(&scene(true)).is_empty() && r.bytes() > solid);
+}
+
+#[test]
+#[ignore = "e2e: 実物の Blender と SolidCraft が要る"]
+fn e2e_rounded_cone_is_not_reported_as_wrong() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Client::start(d.path());
+    c.ok("project_create", json!({"project": "e2e"}));
+    let parts = json!([{"name": "円錐", "shape": "cone", "size": [0.4, 0.5, 0.4], "bevel": {"width": 0.05}}]);
+    for tool in ["blender_generate", "solidcraft_generate"] {
+        let j = c.ok(tool, json!({"project": "e2e", "name": "円錐", "wait_seconds": 50, "parts": parts}));
+        assert_eq!(j["result"]["verification"], "pass", "{j}");
+        // 縁を丸めた分、直径は小さくなっている
+        assert!(j["result"]["measurement"]["size"][0].as_f64().unwrap() < 0.395, "{j}");
+    }
+}

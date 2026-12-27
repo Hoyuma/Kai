@@ -40,7 +40,7 @@ fn solids_keep_the_original_the_step_and_exact_values() {
 #[test]
 fn a_solid_that_differs_from_the_request_or_the_mesh_fails_verification() {
     let b = bench();
-    for (name, id) in [("bad-solid", "solid.volume"), ("misplaced", "request.part")] {
+    for (name, id) in [("bad-solid", "solid.volume"), ("misplaced", "request.part"), ("mesh-at-origin", "solid.bounds")] {
         let r = run(&b, name).result.unwrap();
         assert_eq!(r["verification"], "fail", "{name}");
         assert!(r["checks"].as_array().unwrap().iter().any(|c| c["id"] == id && c["status"] == "fail"), "{name}: {}", r["checks"]);

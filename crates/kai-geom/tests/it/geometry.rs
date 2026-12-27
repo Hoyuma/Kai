@@ -122,3 +122,25 @@ fn materials_are_compared_by_look_not_by_rounding() {
     assert!(!same(&[m("赤", 0.8)], &[m("朱", 0.8)]));
     assert!(!same(&[m("赤", 0.8)], &[m("赤", 0.8), m("黒", 0.0)]));
 }
+
+#[test]
+fn a_closed_shape_split_by_material_is_still_closed() {
+    let cube = Primitive::Box { size: [2.0, 3.0, 4.0] }.build().unwrap();
+    let face = |i: usize| {
+        let v = i * 4..i * 4 + 4;
+        let mesh = Mesh {
+            positions: cube.positions[v.clone()].to_vec(),
+            normals: cube.normals[v.clone()].to_vec(),
+            uvs: cube.uvs[v].to_vec(),
+            indices: vec![0, 1, 2, 0, 2, 3],
+        };
+        Part { name: format!("{i}"), parent: None, mesh, material: Material { name: format!("{i}"), ..Default::default() } }
+    };
+    let mut m = Model { parts: (0..6).map(face).collect(), warnings: vec![] };
+    let r = measure(&m);
+    assert_eq!((r.open_edges, r.parts), (0, 6));
+    assert!((r.volume.unwrap() - 24.0).abs() < 1e-6);
+    // 1 面を取れば開いた形になる
+    m.parts.pop();
+    assert_eq!((measure(&m).open_edges, measure(&m).volume), (4, None));
+}

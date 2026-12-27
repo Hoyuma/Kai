@@ -81,7 +81,9 @@ pub fn capabilities() -> Value {
 struct Placed {
     rotation: DQuat,
     translation: DVec3,
-    /// 置く前の計測が入る、結果の番号
+    /// 丸めやくり抜きの前の寸法が入る、結果の番号
+    raw: usize,
+    /// 加工後・置く前の計測が入る、結果の番号
     local: usize,
 }
 
@@ -183,6 +185,8 @@ pub fn plan(parts: &[PartSpec]) -> Result<Plan> {
             return Err(KaiError::invalid(format!("「{}」: SolidCraft では使えない部品名です", p.name)));
         }
         script.push(shape(&p.name, &p.name, p.shape, p.size)?);
+        let raw = script.len();
+        script.push(step("inspect.measure", json!({"bodies": [p.name]})));
         if let Some(b) = &p.bevel {
             if p.size.iter().any(|v| b.width * 2.0 >= *v) {
                 return Err(KaiError::invalid(format!("「{}」: 角の丸めは、いちばん短い寸法の半分より小さくしてください", p.name)));
@@ -199,7 +203,7 @@ pub fn plan(parts: &[PartSpec]) -> Result<Plan> {
         let (rotation, translation) = (turn(p.rotation_deg), mm(p.location));
         script.extend(place(&p.name, rotation, translation));
         script.push(step("appearance.assign", look(&p.name, &p.material)));
-        placed.push(Placed { rotation, translation, local });
+        placed.push(Placed { rotation, translation, raw, local });
     }
     script.push(step("inspect.measure", json!({})));
     Ok(Plan { script: json!(script), placed })
@@ -305,26 +309,29 @@ pub fn verify(plan: &Plan, parts: &[PartSpec], results: &[Value], mesh: &Measure
     let last = results.last().unwrap_or(&Value::Null);
     for (p, at) in parts.iter().zip(&plan.placed) {
         let title = format!("「{}」の寸法と位置が依頼どおり (ソリッド)", p.name);
-        let read = || -> Option<(DVec3, DVec3, DVec3, bool)> {
-            let (a, b) = (body(results.get(at.local)?, &p.name)?, body(last, &p.name)?);
-            let size = point(&a["bbox"]["max"])? - point(&a["bbox"]["min"])?;
-            Some((size, point(&a["center_of_mass"])?, point(&b["center_of_mass"])?, b["closed"] == true))
+        let extent = |v: &Value| -> Option<[f64; 3]> {
+            let size = point(&v["bbox"]["max"])? - point(&v["bbox"]["min"])?;
+            Some([size.x, size.z, size.y].map(|v| v / 1000.0))
         };
-        let Some((size, before, after, closed)) = read() else {
+        let read = || {
+            let raw = extent(body(results.get(at.raw)?, &p.name)?)?;
+            let (a, b) = (body(results.get(at.local)?, &p.name)?, body(last, &p.name)?);
+            Some((raw, extent(a)?, point(&a["center_of_mass"])?, point(&b["center_of_mass"])?, b["closed"] == true))
+        };
+        let Some((raw, outer, before, after, closed)) = read() else {
             checks.push(Check::unverified("request.part", &title, "SolidCraft から部品の計測が届いていません"));
             continue;
         };
-        let got = [size.x, size.z, size.y].map(|v| v / 1000.0);
         let tol = p.size.iter().fold(1.0e-5f64, |a, b| a.max(exact(*b) * 1.0e-4));
-        let fits = (0..3).all(|i| got[i] <= exact(p.size[i]) + tol && (!p.cuts.is_empty() || got[i] >= exact(p.size[i]) - tol));
+        // 丸めやくり抜きで外形が小さくなるのは正しい (円錐の縁など)。依頼の寸法は加工前の形で確かめる
+        let fits = (0..3).all(|i| (raw[i] - exact(p.size[i])).abs() <= tol && outer[i] <= exact(p.size[i]) + tol);
         // 重心が、頼んだ回転と移動のとおりに動いたか
         let off = (at.rotation * before + at.translation - after).length() / 1000.0;
-        let how = if p.cuts.is_empty() { "" } else { " (くり抜きがあるため外形の上限だけを確認)" };
         checks.push(Check::new(
             "request.part",
             &title,
             fits && off <= tol && closed,
-            format!("依頼 {:?} m / 実測 {got:?} m / 位置の差 {off:.6} m / 閉じた立体 {closed}{how}", p.size),
+            format!("依頼 {:?} m / 加工前 {raw:?} m / 加工後の外形 {outer:?} m / 位置の差 {off:.6} m / 閉じた立体 {closed}", p.size),
         ));
     }
     let solid = (|| {
@@ -334,24 +341,31 @@ pub fn verify(plan: &Plan, parts: &[PartSpec], results: &[Value], mesh: &Measure
             b = Some(b.map_or((lo, hi), |(a, c)| (a.min(lo), c.max(hi))));
         }
         let (lo, hi) = b?;
-        let (s, t) = ((hi - lo) / 1000.0, &last["total"]);
-        Some(SolidMeasurement {
-            size: [s.x, s.z, s.y],
+        // 界の軸へ。Z は符号が変わるので、最小と最大が入れ替わる
+        let (min, max) = ([lo.x, lo.z, -hi.y].map(|v| v / 1000.0), [hi.x, hi.z, -lo.y].map(|v| v / 1000.0));
+        let t = &last["total"];
+        let s = SolidMeasurement {
+            size: std::array::from_fn(|i| max[i] - min[i]),
             volume: t["volume_mm3"].as_f64()? * 1e-9,
             area: t["area_mm2"].as_f64()? * 1e-6,
             faces: t["faces"].as_u64()?,
             edges: t["edges"].as_u64()?,
-        })
+        };
+        Some((s, min, max))
     })();
     match &solid {
-        Some(s) => {
-            let tol = s.size.iter().fold(1.0e-5f64, |a, b| a.max(b * 1.0e-3));
-            let diff = (0..3).map(|i| (s.size[i] - f64::from(mesh.size[i])).abs()).fold(0.0, f64::max);
+        Some((s, min, max)) => {
+            // 大きさだけでなく置き場所も比べる。書き出しで位置が失われても、寸法・体積・面積は変わらない
+            let far = min.iter().chain(max).fold(0.0f64, |a, v| a.max(v.abs()));
+            let tol = s.size.iter().fold(1.0e-5f64, |a, b| a.max(b * 1.0e-3)).max(far * 1.0e-6);
+            let diff = mesh.bounds.map_or(f64::INFINITY, |b| {
+                (0..3).map(|i| (min[i] - f64::from(b.min[i])).abs().max((max[i] - f64::from(b.max[i])).abs())).fold(0.0, f64::max)
+            });
             checks.push(Check::new(
-                "solid.size",
-                "表示用メッシュの寸法がソリッドに近い",
+                "solid.bounds",
+                "表示用メッシュの寸法と位置がソリッドに近い",
                 diff <= tol,
-                format!("ソリッド {:?} m / メッシュ {:?} m / 差 {diff:.6} / 許容 {tol:.6}", s.size, mesh.size),
+                format!("ソリッド {min:?}〜{max:?} m / メッシュ {:?} / 差 {diff:.6} m / 許容 {tol:.6} m", mesh.bounds),
             ));
             for (id, title, a, b, unit) in [
                 ("solid.volume", "表示用メッシュの体積がソリッドに近い", s.volume, mesh.volume, "m³"),
@@ -371,9 +385,11 @@ pub fn verify(plan: &Plan, parts: &[PartSpec], results: &[Value], mesh: &Measure
                 });
             }
         }
-        None => {
-            checks.push(Check::unverified("solid.size", "表示用メッシュがソリッドに近い", "SolidCraft からソリッドの計測が届いていません"))
-        }
+        None => checks.push(Check::unverified(
+            "solid.bounds",
+            "表示用メッシュがソリッドに近い",
+            "SolidCraft からソリッドの計測が届いていません",
+        )),
     }
-    (solid, checks)
+    (solid.map(|s| s.0), checks)
 }

@@ -91,6 +91,7 @@ def apply_modifier(o, mod):
 
 def add_part(p, materials):
     o = add_shape(p)
+    size = raw_size(o)
     set_bevel(o, p.get("bevel"))
     if p["cuts"] and p.get("bevel"):
         # 先に丸めてからくり抜く。逆にすると、切り口に押されて丸めの幅が縮む
@@ -111,7 +112,7 @@ def add_part(p, materials):
         materials[key] = make_material(p["material"])
     o.data.materials.clear()
     o.data.materials.append(materials[key])
-    return o
+    return o, size
 
 
 def set_bevel(o, b):
@@ -135,14 +136,21 @@ def world_size(o):
     return lo, hi
 
 
-def part_report(requested, o):
-    """部品そのものの寸法 (回転を掛ける前・界の軸) と置いた位置。"""
+def raw_size(o):
+    """丸めやくり抜きの前の、形そのものの寸法 (界の軸)。"""
+    co = [v.co for v in o.data.vertices]
+    x, z, y = [max(c[i] for c in co) - min(c[i] for c in co) for i in range(3)]
+    return [x, y, z]
+
+
+def part_report(requested, o, size):
+    """加工前の寸法 size と、加工後の外形 (どちらも回転を掛ける前)、置いた位置。"""
     e = o.evaluated_get(bpy.context.evaluated_depsgraph_get())
     me = e.to_mesh()
     co = [v.co for v in me.vertices]
     x, z, y = [max(c[i] for c in co) - min(c[i] for c in co) for i in range(3)]
     e.to_mesh_clear()
-    return {"requested": requested, "size": [x, y, z], "location": list(TO_KAI @ o.matrix_world.translation)}
+    return {"requested": requested, "size": size, "outer": [x, y, z], "location": list(TO_KAI @ o.matrix_world.translation)}
 
 
 def edit_object(e, warnings):
@@ -252,7 +260,7 @@ def generate(req):
     scene.unit_settings.system, scene.unit_settings.scale_length = "METRIC", 1.0
     report = export(req)
     report["warnings"] += edited
-    report["parts"] = [part_report(p["name"], o) for p, o in zip(parts, made)]
+    report["parts"] = [part_report(p["name"], o, size) for p, (o, size) in zip(parts, made)]
     return report
 
 

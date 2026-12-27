@@ -77,7 +77,11 @@ fn main() {
     }
     let measured =
         if part["name"] == "no-measure" { Value::Null } else { json!({"size": r.size, "triangles": r.triangles, "area": r.area}) };
-    let parts = if part.is_null() { json!([]) } else { json!([{"requested": part["name"], "size": size, "location": part["location"]}]) };
+    let parts = if part.is_null() {
+        json!([])
+    } else {
+        json!([{"requested": part["name"], "size": size, "outer": size, "location": part["location"]}])
+    };
     let _ = asked;
     fs::write("report.json", json!({"ok": true, "measured": measured, "parts": parts, "warnings": []}).to_string()).unwrap();
 }
@@ -102,8 +106,6 @@ fn solid() {
         }],
         warnings: vec![],
     };
-    let node = glb::ExportNode { name: "p".into(), parent: None, transform: Transform::default(), model: Some(&m) };
-    fs::write("display.glb", glb::write(&[node]).unwrap()).unwrap();
     fs::write("source.sc", b"parametric").unwrap();
     fs::write("solid.step", b"ISO-10303-21;").unwrap();
     let mut at = [0.0; 3];
@@ -127,5 +129,11 @@ fn solid() {
             }
         })
         .collect();
+    // mm・Z が上から、m・Y が上へ
+    let moved = [at[0], at[2], -at[1]].map(|v: f64| (v / 1000.0) as f32);
+    let translation = if ["misplaced", "mesh-at-origin"].contains(&name) { [0.0; 3] } else { moved };
+    let transform = Transform { translation, ..Default::default() };
+    let node = glb::ExportNode { name: "p".into(), parent: None, transform, model: Some(&m) };
+    fs::write("display.glb", glb::write(&[node]).unwrap()).unwrap();
     fs::write("result.json", json!(results).to_string()).unwrap();
 }

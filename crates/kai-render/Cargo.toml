@@ -3,6 +3,7 @@ name = "kai-render"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 kai-core.workspace = true
