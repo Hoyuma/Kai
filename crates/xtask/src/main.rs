@@ -1,6 +1,8 @@
 //! 品質ゲート (ADR 0006)。
 //!   cargo xtask fast   Guard と不変条件の追跡だけ。作業中に何度でも
-//!   cargo xtask full   fast + 整形 + clippy + 全テスト + 登録したテストが本当に走ったかの確認
+//!   cargo xtask full   fast + lint + test (PR の前に)
+//!   cargo xtask lint   整形と clippy
+//!   cargo xtask test   全テストと、登録したテストが本当に走ったかの確認
 //!   cargo xtask e2e    実物の Blender と GPU を使うテスト (この PC でだけ)
 
 mod guard;
@@ -22,17 +24,19 @@ fn main() {
         println!("{} {name} ({} ms)\n    {}", if ok { "PASS" } else { "FAIL" }, t.elapsed().as_millis(), note.replace('\n', "\n    "));
         rows.push((name, ok, note.lines().next().unwrap_or("").into()));
     };
-    if !["fast", "full", "e2e"].contains(&mode.as_str()) {
-        eprintln!("使い方: cargo xtask fast | full | e2e");
+    if !["fast", "lint", "test", "full", "e2e"].contains(&mode.as_str()) {
+        eprintln!("使い方: cargo xtask fast | lint | test | full | e2e");
         std::process::exit(2);
     }
     step("Architecture Guard", &mut || guard::run(&root));
     step("Core Invariants", &mut || manifest::check(&root));
-    if mode == "full" {
+    if mode == "full" || mode == "lint" {
         step("rustfmt", &mut || cargo(&root, &["fmt", "--all", "--check"]).map(|_| "整形済み".into()));
         step("clippy", &mut || {
             cargo(&root, &["clippy", "-q", "--workspace", "--all-targets", "--", "-D", "warnings"]).map(|_| "警告なし".into())
         });
+    }
+    if mode == "full" || mode == "test" {
         step("Tests", &mut || {
             let out = cargo(&root, &["test", "--workspace", "--no-fail-fast"])?;
             manifest::check_ran(&root, &out, "auto")
