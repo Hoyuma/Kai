@@ -988,16 +988,13 @@ impl Kai {
                 let tol = part.size.iter().fold(1.0e-5f32, |a, b| a.max(b * 1.0e-4));
                 let moved = (0..3).map(|i| (part.location[i] - r.location[i]).abs()).fold(0.0, f32::max);
                 let place = moved <= tol.max(part.location.iter().fold(0.0f32, |a, b| a.max(b.abs())) * 1.0e-5);
-                let fits = (0..3).all(|i| {
-                    // 切り抜きで外形が小さくなるのは正しい。大きくなるのは誤り
-                    r.size[i] <= part.size[i] + tol && (!part.cuts.is_empty() || r.size[i] >= part.size[i] - tol)
-                });
-                let how = if part.cuts.is_empty() { "" } else { " (切り抜きがあるため外形の上限だけを確認)" };
+                // 丸めやくり抜きで外形が小さくなるのは正しい (円錐の縁など)。依頼の寸法は加工前の形で確かめ、加工後は大きくならないことを見る
+                let fits = (0..3).all(|i| (r.size[i] - part.size[i]).abs() <= tol && r.outer[i] <= part.size[i] + tol);
                 checks.push(Check::new(
                     id,
                     &title,
                     place && fits,
-                    format!("依頼 {:?} m / 実測 {:?} m / 位置の差 {moved:.6} m{how}", part.size, r.size),
+                    format!("依頼 {:?} m / 加工前 {:?} m / 加工後の外形 {:?} m / 位置の差 {moved:.6} m", part.size, r.size, r.outer),
                 ));
             }
             if !p.edits.is_empty() {

@@ -3,6 +3,7 @@ name = "kai-testkit"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 description = "Blender の代わりをする偽のエンジンと、ジョブ・MCP の結合テスト。配布しない"
 
 [[bin]]

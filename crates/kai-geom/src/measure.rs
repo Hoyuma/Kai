@@ -90,6 +90,9 @@ pub fn measure(model: &Model) -> Measurement {
     };
     out.size = out.bounds.map(|b| b.size()).unwrap_or_default();
     let mut volume = 0.0f64;
+    // 材質ごとに部品が分かれていても、同じ位置の頂点はつながっているとみなす
+    let mut welded = std::collections::HashMap::new();
+    let mut edges: Vec<(u32, u32)> = Vec::new();
     for part in &model.parts {
         let m = &part.mesh;
         out.vertices += m.positions.len();
@@ -99,8 +102,8 @@ pub fn measure(model: &Model) -> Measurement {
         if !out.materials.contains(&part.material) {
             out.materials.push(part.material.clone());
         }
-        let ids = weld(m);
-        let mut edges: Vec<(u32, u32)> = Vec::with_capacity(m.indices.len());
+        let ids = weld(m, &mut welded);
+        edges.reserve(m.indices.len());
         for t in m.indices.as_chunks::<3>().0 {
             let idx = [t[0] as usize, t[1] as usize, t[2] as usize];
             if idx.iter().any(|i| *i >= m.positions.len()) {
@@ -124,9 +127,9 @@ pub fn measure(model: &Model) -> Measurement {
                 edges.push((p.min(q), p.max(q)));
             }
         }
-        edges.sort_unstable();
-        out.open_edges += edges.chunk_by(|a, b| a == b).filter(|g| g.len() % 2 != 0).count();
     }
+    edges.sort_unstable();
+    out.open_edges = edges.chunk_by(|a, b| a == b).filter(|g| g.len() % 2 != 0).count();
     if out.triangles > 0 && out.open_edges == 0 && out.invalid_indices == 0 && out.non_finite_vertices == 0 {
         out.volume = Some(volume);
     }
@@ -134,8 +137,8 @@ pub fn measure(model: &Model) -> Measurement {
 }
 
 /// 同じ座標の頂点に同じ番号を振る (UV や法線で割れた頂点を位相としてつなぐ)。
-fn weld(m: &Mesh) -> Vec<u32> {
-    let mut map = std::collections::HashMap::with_capacity(m.positions.len());
+fn weld(m: &Mesh, map: &mut std::collections::HashMap<[u32; 3], u32>) -> Vec<u32> {
+    map.reserve(m.positions.len());
     m.positions
         .iter()
         .map(|p| {

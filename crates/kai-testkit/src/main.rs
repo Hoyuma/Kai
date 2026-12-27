@@ -74,7 +74,11 @@ fn main() {
     }
     let measured =
         if part["name"] == "no-measure" { Value::Null } else { json!({"size": r.size, "triangles": r.triangles, "area": r.area}) };
-    let parts = if part.is_null() { json!([]) } else { json!([{"requested": part["name"], "size": size, "location": part["location"]}]) };
+    let parts = if part.is_null() {
+        json!([])
+    } else {
+        json!([{"requested": part["name"], "size": size, "outer": size, "location": part["location"]}])
+    };
     let _ = asked;
     fs::write("report.json", json!({"ok": true, "measured": measured, "parts": parts, "warnings": []}).to_string()).unwrap();
 }

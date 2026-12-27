@@ -131,6 +131,8 @@ pub struct Renderer {
     targets: Option<Targets>,
     models: HashMap<String, GpuModel>,
     frame: u64,
+    /// 形状に使ってよい GPU メモリ (バイト)
+    pub budget: u64,
     pub stats: Stats,
 }
 
@@ -293,8 +295,21 @@ impl Renderer {
             targets: None,
             models: HashMap::new(),
             frame: 0,
+            budget: GEOMETRY_BUDGET,
             stats: Stats::default(),
         }
+    }
+
+    /// `need` バイトを確保できるよう、しばらく描いていない形状から順に下ろす。
+    fn reserve(&mut self, need: u64) -> Result<(), String> {
+        while self.bytes() + need > self.budget {
+            let old = self.models.iter().filter(|(_, m)| m.used + 1 < self.frame).min_by_key(|(_, m)| m.used).map(|(k, _)| k.clone());
+            match old {
+                Some(k) => self.models.remove(&k),
+                None => return Err(format!("GPU メモリの上限 ({} MiB) を超えるため表示できません", self.budget >> 20)),
+            };
+        }
+        Ok(())
     }
 
     /// 形状を GPU へ送る。予算や装置の上限を超えるなら、送らずに理由を返す。
@@ -303,14 +318,7 @@ impl Renderer {
             return Ok(());
         }
         let need: u64 = model.parts.iter().map(|p| (p.mesh.positions.len() * size_of::<Vertex>() + p.mesh.indices.len() * 4) as u64).sum();
-        // しばらく描いていない形状から順に下ろす
-        while self.bytes() + need > GEOMETRY_BUDGET {
-            let old = self.models.iter().filter(|(_, m)| m.used + 1 < self.frame).min_by_key(|(_, m)| m.used).map(|(k, _)| k.clone());
-            match old {
-                Some(k) => self.models.remove(&k),
-                None => return Err(format!("GPU メモリの上限 ({} GiB) を超えるため表示できません", GEOMETRY_BUDGET >> 30)),
-            };
-        }
+        self.reserve(need)?;
         let limit = self.device.limits().max_buffer_size;
         let mut parts = Vec::with_capacity(model.parts.len());
         for p in &model.parts {
@@ -342,11 +350,13 @@ impl Renderer {
         self.models.values().map(|m| m.bytes).sum()
     }
 
-    fn ensure_edges(&mut self, key: &str, model: &Model) {
-        let Some(g) = self.models.get(key) else { return };
+    fn ensure_edges(&mut self, key: &str, model: &Model) -> Result<(), String> {
+        let Some(g) = self.models.get(key) else { return Ok(()) };
         if g.parts.iter().all(|p| p.edges.is_some()) {
-            return;
+            return Ok(());
         }
+        // 辺は多くても三角形 1 枚につき 3 本。確保する前に、多めの見積もりで予算を確かめる
+        self.reserve(model.parts.iter().map(|p| (p.mesh.indices.len() * size_of::<[u32; 2]>()) as u64).sum())?;
         let made: Vec<_> = model
             .parts
             .iter()
@@ -371,6 +381,7 @@ impl Renderer {
             p.edges = Some((b, n));
             g.bytes += bytes;
         }
+        Ok(())
     }
 
     /// 画面へ貼るためのテクスチャ。大きさが変わったときだけ作り直し、true を返す。
@@ -416,10 +427,13 @@ impl Renderer {
         for it in &scene.items {
             match self.upload(it.key, it.model) {
                 Ok(()) => {
-                    if scene.wireframe || it.ghost {
-                        self.ensure_edges(it.key, it.model);
-                    }
+                    // 先に「使用中」にして、辺の分を空けるときに自分自身が下ろされないようにする
                     self.models.get_mut(it.key).expect("uploaded").used = self.frame;
+                    if (scene.wireframe || it.ghost)
+                        && let Err(e) = self.ensure_edges(it.key, it.model)
+                    {
+                        problems.push(e);
+                    }
                     items.push(it);
                 }
                 Err(e) => problems.push(e),

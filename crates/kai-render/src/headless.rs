@@ -34,6 +34,14 @@ impl Headless {
         Ok(g.as_ref().expect("set").2.clone())
     }
 
+    /// 画面なしのレンダラーを直接使う (計測とテスト用)。
+    pub fn renderer(&self) -> Result<Renderer> {
+        self.adapter()?;
+        let g = self.0.lock().unwrap();
+        let (device, queue, _) = g.as_ref().expect("set");
+        Ok(Renderer::new(device.clone(), queue.clone()))
+    }
+
     /// 同じ形状を `instances` 個並べて描き、GPU が終わるまでの 1 枚ごとの時間 (ms) を返す。
     pub fn benchmark(
         &self,
