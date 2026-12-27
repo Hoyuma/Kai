@@ -50,6 +50,8 @@ pub struct Open {
     pub compare: Option<(String, String, Compare)>,
     pub time: f32,
     pub playing: bool,
+    /// 入力途中のものを捨てる残りフレーム数。捨てた入力欄が、最後に古い値を確定するのを防ぐ
+    pub discard: u8,
 }
 
 pub struct Note {
@@ -143,6 +145,7 @@ impl App {
                     compare: None,
                     time: 0.0,
                     playing: false,
+                    discard: 0,
                 });
             }
             Err(e) => self.say(e.message, BAD),
@@ -195,6 +198,34 @@ impl App {
                     if s.project.generation >= open.snap.project.generation {
                         if s.project.generation > open.snap.project.generation && s.state.origin != "ui" {
                             notes.push((format!("{}: {}", origin_name(&s.state.origin), s.state.label), ACCENT));
+                        }
+                        // 触っている最中のモデルが先に変えられたら、古い値を元にした入力は確定させない (INV-003)
+                        let touched: Vec<&String> = [
+                            open.draft.as_ref().map(|d| &d.0),
+                            open.draft_name.as_ref().map(|d| &d.0),
+                            open.draft_material.as_ref().map(|d| &d.0),
+                            open.selected.as_ref(),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .collect();
+                        let find = |s: &Snapshot, id: &str| s.state.nodes.iter().find(|n| n.id == id).cloned();
+                        let editing = open.draft.is_some()
+                            || open.draft_name.is_some()
+                            || open.draft_material.is_some()
+                            || ctx.egui_wants_keyboard_input();
+                        if editing && touched.iter().any(|id| find(&open.snap, id) != find(&s, id)) {
+                            open.draft = None;
+                            open.draft_name = None;
+                            open.draft_material = None;
+                            open.discard = 3;
+                            self.view.release();
+                            ctx.memory_mut(|m| {
+                                if let Some(id) = m.focused() {
+                                    m.surrender_focus(id);
+                                }
+                            });
+                            notes.push(("編集中のモデルがほかで変更されたため、入力を取り消して最新の状態を表示しました".into(), WARN));
                         }
                         open.snap = *s;
                     }
@@ -321,6 +352,9 @@ impl eframe::App for App {
                 o.time %= d;
             }
             ctx.request_repaint();
+        }
+        if let Some(o) = &mut self.open {
+            o.discard = o.discard.saturating_sub(1);
         }
         self.panels(ui);
         self.viewport(ui, frame);

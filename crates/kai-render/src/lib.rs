@@ -89,6 +89,13 @@ pub struct Item<'a> {
     pub bounds: Option<Bounds>,
 }
 
+impl Item<'_> {
+    /// 親からの分も含めて、鏡像になっているか。
+    fn mirrored(&self) -> bool {
+        self.world.determinant() < 0.0
+    }
+}
+
 pub struct Scene<'a> {
     pub items: Vec<Item<'a>>,
     pub camera: Camera,
@@ -106,8 +113,9 @@ pub struct Stats {
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    solid: wgpu::RenderPipeline,
-    double: wgpu::RenderPipeline,
+    /// [ふつう, 鏡像]。鏡像の変換では面の表裏が入れ替わる
+    solid: [wgpu::RenderPipeline; 2],
+    double: [wgpu::RenderPipeline; 2],
     wire: wgpu::RenderPipeline,
     line: wgpu::RenderPipeline,
     floor: wgpu::RenderPipeline,
@@ -209,7 +217,7 @@ impl Renderer {
         let (main_pl, shadow_pl) = (pl(&global_layout), pl(&shadow_layout));
         let mesh_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
         let line_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4];
-        let make = |vs: &str, fs: Option<&str>, topology, cull, line: bool, write: bool, blend: bool| {
+        let build = |front_face, vs: &str, fs: Option<&str>, topology, cull, line: bool, write: bool, blend: bool| {
             let (stride, attributes): (usize, &[wgpu::VertexAttribute]) =
                 if line { (size_of::<LineVertex>(), &line_attrs) } else { (size_of::<Vertex>(), &mesh_attrs) };
             let targets = [Some(wgpu::ColorTargetState {
@@ -230,7 +238,7 @@ impl Renderer {
                         attributes,
                     })],
                 },
-                primitive: wgpu::PrimitiveState { topology, cull_mode: cull, ..Default::default() },
+                primitive: wgpu::PrimitiveState { topology, front_face, cull_mode: cull, ..Default::default() },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DEPTH,
                     depth_write_enabled: Some(write),
@@ -250,8 +258,14 @@ impl Renderer {
             })
         };
         use wgpu::PrimitiveTopology::{LineList, TriangleList};
-        let solid = make("vs_mesh", Some("fs_mesh"), TriangleList, Some(wgpu::Face::Back), false, true, false);
-        let double = make("vs_mesh", Some("fs_mesh"), TriangleList, None, false, true, false);
+        let make =
+            |vs: &str, fs, topology, cull, line, write, blend| build(wgpu::FrontFace::Ccw, vs, fs, topology, cull, line, write, blend);
+        let both = |cull| {
+            [wgpu::FrontFace::Ccw, wgpu::FrontFace::Cw]
+                .map(|f| build(f, "vs_mesh", Some("fs_mesh"), TriangleList, cull, false, true, false))
+        };
+        let solid = both(Some(wgpu::Face::Back));
+        let double = both(None);
         let wire = make("vs_wire", Some("fs_wire"), LineList, None, false, true, true);
         let line = make("vs_line", Some("fs_line"), LineList, None, true, false, true);
         let floor = make("vs_line", Some("fs_floor"), TriangleList, None, true, false, true);
@@ -543,10 +557,12 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.global_bind, &[]);
             if !scene.wireframe {
-                pass.set_pipeline(&self.solid);
-                self.draw(&mut pass, &items, 0, |it, m| !it.ghost && !m.double_sided, None);
-                pass.set_pipeline(&self.double);
-                self.draw(&mut pass, &items, 0, |it, m| !it.ghost && m.double_sided, None);
+                for (k, mirrored) in [false, true].into_iter().enumerate() {
+                    pass.set_pipeline(&self.solid[k]);
+                    self.draw(&mut pass, &items, 0, |it, m| !it.ghost && !m.double_sided && it.mirrored() == mirrored, None);
+                    pass.set_pipeline(&self.double[k]);
+                    self.draw(&mut pass, &items, 0, |it, m| !it.ghost && m.double_sided && it.mirrored() == mirrored, None);
+                }
             }
             pass.set_bind_group(1, &self.objects.1, &[0]);
             pass.set_vertex_buffer(0, self.lines.0.slice(..));
