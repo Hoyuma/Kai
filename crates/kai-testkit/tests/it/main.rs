@@ -1,4 +1,5 @@
 mod jobs;
+mod solid;
 mod storage;
 mod tools;
 
@@ -16,7 +17,11 @@ pub struct Bench {
 pub fn bench() -> Bench {
     let dir = tempfile::tempdir().unwrap();
     let fake = Install { exe: PathBuf::from(env!("CARGO_BIN_EXE_kai-fake-blender")), version: "5.3.1".into() };
-    let kai = Kai::new(dir.path().join("ws"), "cli").with_blender(Ok(fake)).with_heavy_lock(dir.path().join("heavy.lock"));
+    let cad = Install { exe: fake.exe.clone(), version: "0.75.0".into() };
+    let kai = Kai::new(dir.path().join("ws"), "cli")
+        .with_blender(Ok(fake))
+        .with_solidcraft(Ok(cad))
+        .with_heavy_lock(dir.path().join("heavy.lock"));
     let store = kai.create_project("試作").unwrap();
     Bench { dir, kai, store }
 }

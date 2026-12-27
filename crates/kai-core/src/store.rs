@@ -51,6 +51,7 @@ pub struct RevisionDraft {
     /// (役割, 保存名, 中身の元)
     pub files: Vec<(FileRole, String, PathBuf)>,
     pub measurement: kai_geom::Measurement,
+    pub solid: Option<SolidMeasurement>,
     pub checks: Vec<kai_geom::Check>,
     pub warnings: Vec<String>,
 }
@@ -389,6 +390,7 @@ impl Tx<'_> {
                 files,
                 status: kai_geom::overall(&d.checks),
                 measurement: d.measurement.clone(),
+                solid: d.solid.clone(),
                 checks: d.checks.clone(),
                 warnings: d.warnings.clone(),
             };

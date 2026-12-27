@@ -102,6 +102,10 @@
         {
           "file": "crates/kai-testkit/tests/it/storage.rs",
           "test": "parallel_writers_lose_nothing"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/solid.rs",
+          "test": "the_same_request_id_on_another_engine_is_another_job"
         }
       ]
     },
@@ -135,6 +139,15 @@
         {
           "file": "crates/kai-geom/tests/it/glb.rs",
           "test": "ignored_features_are_reported"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/solid.rs",
+          "test": "solids_keep_the_original_the_step_and_exact_values"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/e2e.rs",
+          "test": "e2e_the_same_parts_agree_in_both_engines",
+          "layer": "e2e"
         }
       ]
     },
@@ -183,6 +196,10 @@
         {
           "file": "crates/kai-testkit/tests/it/jobs.rs",
           "test": "everything_but_blender_works_without_blender"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/solid.rs",
+          "test": "a_missing_or_failing_cad_leaves_the_project_usable"
         }
       ]
     },
@@ -226,6 +243,19 @@
         {
           "file": "crates/kai-testkit/tests/it/storage.rs",
           "test": "cad_originals_and_solids_are_kept_beside_the_mesh"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/solid.rs",
+          "test": "solids_keep_the_original_the_step_and_exact_values"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/solid.rs",
+          "test": "a_solid_that_differs_from_the_request_or_the_mesh_fails_verification"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/e2e.rs",
+          "test": "e2e_the_same_parts_agree_in_both_engines",
+          "layer": "e2e"
         }
       ]
     },
@@ -303,6 +333,10 @@
         {
           "file": "crates/kai-testkit/tests/it/tools.rs",
           "test": "no_tool_accepts_code_or_commands"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/solid.rs",
+          "test": "only_known_commands_are_sent_and_impossible_parts_are_refused"
         }
       ]
     },

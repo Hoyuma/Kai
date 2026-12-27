@@ -305,13 +305,31 @@ pub fn all() -> Vec<Tool> {
                 &["project"],
                 with(
                     with(project(), with(request(), wait())),
-                    json!({"name": s("新しいモデルの名前"), "asset_id": s("修正版を作るモデルの ID"), "parts": {"type": "array", "maxItems": 500, "items": part}, "edits": {"type": "array", "maxItems": 500, "items": edit}, "note": s("変更の説明"), "prompt": s("人の依頼文。履歴に残る")}),
+                    json!({"name": s("新しいモデルの名前"), "asset_id": s("修正版を作るモデルの ID"), "parts": {"type": "array", "maxItems": 500, "items": part.clone()}, "edits": {"type": "array", "maxItems": 500, "items": edit}, "note": s("変更の説明"), "prompt": s("人の依頼文。履歴に残る")}),
                 ),
             ),
             |k, mut v| {
                 let (wait, request_id) = take_job(&mut v)?;
                 let store = take_project(k, &mut v)?;
                 let j = k.generate(&store, args(v)?, JobOptions { request_id, retry_of: None })?;
+                Ok(json!(k.wait_job(&store, &j.id, wait)?).into())
+            },
+        ),
+        t(
+            "solidcraft_generate",
+            false,
+            "SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッドを作り、原本 (.sc)・STEP・表示用 GLB を界に登録するジョブ。寸法精度の要る機械部品や、同じ形を Blender と比べたいときに使う。楕円の球・円柱と、球・ドーナツの角の丸めは作れない。segments は使わない。asset_id を渡すと、そのモデルの新しいリビジョンになる",
+            obj(
+                &["project", "parts"],
+                with(
+                    with(project(), with(request(), wait())),
+                    json!({"name": s("新しいモデルの名前"), "asset_id": s("修正版を作るモデルの ID"), "parts": {"type": "array", "minItems": 1, "maxItems": 500, "items": part}, "note": s("変更の説明"), "prompt": s("人の依頼文。履歴に残る")}),
+                ),
+            ),
+            |k, mut v| {
+                let (wait, request_id) = take_job(&mut v)?;
+                let store = take_project(k, &mut v)?;
+                let j = k.generate_solid(&store, args(v)?, JobOptions { request_id, retry_of: None })?;
                 Ok(json!(k.wait_job(&store, &j.id, wait)?).into())
             },
         ),

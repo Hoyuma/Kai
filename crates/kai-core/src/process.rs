@@ -109,6 +109,33 @@ pub fn run(spec: Spec, mut on_line: impl FnMut(&str), mut cancelled: impl FnMut(
     Ok(outcome)
 }
 
+/// `--version` の出力から、`prefix` に続く版を読む。
+pub fn first_line_version(exe: &Path, prefix: &str) -> Result<Option<String>> {
+    let dir = std::env::temp_dir().join(format!("kai-probe-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir(&dir)?;
+    let mut version = None;
+    let run = run(
+        Spec {
+            exe,
+            args: vec!["--version".into()],
+            cwd: &dir,
+            env: vec![],
+            log: dir.join("log.txt"),
+            timeout: Duration::from_secs(20),
+            memory_limit: 4 * 1024 * 1024 * 1024,
+        },
+        |l| {
+            if version.is_none() {
+                version = l.strip_prefix(prefix).map(|v| v.split(' ').next().unwrap_or(v).to_string());
+            }
+        },
+        || false,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    run?;
+    Ok(version)
+}
+
 /// GUI のアプリを開いて、管理せずに手放す。
 pub fn open_gui(exe: &Path, args: &[String], cwd: &Path) -> Result<()> {
     Command::new(exe)

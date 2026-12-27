@@ -85,7 +85,10 @@ impl Store {
         job.payload_sha256 = sha256(job.params.to_string().as_bytes());
         // request_id から ID を決めるので、同時に届いてもフォルダの作成が 1 度しか成功しない
         job.id = match &job.request_id {
-            Some(r) => format!("job_{}", &sha256(format!("{}:{r}", job.kind).as_bytes())[..32]),
+            Some(r) => {
+                let engine = if job.engine == "blender" { String::new() } else { format!("{}:", job.engine) };
+                format!("job_{}", &sha256(format!("{engine}{}:{r}", job.kind).as_bytes())[..32])
+            }
             None => new_id("job"),
         };
         let dir = self.job_dir(&job.id)?;

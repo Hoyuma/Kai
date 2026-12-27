@@ -3,6 +3,7 @@
 use crate::blender::{self, EditSpec, Install, PartSpec, Report};
 use crate::job::{Job, JobStatus, Owner};
 use crate::model::*;
+use crate::solidcraft;
 use crate::store::{Edit, RevisionDraft, Store, build_recipe, lock_file, new_id};
 use crate::{KaiError, Result, paths, process, time};
 use glam::Mat4;
@@ -20,6 +21,9 @@ use std::time::Duration;
 const GENERATE_TIMEOUT: Duration = Duration::from_secs(300);
 const RENDER_TIMEOUT: Duration = Duration::from_secs(900);
 const MODEL_CACHE: usize = 32;
+
+/// 見つけた外部エンジン
+type Slot = Arc<Mutex<Option<Result<Install>>>>;
 
 /// 読み込み済みの形状。古いものから捨てる
 type ModelCache = Vec<(String, Arc<Model>)>;
@@ -51,7 +55,8 @@ pub struct Kai {
     /// ui / mcp / cli
     pub origin: &'static str,
     renderer: Option<Arc<dyn PreviewRenderer>>,
-    blender: Arc<Mutex<Option<Result<Install>>>>,
+    blender: Slot,
+    solidcraft: Slot,
     heavy_lock: PathBuf,
     models: Arc<Mutex<ModelCache>>,
     threads: Arc<Mutex<Vec<JoinHandle<()>>>>,
@@ -198,6 +203,7 @@ struct Incoming {
     recipe: Option<Recipe>,
     files: Vec<(FileRole, String, PathBuf)>,
     model: Model,
+    solid: Option<SolidMeasurement>,
     checks: Vec<Check>,
     warnings: Vec<String>,
     transform: Transform,
@@ -217,6 +223,7 @@ impl Kai {
             origin,
             renderer: None,
             blender: Arc::default(),
+            solidcraft: Arc::default(),
             heavy_lock: std::env::temp_dir().join("kai-heavy-job.lock"),
             models: Arc::default(),
             threads: Arc::default(),
@@ -241,11 +248,25 @@ impl Kai {
         self
     }
 
+    /// 使う SolidCraft を固定する (テスト用)。
+    pub fn with_solidcraft(self, b: Result<Install>) -> Self {
+        *self.solidcraft.lock().unwrap() = Some(b);
+        self
+    }
+
     pub fn blender(&self) -> Result<Install> {
-        let mut b = self.blender.lock().unwrap();
+        Self::find(&self.blender, blender::detect)
+    }
+
+    pub fn solidcraft(&self) -> Result<Install> {
+        Self::find(&self.solidcraft, solidcraft::detect)
+    }
+
+    fn find(slot: &Slot, detect: fn() -> Result<Install>) -> Result<Install> {
+        let mut b = slot.lock().unwrap();
         // 見つからなかった結果は覚えない。あとから導入しても再起動なしで使える
         if !matches!(*b, Some(Ok(_))) && !matches!(&*b, Some(Err(e)) if e.code == "disabled") {
-            *b = Some(blender::detect());
+            *b = Some(detect());
         }
         b.clone().expect("set")
     }
@@ -365,6 +386,7 @@ impl Kai {
             recipe: inc.recipe,
             files: inc.files,
             measurement,
+            solid: inc.solid,
             checks,
             warnings,
         })?;
@@ -760,6 +782,7 @@ impl Kai {
                         recipe: None,
                         files,
                         model,
+                        solid: None,
                         checks,
                         warnings: vec![],
                         transform: Transform::default(),
@@ -771,6 +794,7 @@ impl Kai {
             }
             Some("blend") => Ok(Imported::Job(Box::new(self.start_job(
                 store,
+                "blender",
                 "import",
                 serde_json::to_value(&p).expect("json"),
                 p.asset_id.clone(),
@@ -804,7 +828,7 @@ impl Kai {
             }
             _ => {}
         }
-        self.start_job(store, "generate", serde_json::to_value(&p).expect("json"), p.asset_id.clone(), opt)
+        self.start_job(store, "blender", "generate", serde_json::to_value(&p).expect("json"), p.asset_id.clone(), opt)
     }
 
     pub fn render(&self, store: &Store, p: RenderParams, opt: JobOptions) -> Result<Job> {
@@ -817,7 +841,21 @@ impl Kai {
             return Err(KaiError::invalid("画像は 64〜4096 px、サンプルは 1〜1024、見下ろす角度は ±89 度以内で指定してください"));
         }
         store.revision(&p.revision_id)?;
-        self.start_job(store, "render", serde_json::to_value(&p).expect("json"), None, opt)
+        self.start_job(store, "blender", "render", serde_json::to_value(&p).expect("json"), None, opt)
+    }
+
+    /// Blender と同じ部品の指定を、SolidCraft で厳密なソリッドとして作る。
+    pub fn generate_solid(&self, store: &Store, p: GenerateParams, opt: JobOptions) -> Result<Job> {
+        if p.parts.is_empty() || !p.edits.is_empty() {
+            return Err(KaiError::invalid("SolidCraft では parts を指定してください。部品の修正 (edits) には未対応です"));
+        }
+        if p.asset_id.is_none() && p.name.as_deref().is_none_or(|n| n.trim().is_empty() || n.chars().count() > 80) {
+            return Err(KaiError::invalid("新しいモデルには 80 文字以内の name が必要です"));
+        }
+        blender::check_parts(&p.parts, &[])?;
+        // できない指定は、ジョブを作る前に断る
+        solidcraft::plan(&p.parts)?;
+        self.start_job(store, "solidcraft", "generate", serde_json::to_value(&p).expect("json"), p.asset_id.clone(), opt)
     }
 
     /// 終わったジョブを同じ内容でもう一度。元の記録は残る。
@@ -830,17 +868,17 @@ impl Kai {
             return Err(KaiError::invalid("成功したジョブは再試行できません"));
         }
         let asset = old.params["asset_id"].as_str().map(String::from);
-        self.start_job(store, &old.kind, old.params, asset, JobOptions { request_id, retry_of: Some(id.into()) })
+        self.start_job(store, &old.engine, &old.kind, old.params, asset, JobOptions { request_id, retry_of: Some(id.into()) })
     }
 
-    fn start_job(&self, store: &Store, kind: &str, params: Value, asset: Option<String>, opt: JobOptions) -> Result<Job> {
+    fn start_job(&self, store: &Store, engine: &str, kind: &str, params: Value, asset: Option<String>, opt: JobOptions) -> Result<Job> {
         let base_revision = asset.map(|id| Ok::<_, KaiError>(find_asset(&store.load()?.state, &id)?.current.clone())).transpose()?;
         // 記録を作る前に、エンジンが無いことをはっきり返す。界の作品には何も起きない (INV-007)
-        let install = self.blender()?;
+        let install = if engine == "solidcraft" { self.solidcraft()? } else { self.blender()? };
         let (job, owner) = store.create_job(Job {
             id: String::new(),
             kind: kind.into(),
-            engine: "blender".into(),
+            engine: engine.into(),
             engine_version: Some(install.version.clone()),
             origin: self.origin.into(),
             status: JobStatus::Queued,
@@ -883,9 +921,12 @@ impl Kai {
             }
         };
         owner.set(JobStatus::Running)?;
-        owner.progress(Some(0.02), "Blender を起動しています");
         let dir = owner.dir()?;
         let job = owner.job.clone();
+        if job.engine == "solidcraft" {
+            return self.run_solidcraft(store, install, owner, &job, &dir);
+        }
+        owner.progress(Some(0.02), "Blender を起動しています");
         let (request, timeout) = match job.kind.as_str() {
             "generate" => {
                 let p: GenerateParams = from_params(&job.params)?;
@@ -940,11 +981,62 @@ impl Kai {
         for f in ["base.blend", "source.blend", "display.glb"] {
             let _ = std::fs::remove_file(dir.join(f));
         }
+        Self::job_result(store, owner, made)
+    }
+
+    fn job_result(store: &Store, owner: &mut Owner, made: Created) -> Result<Value> {
         owner.job.warnings = store.revision(&made.revision_id)?.warnings;
         let rev = store.revision(&made.revision_id)?;
         Ok(json!({"asset_id": made.asset_id, "revision_id": made.revision_id, "node_id": made.node_id, "generation": made.generation,
-            "activated": made.activated, "measurement": rev.measurement, "checks": rev.checks, "verification": rev.status,
+            "activated": made.activated, "measurement": rev.measurement, "solid": rev.solid, "checks": rev.checks, "verification": rev.status,
             "files": rev.files.iter().map(|f| json!({"role": f.role, "path": format!("revisions/{}/{}", rev.id, f.name), "bytes": f.bytes, "sha256": f.sha256})).collect::<Vec<_>>()}))
+    }
+
+    /// 界の部品の指定を SolidCraft で作り、原本・STEP・GLB をまとめて登録する。
+    fn run_solidcraft(&self, store: &Store, install: &Install, owner: &mut Owner, job: &Job, dir: &Path) -> Result<Value> {
+        let p: GenerateParams = from_params(&job.params)?;
+        let plan = solidcraft::plan(&p.parts)?;
+        owner.progress(Some(0.1), "SolidCraft でソリッドを作っています");
+        let (cancel, stop) = (dir.join("cancel"), self.stopping.clone());
+        let results = solidcraft::run(install, dir, &plan, GENERATE_TIMEOUT, || cancel.exists() || stop.load(Ordering::Relaxed))?;
+        owner.progress(Some(0.9), "検証して登録しています");
+        let model =
+            glb::read(&std::fs::read(dir.join("display.glb")).map_err(|_| KaiError::new("engine_failed", "表示用の GLB がありません"))?)?;
+        let (solid, checks) = solidcraft::verify(&plan, &p.parts, &results, &measure(&model));
+        let files = [(FileRole::Source, "source.sc"), (FileRole::Solid, "solid.step"), (FileRole::Display, "display.glb")];
+        let made = self.register(
+            store,
+            &Edit {
+                origin: job.origin.clone(),
+                label: format!("SolidCraft: {}", p.name.as_deref().unwrap_or("修正版")),
+                ..Default::default()
+            },
+            Incoming {
+                asset_id: p.asset_id,
+                base_revision: job.base_revision.clone(),
+                name: p.name.unwrap_or_else(|| "モデル".into()),
+                note: p.note.unwrap_or_else(|| "SolidCraft で生成".into()),
+                provenance: Provenance {
+                    engine: "solidcraft".into(),
+                    engine_version: install.version.clone(),
+                    prompt: p.prompt,
+                    params: job.params.clone(),
+                    job_id: Some(job.id.clone()),
+                    original_name: None,
+                },
+                recipe: None,
+                files: files.iter().map(|(r, f)| (*r, f.to_string(), dir.join(f))).collect(),
+                model,
+                solid,
+                checks,
+                warnings: solidcraft::losses(&p.parts, &install.version),
+                transform: Transform::default(),
+            },
+        )?;
+        for (_, f) in files {
+            let _ = std::fs::remove_file(dir.join(f));
+        }
+        Self::job_result(store, owner, made)
     }
 
     fn register_blender(&self, store: &Store, job: &Job, dir: &Path, install: &Install, report: Report) -> Result<Created> {
@@ -1035,6 +1127,7 @@ impl Kai {
                     (FileRole::Display, "display.glb".into(), display),
                 ],
                 model,
+                solid: None,
                 checks,
                 warnings: report.warnings,
                 transform: Transform::default(),
@@ -1077,6 +1170,14 @@ impl Kai {
     }
 
     pub fn engines(&self) -> Value {
+        let cad = match self.solidcraft() {
+            Ok(i) => {
+                json!({"id": "solidcraft", "name": "SolidCraft", "status": "available", "version": i.version, "capabilities": solidcraft::capabilities()})
+            }
+            Err(e) => {
+                json!({"id": "solidcraft", "name": "SolidCraft", "status": "unavailable", "reason": e.message, "capabilities": solidcraft::capabilities()})
+            }
+        };
         let blender = match self.blender() {
             Ok(i) => {
                 json!({"id": "blender", "name": "Blender", "status": "available", "version": i.version, "capabilities": blender::capabilities()})
@@ -1089,7 +1190,7 @@ impl Kai {
             {"id": "kai", "name": "界", "status": "available", "version": env!("CARGO_PKG_VERSION"),
              "capabilities": {"primitives": ["box", "sphere", "cylinder", "plane"], "measure": true, "validate": true, "import": ["glb"], "export": ["glb"], "preview": self.renderer.is_some(), "keyframes": true}},
             blender,
-            {"id": "solidcraft", "name": "SolidCraft", "status": "not_implemented", "reason": "ADR 0008 の技術検証の段階です。書き出した GLB は、原本と STEP を添えて asset_import で取り込めます", "capabilities": {}},
+            cad,
             {"id": "unreal", "name": "Unreal Engine", "status": "not_implemented", "reason": "ADR 0007 の計画の段階です", "capabilities": {}},
         ])
     }
@@ -1141,6 +1242,7 @@ fn recipe_incoming(
         recipe: Some(recipe),
         files: vec![],
         model,
+        solid: None,
         warnings: vec![],
         transform,
     })
@@ -1154,7 +1256,7 @@ pub fn rev_summary(r: &Revision) -> Value {
     json!({"revision_id": r.id, "asset_id": r.asset_id, "number": r.number, "parent": r.parent, "created_at": r.created_at, "note": r.note,
         "engine": r.provenance.engine, "engine_version": r.provenance.engine_version, "prompt": r.provenance.prompt, "job_id": r.provenance.job_id,
         "size_m": r.measurement.size, "triangles": r.measurement.triangles, "vertices": r.measurement.vertices, "area_m2": r.measurement.area,
-        "volume_m3": r.measurement.volume, "materials": r.measurement.materials, "verification": r.status, "warnings": r.warnings,
+        "volume_m3": r.measurement.volume, "solid": r.solid, "materials": r.measurement.materials, "verification": r.status, "warnings": r.warnings,
         "files": r.files.iter().map(|f| json!({"role": f.role, "name": f.name})).collect::<Vec<_>>()})
 }
 

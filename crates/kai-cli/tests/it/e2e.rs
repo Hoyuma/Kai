@@ -151,3 +151,46 @@ fn e2e_gpu_draws_the_right_shape_and_colour() {
     let filled = wire.chunks(4).filter(|p| p[0] > 90 && p[1] < 80).count();
     assert!(filled < n / 20, "ワイヤー表示で面が描かれています");
 }
+
+// Integrity: INV-005, INV-008
+#[test]
+#[ignore = "e2e: 実物の Blender と SolidCraft が要る"]
+fn e2e_the_same_parts_agree_in_both_engines() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Client::start(d.path());
+    c.ok("project_create", json!({"project": "e2e"}));
+    // 軸や符号の取り違えが必ず寸法と位置に出る、左右非対称の組み合わせ
+    let parts = json!([
+        {"name": "台", "shape": "box", "size": [2.0, 0.5, 1.0], "location": [0.3, 0.25, 0.7], "rotation_deg": [0, 25, 0], "bevel": {"width": 0.05, "segments": 8},
+         "material": {"name": "赤", "base_color": [0.7, 0.05, 0.04, 1], "metallic": 0.25, "roughness": 0.4},
+         "cuts": [{"shape": "box", "size": [0.5, 1.0, 0.3], "location": [0.3, 0, -0.1], "rotation_deg": [0, 30, 0]},
+                  {"shape": "cylinder", "size": [0.2, 1.0, 0.2], "location": [-0.6, 0, 0.2], "segments": 128}]},
+        {"name": "軸", "shape": "cylinder", "size": [0.4, 1.6, 0.4], "location": [0, 1.2, -0.3], "rotation_deg": [20, 0, 90], "segments": 128},
+        {"name": "先", "shape": "cone", "size": [0.4, 0.5, 0.4], "location": [1.5, 1.2, 0], "rotation_deg": [0, 0, -90], "segments": 128},
+        {"name": "玉", "shape": "sphere", "size": [0.3, 0.3, 0.3], "location": [-1.5, 0.2, 0.4], "segments": 128},
+        {"name": "輪", "shape": "torus", "size": [0.8, 0.1, 0.8], "location": [0, 2, 1], "rotation_deg": [70, 0, 0], "segments": 128}
+    ]);
+    let mut revs = Vec::new();
+    for tool in ["blender_generate", "solidcraft_generate"] {
+        let j = c.ok(tool, json!({"project": "e2e", "name": tool, "parts": parts, "wait_seconds": 50}));
+        assert_eq!((&j["status"], &j["result"]["verification"]), (&json!("succeeded"), &json!("pass")), "{tool}: {j}");
+        revs.push(j["result"].clone());
+    }
+    let (b, s) = (&revs[0], &revs[1]);
+    for k in ["min", "max"] {
+        for i in 0..3 {
+            let (x, y) = (b["measurement"]["bounds"][k][i].as_f64().unwrap(), s["measurement"]["bounds"][k][i].as_f64().unwrap());
+            assert!((x - y).abs() < 2e-3, "{k}[{i}]: Blender {x} / SolidCraft {y}");
+        }
+    }
+    let (x, y) = (b["measurement"]["volume"].as_f64().unwrap(), s["solid"]["volume"].as_f64().unwrap());
+    assert!((x / y - 1.0).abs() < 2e-3, "体積: Blender {x} / ソリッド {y}");
+    let red = s["measurement"]["materials"].as_array().unwrap().iter().find(|m| m["name"] == "赤").expect("材質の名前");
+    assert!(
+        (red["base_color"][0].as_f64().unwrap() - 0.7).abs() < 0.01 && (red["metallic"].as_f64().unwrap() - 0.25).abs() < 1e-5,
+        "{red}"
+    );
+    let files: Vec<&str> = s["files"].as_array().unwrap().iter().map(|f| f["role"].as_str().unwrap()).collect();
+    assert_eq!(files, ["source", "solid", "display"]);
+    c.ok("asset_export", json!({"project": "e2e", "file": "part.step", "revision_id": s["revision_id"], "role": "solid"}));
+}

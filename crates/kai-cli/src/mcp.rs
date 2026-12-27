@@ -15,6 +15,7 @@ const INSTRUCTIONS: &str = "界は 3D 制作・研究アプリ。単位は m、Y
 まず project_list か project_create、次に scene_inspect で generation と ID を確認する。\
 値を変えるツールには、見た generation を base_generation として渡す。conflict が返ったら、読み直して人の編集を尊重してからやり直す。\
 Blender のジョブは wait_seconds を付けて待つか、job_status で終わるまで確認する。succeeded でも verification が pass でなければ、checks の内容を人に伝える。\
+寸法精度の要る部品は solidcraft_generate、自由な形や材質は blender_generate を使う。\
 既存モデルの修正は asset_id を渡す。元の版は残る。仕上がりは preview_capture で確かめられる。";
 
 pub fn serve(kai: Kai) {
