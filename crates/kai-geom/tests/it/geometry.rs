@@ -144,3 +144,22 @@ fn a_closed_shape_split_by_material_is_still_closed() {
     m.parts.pop();
     assert_eq!((measure(&m).open_edges, measure(&m).volume), (4, None));
 }
+
+#[test]
+fn doubled_or_inconsistent_open_surfaces_are_not_closed() {
+    let cube = Primitive::Box { size: [1.0; 3] }.build().unwrap();
+    // 上の面を抜いた箱を 2 枚重ねると、どの辺も偶数回通るが、閉じてはいない
+    let mut open = cube.clone();
+    open.indices.drain(24..30);
+    let part = |mesh: &Mesh| Part { name: "p".into(), parent: None, object: None, mesh: mesh.clone(), material: Material::default() };
+    let r = measure(&Model { parts: vec![part(&open), part(&open)], warnings: vec![] });
+    assert_eq!((r.open_edges, r.volume), (4, None));
+    // 1 面だけ裏返っていれば、体積は信用できない
+    let mut flipped = cube.clone();
+    flipped.indices.swap(0, 1);
+    flipped.indices.swap(3, 4);
+    assert_eq!(measure(&Model { parts: vec![part(&flipped)], warnings: vec![] }).volume, None);
+    // 閉じた箱が 2 つ接していても、それぞれは閉じている
+    let two = Model { parts: vec![part(&cube), part(&cube.transformed(Mat4::from_translation(Vec3::X)))], warnings: vec![] };
+    assert!((measure(&two).volume.unwrap() - 2.0).abs() < 1e-6);
+}

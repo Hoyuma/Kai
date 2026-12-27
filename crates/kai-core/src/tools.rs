@@ -170,10 +170,13 @@ pub fn all() -> Vec<Tool> {
                 let payload = v.to_string();
                 let a: ReviseArg = args(v)?;
                 let store = k.open_project(&a.project)?;
+                let edit = k.edit_with("寸法・材質を変更", Some(a.base_generation), a.request_id, payload);
+                if let Some(done) = k.replayed(&store, &edit)? {
+                    return created(&store, done);
+                }
                 let snap = store.load()?;
                 let current = store.revision(&find_asset(&snap.state, &a.asset_id)?.current)?;
                 let material = a.material.or(current.recipe.map(|r| r.material)).unwrap_or_default();
-                let edit = k.edit_with("寸法・材質を変更", Some(a.base_generation), a.request_id, payload);
                 let made = k.revise_primitive(
                     &store,
                     &edit,
@@ -201,6 +204,10 @@ pub fn all() -> Vec<Tool> {
                 let payload = v.to_string();
                 let a: NodeArg = args(v)?;
                 let store = k.open_project(&a.project)?;
+                let mut edit = k.edit_with("", Some(a.base_generation), a.request_id, payload);
+                if let Some(g) = k.replayed::<u64>(&store, &edit)? {
+                    return Ok(json!({"generation": g, "scene": k.inspect_scene(&store)?}).into());
+                }
                 let snap = store.load()?;
                 let node = snap.state.nodes.iter().find(|n| n.id == a.node_id).ok_or_else(|| KaiError::not_found("ノードがありません"))?;
                 let moved = a.location.is_some() || a.rotation_deg.is_some() || a.scale.is_some();
@@ -219,7 +226,7 @@ pub fn all() -> Vec<Tool> {
                             .collect()
                     }),
                 };
-                let edit = k.edit_with(&format!("{}を変更", node.name), Some(a.base_generation), a.request_id, payload);
+                edit.label = format!("{}を変更", node.name);
                 let g = k.update_node(&store, &edit, &a.node_id, patch)?;
                 Ok(json!({"generation": g, "scene": k.inspect_scene(&store)?}).into())
             },
