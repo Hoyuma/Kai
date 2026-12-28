@@ -1519,7 +1519,9 @@ impl Kai {
         let s = store.world_version(&p.world_id, p.head.as_ref().ok_or_else(|| KaiError::corrupt("描く版の記録がありません"))?)?;
         let camera = s.camera(p.camera_id.as_deref())?;
         // Cycles の霞は体積の計算になり、同じ条件にできないので、両方で切る
-        let frame = Frame { haze: None, ..self.frame(store, &s, p.time)? };
+        let mut frame = Frame { haze: None, ..self.frame(store, &s, p.time)? };
+        // 遠くの木も、Cycles に渡すのと同じ元の形で描いて比べる
+        frame.batches.iter_mut().for_each(|b| b.far = None);
         let view = camera.view(p.time, s.environment.exposure_ev);
         owner.progress(Some(0.04), "世界を書き出しています");
         let (bytes, mut notes) = self.world_glb(&frame, &[])?;

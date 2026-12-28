@@ -542,3 +542,38 @@ fn many_nodes_are_placed_in_linear_time() {
     nodes[4999].parent = Some("n5".into());
     assert_eq!(world_matrices(&nodes, None).len(), 5000);
 }
+
+/// 渡された世界を覚えるだけの描画。
+#[derive(Default)]
+struct Recorder(std::sync::Mutex<Vec<bool>>);
+impl kai_core::PreviewRenderer for Recorder {
+    fn render(&self, _: &kai_core::PreviewRequest) -> kai_core::Result<Vec<u8>> {
+        unreachable!()
+    }
+    fn shader(&self) -> &'static str {
+        ""
+    }
+    fn render_world(&self, r: &kai_core::world::WorldRequest) -> kai_core::Result<kai_core::world::WorldImage> {
+        self.0.lock().unwrap().push(r.frame.batches.iter().any(|b| b.far.is_some()));
+        let linear = r.linear.then(|| vec![[0.1; 3]; (r.width * r.height) as usize]);
+        Ok(kai_core::world::WorldImage { png: b"\x89PNG fake".to_vec(), linear, stats: json!({}), problems: vec![] })
+    }
+}
+
+// Integrity: INV-008
+#[test]
+fn the_cycles_comparison_draws_the_same_shapes_on_both_sides() {
+    let b = bench();
+    let seen = Arc::new(Recorder::default());
+    let kai = b.kai.clone().with_renderer(seen.clone());
+    let tree =
+        call(&kai, "mesh_create_primitive", json!({"project": "試作", "name": "木", "primitive": {"shape": "conifer", "height": 6}}))
+            .unwrap();
+    let w = new_world(&kai);
+    edit(&kai, &w, 1, json!([{"op": "place", "asset_id": tree["asset_id"]}, {"op": "set_camera", "name": "c", "location": [0, 5, 200], "look_at": [0, 0, 0]}])).unwrap();
+    call(&kai, "world_capture", json!({"project": "試作", "world_id": w})).unwrap();
+    let j = call(&kai, "world_render", json!({"project": "試作", "world_id": w, "width": 512, "height": 256, "wait_seconds": 20})).unwrap();
+    assert_eq!(j["status"], "succeeded", "{j}");
+    // ふだんの絵は遠くの木を粗くしてよいが、比べるときは Cycles に渡したのと同じ形で描く
+    assert_eq!(*seen.0.lock().unwrap(), [true, false]);
+}

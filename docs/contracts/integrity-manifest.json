@@ -482,6 +482,10 @@
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "world_images_are_checked_when_registered_and_when_used"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "the_cycles_comparison_draws_the_same_shapes_on_both_sides"
         }
       ]
     },
