@@ -9,8 +9,10 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// 返事を取りに行く間隔
+/// 返事と依頼を確かめる間隔
 const EVERY: Duration = Duration::from_secs(30);
+/// 依頼を描いている間の間隔。できた絵と取り消しを、早く伝える
+const SOON: Duration = Duration::from_secs(5);
 
 pub enum News {
     Settings(Result<Value, KaiError>),
@@ -20,6 +22,8 @@ pub enum News {
     /// 送ったものの名前と、送った後の一覧
     Shelved(Result<(String, Value), KaiError>),
     Replies(Value),
+    /// 依頼の進み方と、その後の一覧 (読めたときだけ)
+    Asks(Value, Option<Value>),
 }
 
 #[derive(Default)]
@@ -50,10 +54,18 @@ pub fn watch(kai: &Kai, tx: &Sender<Msg>, ctx: &egui::Context, opened: Arc<Mutex
         if matches!(&first, Err(e) if e.code == "unsupported") || tx.send(Msg::Phone(News::Settings(first))).is_err() {
             return;
         }
+        let mut replies = Instant::now();
         loop {
             // 通信の間は鍵を放しておく。持ったままだと、画面が作品を開くのを待たせる
             let stores: Vec<Store> = opened.lock().unwrap().iter().cloned().collect();
-            if kai.relay_settings().is_ok_and(|s| s["configured"] == true)
+            let on = kai.relay_settings().is_ok_and(|s| s["configured"] == true);
+            // 描いている間も、返事を取りに行くのは 30 秒ごと
+            let due = replies <= Instant::now();
+            if due {
+                replies = Instant::now() + EVERY;
+            }
+            if on
+                && due
                 && let Ok(v) = kai.receive_replies(&stores)
                 && v["received"].as_array().is_some_and(|a| !a.is_empty())
             {
@@ -62,7 +74,15 @@ pub fn watch(kai: &Kai, tx: &Sender<Msg>, ctx: &egui::Context, opened: Arc<Mutex
                 }
                 ctx.request_repaint();
             }
-            std::thread::sleep(EVERY);
+            // 古い預かり先や、つながらない間は、黙って次を待つ
+            let asks = if on { kai.serve_asks(&stores).unwrap_or_default() } else { Value::Null };
+            if asks["news"].as_array().is_some_and(|a| !a.is_empty()) {
+                if tx.send(Msg::Phone(News::Asks(asks["news"].clone(), kai.relay_state().ok()))).is_err() {
+                    return;
+                }
+                ctx.request_repaint();
+            }
+            std::thread::sleep(if asks["active"] == true { SOON } else { EVERY });
         }
     });
 }
@@ -169,8 +189,8 @@ impl App {
 
     pub fn phone_news(&mut self, n: News) {
         let p = &mut self.phone;
-        // 裏で返事を待つ処理の知らせは、押したボタンの結果ではない
-        if !matches!(n, News::Replies(_)) {
+        // 裏で返事と依頼を待つ処理の知らせは、押したボタンの結果ではない
+        if !matches!(n, News::Replies(_) | News::Asks(..)) {
             p.busy = false;
             p.showing = false;
         }
@@ -205,6 +225,31 @@ impl App {
                 for r in v["received"].as_array().into_iter().flatten() {
                     let n = r["review"]["reply"]["comments"].as_array().map_or(0, Vec::len);
                     self.say(format!("スマホの返事を受け取りました: {} (コメント {n} 件)", r["project"].as_str().unwrap_or("")), ACCENT);
+                }
+                None
+            }
+            News::Asks(news, state) => {
+                // まだ一覧を読んでいなければ、そのままにする
+                if let Some(s) = state.filter(|_| !p.state.is_null()) {
+                    p.state = s;
+                }
+                for a in news.as_array().into_iter().flatten() {
+                    let (text, color) = match a["state"].as_str() {
+                        Some("started") => ("スマホに頼まれた絵を描き始めました".into(), ACCENT),
+                        Some("done") => (
+                            format!(
+                                "スマホに頼まれた絵ができました: {}・{}",
+                                a["world"].as_str().unwrap_or(""),
+                                a["place"].as_str().unwrap_or("")
+                            ),
+                            GOOD,
+                        ),
+                        Some("failed") => {
+                            (format!("スマホに頼まれた絵を描けませんでした: {}", a["error"]["message"].as_str().unwrap_or("")), WARN)
+                        }
+                        _ => ("スマホからの依頼を取り消しました".into(), MUTED),
+                    };
+                    self.say(text, color);
                 }
                 None
             }
@@ -278,6 +323,14 @@ impl App {
         {
             self.phone_task(&ctx, move |k| News::Settings(k.relay_allow_ai(allow).and_then(|()| k.relay_settings())));
         }
+        let mut accept = self.phone.settings["accept_asks"] == true;
+        if ui
+            .add_enabled(idle, egui::Checkbox::new(&mut accept, "スマホからの依頼を受け取る"))
+            .on_hover_text("登録したスマホで窓の場所を選ぶと、界が開いている間に、この PC が静止画を描いて返す")
+            .changed()
+        {
+            self.phone_task(&ctx, move |k| News::Settings(k.relay_accept_asks(accept).and_then(|()| k.relay_settings())));
+        }
 
         ui.separator();
         ui.horizontal(|ui| {
@@ -340,6 +393,7 @@ impl App {
                     }
                 });
             }
+            self.asks_ui(ui);
             ui.strong("預けているレビュー");
             let live: Vec<&Value> = shares.iter().filter(|s| s["state"] == "ready").collect();
             if live.is_empty() {
@@ -377,6 +431,46 @@ impl App {
         if self.confirm(ui, "この PC の設定を消す", "settings") {
             self.phone = Phone { show: true, opened: self.phone.opened.clone(), ..Default::default() };
             self.phone_task(&ctx, |k| News::Settings(k.relay_forget().and_then(|()| k.relay_settings())));
+        }
+    }
+
+    /// スマホからの依頼と、その結果。
+    fn asks_ui(&mut self, ui: &mut egui::Ui) {
+        ui.strong("スマホからの依頼");
+        let Some(asks) = self.phone.state["asks"].as_array().cloned() else {
+            ui.label(RichText::new("預かり先が古く、依頼に対応していません。").color(WARN));
+            return;
+        };
+        if asks.is_empty() {
+            ui.label(RichText::new("ありません").color(MUTED));
+        }
+        let mut show = None;
+        for a in asks.iter().take(10) {
+            ui.horizontal_wrapped(|ui| {
+                let (state, color) = match a["state"].as_str() {
+                    Some("waiting") => ("待機", MUTED),
+                    Some("taken") => ("実行中", ACCENT),
+                    Some("done") => ("完了", GOOD),
+                    Some("failed") => ("失敗", BAD),
+                    _ => ("取り消し", MUTED),
+                };
+                ui.label(RichText::new(state).color(color));
+                ui.label(format!("{}・{}", a["about"]["model"].as_str().unwrap_or(""), a["about"]["place"].as_str().unwrap_or("")));
+                let when = local(a["asked_at"].as_str().unwrap_or(""));
+                ui.label(RichText::new(format!("{}　{when}", a["about"]["project"].as_str().unwrap_or(""))).color(MUTED).size(12.0));
+                // 絵は作品のフォルダにある。開いている作品のものだけ、ここから場所を開ける
+                let job = self.open.as_ref().and_then(|o| o.jobs.iter().find(|j| a["ask_id"] == j.request_id.as_deref().unwrap_or("-")));
+                match job.map(|j| (j.result.as_ref().and_then(|r| r["path"].as_str()), &j.message)) {
+                    Some((Some(path), _)) if ui.small_button("絵の場所を開く").on_hover_text(path).clicked() => {
+                        show = Some(path.to_string())
+                    }
+                    Some((None, why)) if a["state"] == "failed" => drop(ui.label(RichText::new(why).color(MUTED).size(12.0))),
+                    _ => {}
+                }
+            });
+        }
+        if let Some(path) = show {
+            self.act("場所を開く", |k, s, _| k.show_file(s, &path));
         }
     }
 

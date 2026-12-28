@@ -970,6 +970,10 @@ impl Kai {
         if old.status == JobStatus::Succeeded {
             return Err(KaiError::invalid("成功した処理は再試行できません"));
         }
+        // PC だけで描き直しても、頼んだ人には届かない。1 つの依頼で 2 枚描かない (INV-021)
+        if old.kind == crate::asks::KIND {
+            return Err(KaiError::invalid("スマホからの依頼は、スマホの「依頼」からやり直してください"));
+        }
         let asset = old.params["asset_id"].as_str().map(String::from);
         self.start_job(store, &old.engine, &old.kind, old.params, asset, JobOptions { request_id, retry_of: Some(id.into()) })
     }

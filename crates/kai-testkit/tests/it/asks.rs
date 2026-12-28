@@ -431,6 +431,8 @@ fn a_world_that_changed_since_it_was_shown_is_not_drawn() {
     // PC には、くわしい理由が残る
     assert_eq!(news.last().unwrap()["error"]["code"], "conflict");
     assert!(t.stills()[0].message.contains("世界が変わった"));
+    let e = t.r.ui.retry(&t.r.b.store, &t.stills()[0].id, None).unwrap_err();
+    assert_eq!(e.code, "invalid_argument", "やり直すのは、頼んだ人");
     // 出し直せば頼める。前の窓を指す依頼は断る
     let old = t.body();
     t.show();
