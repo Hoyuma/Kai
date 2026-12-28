@@ -40,12 +40,13 @@ export class Relay {
     const t=this.now();
     this.ctx.storage.transactionSync(()=>{
       this.sql.exec(`DELETE FROM chunks WHERE review IN (SELECT id FROM reviews WHERE expires<=?)`,t);
-      this.sql.exec(`DELETE FROM reviews WHERE expires<=?`,t);
+      // 取り消した印は残す。消すと、同じ依頼の送り直しで復活してしまう
+      this.sql.exec(`DELETE FROM reviews WHERE expires<=? AND state!='revoked'`,t);
       this.sql.exec(`DELETE FROM code WHERE expires<=?`,t);
       this.sql.exec(`DELETE FROM replies WHERE at<=?`,t-LIMITS.replyDays*DAY);
       this.sql.exec(`DELETE FROM devices WHERE seen<=?`,t-LIMITS.deviceDays*DAY);
     });
-    const next=[this.one(`SELECT MIN(expires) t FROM reviews`).t,this.one(`SELECT MIN(expires) t FROM code`).t].filter(x=>x!=null);
+    const next=[this.one(`SELECT MIN(expires) t FROM reviews WHERE state!='revoked'`).t,this.one(`SELECT MIN(expires) t FROM code`).t].filter(x=>x!=null);
     const oldest=this.one(`SELECT MIN(at) t FROM replies`).t;if(oldest!=null)next.push(oldest+LIMITS.replyDays*DAY);
     const at=next.length?Math.min(...next):null;
     if(at!==await this.ctx.storage.getAlarm())at===null?await this.ctx.storage.deleteAlarm():await this.ctx.storage.setAlarm(at);
@@ -143,12 +144,12 @@ export class Relay {
     const key=[m,what,id===undefined?'':'id',n===undefined?'':/^\d+$/.test(n)?'n':n].filter(Boolean).join(' ');
     if(what==='reviews'&&id!==undefined&&!ID.test(id))return no(400,'invalid_argument','ID の形が正しくありません');
     switch(key){
-      case 'GET state':return json({reviews:this.all(`SELECT id,title,size,created,expires,state FROM reviews ORDER BY created DESC`),devices:this.all(`SELECT id,name,created,seen FROM devices ORDER BY created`),replies:this.one(`SELECT COUNT(*) n FROM replies`).n});
+      case 'GET state':return json({reviews:this.all(`SELECT id,title,size,created,expires,state FROM reviews WHERE state!='revoked' ORDER BY created DESC`),devices:this.all(`SELECT id,name,created,seen FROM devices ORDER BY created`),replies:this.one(`SELECT COUNT(*) n FROM replies`).n});
       case 'PUT reviews id':return this.open(await this.read(q),id);
       case 'PUT reviews id n':return this.chunk(q,id,Number(n));
       case 'POST reviews id ready':return this.ready(id);
       case 'DELETE reviews id':
-        this.ctx.storage.transactionSync(()=>{this.sql.exec(`DELETE FROM chunks WHERE review=?`,id);this.sql.exec(`UPDATE reviews SET state='revoked' WHERE id=?`,id)});
+        this.ctx.storage.transactionSync(()=>{this.sql.exec(`DELETE FROM chunks WHERE review=?`,id);this.sql.exec(`UPDATE reviews SET state='revoked',title='' WHERE id=?`,id)});
         return json({ok:true});
       case 'GET replies id':{
         // 応答が大きくなりすぎないよう、1 回に渡す量を区切る。id は前回の続きの番号

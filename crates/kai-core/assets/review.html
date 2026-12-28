@@ -248,6 +248,8 @@ function info(){const t=el("table"),rs=D.revisions,tr=(c,h)=>{const r=el("tr");c
   for(const r of rs){out.push(el("h3",`r${r.number} ${r.note}`),el("p",{pass:"検証 合格",fail:"検証 不合格",unverified:"一部未検証"}[r.status],r.status));
     r.checks.filter(c=>c.status!=="pass").forEach(c=>out.push(el("p","・"+c.title,c.status)));r.warnings.forEach(w=>out.push(el("p",w,"warn")));out.push(el("p","材質: "+[...new Set(r.parts.map(p=>p.material.name))].join("、")))}
   out.push(el("h3","表示について"),el("p","3D は界と同じ描画です。レンダリングは Blender の Cycles で撮った画像で、光の当て方が違います。"),row(btn("閉じる",close)));open(...out)}
+// 送れた分だけを片付ける。送っている間に足したコメントと、変えた判定は残す
+const settle=(r,notes,verdict)=>{r.notes=r.notes.filter(n=>!notes.includes(n));if(r.verdict===verdict)r.verdict=null};
 function reply(){const r=R(),out=[el("h2",`r${r.number} への返事`)];
   out.push(row(...[["accept","採用"],["revise","直す"],["hold","保留"]].map(([k,n])=>btn(n,()=>{r.verdict=k;save();reply()},r.verdict===k))));
   r.notes.forEach((n,i)=>{const d=el("div",null,"note"),x=btn("消す",()=>{r.notes.splice(i,1);save();reply()});d.append(el("span",i+1),el("div",n.text+(n.position?"":"\n(全体)")),x);out.push(d)});
@@ -260,10 +262,11 @@ function reply(){const r=R(),out=[el("h2",`r${r.number} への返事`)];
   c.disabled=!r.verdict||!!big;
   // 直接送れないときと、送るのに失敗したときのために、コピーはいつも残す
   if(D.send){const p=el("p"),s=btn(r.verdict?"返事を送る":"採用・直す・保留を選んでください",async()=>{
-      const text=r.sending??=replyText(r);s.disabled=true;s.textContent="送っています…";
-      const bad=await D.send(text);
-      if(bad){p.textContent=bad;p.className="fail";s.textContent="もう一度送る";s.disabled=false}
-      else{r.sending=null;r.notes=[];r.verdict=null;save();open(el("h2","送りました"),el("p","PC の界に届きます。PC が止まっていても、次に動いたときに受け取ります。"),row(btn("閉じる",close)))}});
+      const text=r.sending??=replyText(r),notes=[...r.notes],verdict=r.verdict,all=[...sheet.querySelectorAll("button")].filter(b=>!b.disabled);
+      marking=false;all.forEach(b=>b.disabled=true);s.textContent="送っています…";
+      const bad=await D.send(text);all.forEach(b=>b.disabled=false);
+      if(bad){p.textContent=bad;p.className="fail";s.textContent="もう一度送る"}
+      else{r.sending=null;settle(r,notes,verdict);save();open(el("h2","送りました"),el("p","PC の界に届きます。PC が止まっていても、次に動いたときに受け取ります。"),row(btn("閉じる",close)))}});
     s.disabled=c.disabled;s.id="send";out.push(p,row(s));if(r.verdict)out.push(row(c))}
   else{c.id="send";out.push(row(c))}
   open(...out)}

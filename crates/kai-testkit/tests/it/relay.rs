@@ -316,6 +316,26 @@ fn strangers_revoked_and_expired_reviews_are_refused() {
     assert_eq!(get(&cookie, &Rig::path(&second)).status, 200);
     assert_eq!(r.advance(HOUR + 1000)["chunks"], 0);
     assert_eq!(get(&cookie, &Rig::path(&second)).status, 404);
+
+    // 取り消したものは、元の期限を過ぎてから同じ依頼を送り直しても復活しない
+    r.advance(8 * 24 * HOUR);
+    assert_eq!(r.ui.share_review(&r.b.store, &job, 7, None).unwrap_err().code, "gone");
+    assert_eq!(get(&cookie, &path).status, 404);
+    assert_eq!(r.ui.relay_state().unwrap()["shares"], json!([]), "取り消しの記録は一覧に残さない");
+}
+
+#[test]
+fn comments_added_while_a_reply_is_on_its_way_are_kept() {
+    let html = include_str!("../../../kai-core/assets/review.html");
+    let line = html.lines().find(|l| l.starts_with("const settle=")).expect("送れた分だけを片付ける処理");
+    let script = format!(
+        r#"{line}
+        const a={{text:"a"}},b={{text:"b"}},same={{notes:[a],verdict:"hold"}},more={{notes:[a,b],verdict:"accept"}};
+        settle(same,[a],"hold");settle(more,[a],"hold");console.log(JSON.stringify([same,more]))"#
+    );
+    let out = Command::new("node").args(["-e", &script]).output().unwrap();
+    let got: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(got, json!([{"notes": [], "verdict": null}, {"notes": [{"text": "b"}], "verdict": "accept"}]));
 }
 
 // Integrity: INV-010
