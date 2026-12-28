@@ -9,6 +9,7 @@
 | STATUS | [STATUS.md](STATUS.md) | いま何が動き、何が未確認か | 作業の終わりに毎回更新する |
 | 画面 | [design/README.md](design/README.md) | どう見えるべきか・実際どう見えるか | 画面を変えたら同じ変更で直す |
 | 利用できる MCP ツール | [MCP-TOOLS.md](MCP-TOOLS.md) | 引数と結果 | `kai-cli tools --markdown` で生成する。手で直さない |
+| 研究 | [research/](research/README.md) | 何を読み、何を試し、なぜ採らなかったか | 読んだ範囲と計測の条件を必ず書く |
 | 過去の計画 | [archive/](archive/) | 当時の記録 | 保守しない。現行仕様として読まない |
 
 食い違いを見つけたら、SPEC → CONTRACTS → ADR → 実装の順に優先し、どちらを直したかを ADR か STATUS に残す。
