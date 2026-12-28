@@ -300,7 +300,7 @@ fn e2e_world_agrees_with_cycles_under_the_same_light() {
         {"op": "set_light", "light": {"name": "点", "kind": "point", "location": [-3, 2, 1], "power_w": 2000, "color": [1, 0.6, 0.3]}},
         {"op": "set_light", "light": {"name": "スポット", "kind": "spot", "location": [3, 4, 1], "direction": [0, -1, 0], "power_w": 3000, "cone_deg": 50}},
         {"op": "set_camera", "name": "c", "location": [0, 3, 9], "look_at": [0, 0.6, 0], "focal_length_mm": 35},
-        {"op": "set_environment", "environment": {"sun_elevation_deg": 40, "sun_azimuth_deg": 50, "sun_intensity": 0.2, "sky_intensity": 0.5, "haze": {"visibility_km": 1}}}]));
+        {"op": "set_environment", "environment": {"sun_elevation_deg": 40, "sun_azimuth_deg": 50, "sun_intensity": 0.2, "sky_intensity": 0.5, "haze": {"visibility_km": 4}}}]));
     let store = s.kai.open_project("p").unwrap();
     let p: WorldRenderParams = serde_json::from_value(json!({"world_id": s.world, "width": 480, "height": 270, "samples": 64})).unwrap();
     let j = s.kai.render_world(&store, p, JobOptions::default()).unwrap();
@@ -667,9 +667,12 @@ fn e2e_world_lit_ground_colours_the_shaded_side() {
         c[0] / c[1]
     };
     let plain = side(Quality::Draft);
-    for q in [Quality::Standard, Quality::High] {
-        assert!(side(q) > plain * 1.4, "{q:?}: 赤い地面の照り返しで赤みが増す: {} / {plain}", side(q));
-    }
+    let red = [Quality::Standard, Quality::High].map(side);
+    assert!(red.iter().all(|r| *r > plain * 1.4), "赤い地面の照り返しで赤みが増す: {red:?} / {plain}");
+    // 地面を撮る目は遠くに置く。その間の霞が、照り返しに混ざってはいけない
+    s.edit(json!([{"op": "set_environment", "environment": {"sun_elevation_deg": 60, "sun_azimuth_deg": 0, "ground_albedo": [0.3, 0.3, 0.3], "haze": {"visibility_km": 4}}}]));
+    let hazy = side(Quality::Standard);
+    assert!((hazy / red[0] - 1.0).abs() < 0.1, "8 m 先の色は、霞があってもほとんど同じ: {hazy} / {}", red[0]);
 }
 
 // Integrity: INV-020

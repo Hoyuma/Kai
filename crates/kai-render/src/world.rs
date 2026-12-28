@@ -1377,7 +1377,7 @@ impl Renderer {
             let now = sign(&|h| {
                 center.hash(h);
                 if unit < open::GROUND.len() {
-                    (w.shadow_map.0, &air.key, format!("{:?}{:?}", frame.haze, frame.lights)).hash(h);
+                    (w.shadow_map.0, &air.key, format!("{:?}", frame.lights)).hash(h);
                 }
             });
             if *made != now {
@@ -1735,8 +1735,10 @@ impl Renderer {
             sun_dir: sun_dir.extend(flag(disc)).to_array(),
             sun: [sun[0], sun[1], sun[2], 2f32.powf(eye.exposure_ev)],
             sh: a.lighting.sh.map(|c| [c[0], c[1], c[2], 0.0]),
+            // 平らに写すときの目は遠くにあるので、間の霞を入れない
             haze: frame
                 .haze
+                .filter(|_| eye.flat.is_none())
                 .map_or([0.0, 1.0, 0.0, (steps - 1) as f32], |h| [3.912 / (h.visibility_km * 1000.0), h.height_m, 1.0, (steps - 1) as f32]),
             size: [eye.size[0] as f32, eye.size[1] as f32, flag(use_ao), frame.lights.len().min(64) as f32],
         };
