@@ -18,6 +18,15 @@ fn gpu_error(e: impl std::fmt::Display) -> KaiError {
     KaiError::new("gpu", format!("GPU を使えません: {e}"))
 }
 
+/// プロセスで共有する GPU。初めて呼んだときに開く。気流の計算 (`kai-flow`) にもこれを渡す。
+pub fn shared_gpu() -> Result<(wgpu::Device, wgpu::Queue, String)> {
+    let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    if shared.is_none() {
+        *shared = Some(Headless::open()?);
+    }
+    Ok(shared.clone().expect("set"))
+}
+
 impl Headless {
     fn open() -> Result<(wgpu::Device, wgpu::Queue, String)> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -40,11 +49,7 @@ impl Headless {
     pub fn adapter(&self) -> Result<String> {
         let mut g = self.0.lock().unwrap();
         if g.is_none() {
-            let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
-            if shared.is_none() {
-                *shared = Some(Self::open()?);
-            }
-            g.clone_from(&shared);
+            *g = Some(shared_gpu()?);
         }
         Ok(g.as_ref().expect("set").2.clone())
     }

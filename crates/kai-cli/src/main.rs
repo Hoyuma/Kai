@@ -5,6 +5,7 @@ mod setup;
 
 use kai_core::service::{ImportParams, Imported, JobOptions, default_workspace};
 use kai_core::{Edit, Kai, KaiError, Result, tools};
+use kai_flow::GpuFlow;
 use kai_render::Headless;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -44,7 +45,13 @@ fn main() {
     }
     let workspace = std::path::absolute(&workspace).unwrap_or(workspace);
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    let kai = |origin| kai_net::attach(Kai::new(workspace.clone(), origin).with_renderer(Arc::new(Headless::default())));
+    let kai = |origin| {
+        kai_net::attach(
+            Kai::new(workspace.clone(), origin)
+                .with_renderer(Arc::new(Headless::default()))
+                .with_flow(Arc::new(GpuFlow(kai_render::shared_gpu))),
+        )
+    };
     let out = match a.as_slice() {
         ["mcp"] => {
             mcp::serve(kai("mcp"));

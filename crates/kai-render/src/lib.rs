@@ -5,7 +5,7 @@ mod headless;
 mod world;
 
 pub use camera::Camera;
-pub use headless::Headless;
+pub use headless::{Headless, shared_gpu};
 pub use wgpu;
 pub use world::WorldScene;
 

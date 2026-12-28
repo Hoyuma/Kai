@@ -1,5 +1,6 @@
 //! 界の操作の本体。UI・CLI・MCP はすべてここを通る (INV-009)。
 
+use crate::aero::{self, AeroParams, FlowSolver};
 use crate::blender::{self, EditSpec, Install, PartSpec, Report};
 use crate::job::{Job, JobStatus, Owner};
 use crate::model::*;
@@ -60,6 +61,7 @@ pub struct Kai {
     /// ui / mcp / cli
     pub origin: &'static str,
     pub(crate) renderer: Option<Arc<dyn PreviewRenderer>>,
+    flow: Option<Arc<dyn FlowSolver>>,
     pub(crate) link: Option<Arc<dyn crate::relay::Link>>,
     blender: Slot,
     solidcraft: Slot,
@@ -260,6 +262,7 @@ impl Kai {
             workspace,
             origin,
             renderer: None,
+            flow: None,
             link: None,
             blender: Arc::default(),
             solidcraft: Arc::default(),
@@ -273,6 +276,12 @@ impl Kai {
 
     pub fn with_renderer(mut self, r: Arc<dyn PreviewRenderer>) -> Self {
         self.renderer = Some(r);
+        self
+    }
+
+    /// 気流を解くもの。渡さなければ、空力の比較は使えない (ADR 0015)。
+    pub fn with_flow(mut self, f: Arc<dyn FlowSolver>) -> Self {
+        self.flow = Some(f);
         self
     }
 
@@ -1052,6 +1061,48 @@ impl Kai {
         store.add_review(reply, self.origin)
     }
 
+    /// 1 つのリビジョンのまわりの気流を解く。作品とリビジョンは変えない。
+    pub fn analyze_aero(&self, store: &Store, p: AeroParams, opt: JobOptions) -> Result<Job> {
+        let params = serde_json::to_value(&p).expect("json");
+        if let Some(job) = store.replay_job("kai", "aero", &params, opt.request_id.as_deref())? {
+            return Ok(job);
+        }
+        if self.flow.is_none() {
+            return Err(KaiError::new("unsupported", "この起動方法では気流を計算できません"));
+        }
+        // 格子に写せない依頼は、順番を待つ前に返す
+        kai_geom::flow::domain(&*self.model(store, &store.revision(&p.revision_id)?)?, p.front, p.ground, p.cells, &p.wheels)?;
+        self.start_job(store, "kai", "aero", params, None, opt)
+    }
+
+    fn run_aero(&self, store: &Store, owner: &mut Owner, job: &Job, dir: &Path) -> Result<Value> {
+        let p: AeroParams = from_params(&job.params)?;
+        let solver = self.flow.clone().ok_or_else(|| KaiError::new("unsupported", "この起動方法では気流を計算できません"))?;
+        owner.progress(Some(0.01), "形を格子に写しています");
+        let model = self.model(store, &store.revision(&p.revision_id)?)?;
+        let domain = kai_geom::flow::domain(&model, p.front, p.ground, p.cells, &p.wheels)?;
+        let (cancel, stop) = (dir.join("cancel"), self.stopping.clone());
+        let mut shown = 0.0;
+        let run = aero::run(
+            solver.as_ref(),
+            &domain,
+            &mut |x| {
+                // 記録はファイルに書くので、1% 進むごとにとどめる
+                if x - shown >= 0.01 {
+                    shown = x;
+                    owner.progress(Some(0.02 + x * 0.96), "気流を計算しています");
+                }
+            },
+            &|| cancel.exists() || stop.load(Ordering::Relaxed),
+        )?;
+        let (mut out, warnings) = aero::report(&domain, &run);
+        owner.job.warnings = warnings;
+        out["revision_id"] = json!(p.revision_id);
+        out["path"] = json!(self.write_new(store, "derived", &format!("aero-{}.png", &job.id[4..]), &run.png)?);
+        out["picture"] = json!("空気の速さの断面。前が右。紺は止まった空気、赤は 1.5 倍の速さ。上が中央、車輪があれば下が車輪の断面");
+        Ok(out)
+    }
+
     pub(crate) fn start_job(
         &self,
         store: &Store,
@@ -1091,7 +1142,7 @@ impl Kai {
             warnings: vec![],
         })?;
         if let Some(mut owner) = owner {
-            if engine == "kai" {
+            if engine == "kai" && kind == "review" {
                 // 外部プロセスを使わないので、順番を待たずにその場で終える
                 owner.set(JobStatus::Running)?;
                 let done = from_params::<ReviewParams>(&owner.job.params)
@@ -1127,6 +1178,9 @@ impl Kai {
         let job = owner.job.clone();
         if job.engine == "solidcraft" {
             return self.run_solidcraft(store, install, owner, &job, &dir);
+        }
+        if job.kind == "aero" {
+            return self.run_aero(store, owner, &job, &dir);
         }
         owner.progress(Some(0.02), "Blender を起動しています");
         if job.kind == "world_render" {
@@ -1421,7 +1475,7 @@ impl Kai {
         };
         json!([
             {"id": "kai", "name": "界", "status": "available", "version": env!("CARGO_PKG_VERSION"),
-             "capabilities": {"primitives": ["box", "sphere", "cylinder", "plane", "conifer", "rock"], "measure": true, "validate": true, "import": ["glb"], "export": ["glb"], "preview": self.renderer.is_some(), "keyframes": true, "world": crate::world::capabilities()}},
+             "capabilities": {"primitives": ["box", "sphere", "cylinder", "plane", "conifer", "rock"], "measure": true, "validate": true, "import": ["glb"], "export": ["glb"], "preview": self.renderer.is_some(), "keyframes": true, "world": crate::world::capabilities(), "aero_comparison": self.flow.is_some()}},
             blender,
             cad,
             {"id": "unreal", "name": "Unreal Engine", "status": "not_implemented", "reason": "ADR 0007 の計画の段階です", "capabilities": {}},

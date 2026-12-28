@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 kai-core.workspace = true
+kai-flow.workspace = true
 kai-geom.workspace = true
 kai-net.workspace = true
 kai-render.workspace = true

@@ -1494,6 +1494,7 @@ dependencies = [
  "egui_kittest",
  "glam",
  "kai-core",
+ "kai-flow",
  "kai-geom",
  "kai-net",
  "kai-render",
@@ -1510,6 +1511,7 @@ dependencies = [
  "glam",
  "image",
  "kai-core",
+ "kai-flow",
  "kai-geom",
  "kai-net",
  "kai-render",
@@ -1529,6 +1531,18 @@ dependencies = [
  "sha2",
  "uuid",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "kai-flow"
+version = "0.2.0"
+dependencies = [
+ "bytemuck",
+ "image",
+ "kai-core",
+ "kai-geom",
+ "pollster",
+ "wgpu",
 ]
 
 [[package]]
