@@ -2,6 +2,7 @@
 
 | 種類 | 置き場 | 答える問い | 変更のしかた |
 |---|---|---|---|
+| 今の分担と引き継ぎ | [spec/UPLIFT.md](spec/UPLIFT.md) | 誰が何をしていて、次は何か | 進めた変更と一緒に直す。指示の原文は [UPLIFT-ORDER.md](spec/UPLIFT-ORDER.md) |
 | SPEC | [spec/SPEC.md](spec/SPEC.md) | 何を実現したいか | 人が決める。変えるときは理由を残す |
 | ADR | [adr/](adr/) | なぜその設計か | 番号は再利用しない。覆すときは新しい ADR を足し、元に「置き換え」と書く |
 | CONTRACTS | [contracts/CONTRACTS.md](contracts/CONTRACTS.md)・[contracts/invariants.md](contracts/invariants.md) | 実装が必ず守る約束 | **実装より先に**直す |
