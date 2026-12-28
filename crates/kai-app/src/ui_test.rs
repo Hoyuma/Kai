@@ -291,13 +291,15 @@ fn e2e_ui_compares_versions_and_makes_parts_with_either_engine() {
 struct Canned {
     config: std::sync::Mutex<Option<kai_core::relay::Config>>,
     sent: std::sync::Mutex<Vec<String>>,
+    /// 棚に並んでいるもの
+    shelf: std::sync::Mutex<Vec<serde_json::Value>>,
 }
 impl kai_core::relay::Link for Canned {
     fn send(&self, _: &str, r: &kai_core::relay::Request) -> kai_core::Result<(u16, Vec<u8>)> {
         self.sent.lock().unwrap().push(format!("{} {}", r.method, r.path));
         let id = "0".repeat(32);
         let v = match (r.method, r.path) {
-            ("GET", "/api/pc/state") => serde_json::json!({"replies": 0,
+            ("GET", "/api/pc/state") => serde_json::json!({"replies": 0, "shelf": *self.shelf.lock().unwrap(), "shelf_ready": true,
                 "reviews": [{"id": format!("shr_{id}"), "title": "試作車 r1・r3", "size": 1, "expires": 1_799_000_000_000u64, "state": "ready"}],
                 "devices": [{"id": format!("dev_{id}"), "name": "iPhone", "created": 1_798_400_000_000u64, "seen": 1_798_400_000_000u64}]}),
             ("GET", _) => serde_json::json!({"replies": [], "next": 0}),
@@ -356,6 +358,65 @@ fn e2e_ui_phone_window_sets_up_and_asks_before_removing() {
     click(&mut h, "この PC の設定を消す");
     click(&mut h, "本当にこの PC の設定を消す");
     assert!(link.config.lock().unwrap().is_none());
+}
+
+/// 書き出しと表紙のための、絵を描かない描画
+struct Blank;
+impl kai_core::PreviewRenderer for Blank {
+    fn render_world(&self, _: &kai_core::world::WorldRequest) -> kai_core::Result<kai_core::world::WorldImage> {
+        unreachable!()
+    }
+    fn render(&self, _: &kai_core::PreviewRequest) -> kai_core::Result<Vec<u8>> {
+        Ok(vec![1])
+    }
+    fn shader(&self) -> &'static str {
+        ""
+    }
+}
+
+// Integrity: INV-015
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_ui_decides_the_final_and_sends_it_only_when_asked() {
+    let d = tempfile::tempdir().unwrap();
+    Kai::new(d.path().into(), "cli").create_project("画面").unwrap();
+    let link = std::sync::Arc::new(Canned::default());
+    let kai = Kai::new(d.path().into(), "ui").with_link(link.clone()).with_renderer(std::sync::Arc::new(Blank));
+    kai.relay_setup("https://kai-review.example.workers.dev").unwrap();
+    let mut h = open_with(kai.clone(), d.path());
+    let sent = |what: &str| link.sent.lock().unwrap().iter().filter(|s| s.starts_with(what)).count();
+
+    click(&mut h, "箱");
+    let o = h.state().open.as_ref().unwrap();
+    let (store, asset) = (o.store.clone(), o.snap.state.assets[0].clone());
+    let project = o.snap.project.id.clone();
+    assert!(h.query_by_label("まだ決めていません").is_some());
+    click(&mut h, "この版を決定版にする");
+    assert_eq!(store.last_final(&asset.id).unwrap().unwrap().revision_id.as_ref(), Some(&asset.current));
+    assert!(h.query_by_label("決定版は r1").is_some());
+
+    // 書き出すまで送れず、書き出しても、押すまで送らない
+    click(&mut h, "棚へ送る");
+    let p = serde_json::from_value(serde_json::json!({"revision_ids": [asset.current], "frames": 0})).unwrap();
+    kai.export_review(&store, p, Default::default()).unwrap();
+    settle(&mut h);
+    assert_eq!(sent("PUT"), 0);
+    click(&mut h, "棚へ送る");
+    assert_eq!((sent("PUT /api/pc/shelf/shf_"), sent("POST /api/pc/shelf/shf_")), (3, 1), "説明・中身・表紙、最後に確定");
+
+    // 棚の版が今の決定版と違えば知らせ、外すときは 1 度聞き返す
+    let id = format!("shf_{}", "0".repeat(32));
+    *link.shelf.lock().unwrap() = vec![serde_json::json!({"id": id, "item": kai_core::relay::shelf_item(&project, &asset.id), "size": 1,
+        "created": 1_798_400_000_000u64, "group": "", "about": {"project": "画面", "model": "箱", "number": 9}})];
+    click(&mut h, "一覧を読み直す");
+    assert!(h.query_by_label("いまの決定版は r1").is_some());
+    shoot(&mut h, "phone-shelf-window.png");
+    click(&mut h, "棚から外す");
+    assert_eq!(sent("DELETE"), 0);
+    click(&mut h, "本当に棚から外す");
+    assert_eq!(sent("DELETE /api/pc/shelf/shf_"), 1);
+    click(&mut h, "決定版を外す");
+    assert_eq!(store.last_final(&asset.id).unwrap().unwrap().revision_id, None);
 }
 
 /// UI テストは本物の窓を使わないので、コピーと貼り付けが Windows につながっているかを見られない。
