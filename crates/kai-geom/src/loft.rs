@@ -70,6 +70,10 @@ fn bad(m: impl Into<String>) -> GeomError {
     GeomError::new("invalid_argument", m)
 }
 
+fn too_many() -> GeomError {
+    GeomError::new("limit_exceeded", format!("曲面の三角形は、1 つの部品で {MAX_TRIANGLES} 枚までです。steps を減らしてください"))
+}
+
 /// 折り返した後の輪と、折れ目の強さ (断面ごと・点ごと)。
 struct Rings {
     points: Vec<Vec<DVec3>>,
@@ -155,6 +159,9 @@ impl Loft {
         if solid().any(|s| s[1..n.max(2) - 1].iter().any(|p| p[k] == 0.0)) {
             return Err(bad("mirror で折り返す面の上に置けるのは、断面の最初と最後の点だけです"));
         }
+        if points.iter().zip(apex).any(|(s, a)| *a && s[0][k] != 0.0) {
+            return Err(bad("mirror では、1 点に閉じる端を、折り返す面の上に置いてください"));
+        }
         let mut on = [false; 2];
         for (i, at) in [(0, 0), (1, n - 1)] {
             on[i] = solid().any(|s| s[at][k] == 0.0);
@@ -176,10 +183,7 @@ impl Loft {
     /// 面を作り、閉じていて、折り返しも自己交差も無いことを確かめる。
     pub fn build(&self) -> Result<Mesh, GeomError> {
         if self.triangle_limit() > MAX_TRIANGLES + MAX_TRIANGLES / 8 {
-            return Err(GeomError::new(
-                "limit_exceeded",
-                format!("曲面の三角形は、1 つの部品で {MAX_TRIANGLES} 枚までです。steps を減らしてください"),
-            ));
+            return Err(too_many());
         }
         let r = self.rings()?;
         let [along, around] = self.steps.map(|v| v as usize);
@@ -241,6 +245,10 @@ impl Loft {
                     tri.extend(cap.into_iter().map(|[x, y, z]| if reverse { [x, z, y] } else { [x, y, z] }));
                 }
             }
+        }
+        // 始める前の見積もりには余裕があるので、できた数で確かめる
+        if tri.len() * self.repeat.as_ref().map_or(1, |r| r.count as usize) > MAX_TRIANGLES {
+            return Err(too_many());
         }
         // 点の回る順によらず、外向きにそろえる
         let volume: f64 = tri.iter().map(|t| t.map(|i| at(&pos, i))).map(|[a, b, c]| a.dot(b.cross(c))).sum();

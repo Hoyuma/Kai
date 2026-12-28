@@ -169,6 +169,23 @@ fn shapes_that_cannot_be_solid_are_refused_with_a_reason() {
             assert!(e.code == "invalid_argument" && e.message.contains("2 個以上"), "{section} {mirror}: {e}");
         }
     }
+    // 見積もりの余裕に収まっても、できた三角形が上限を超えたら断る
+    let mut l = bare((0..110).map(|i| ring(i as f32, 1.0, 100, 1.0)).collect());
+    l.steps = [10, 1];
+    assert!(l.triangle_limit() > kai_geom::loft::MAX_TRIANGLES);
+    assert_eq!(l.build().err().map(|e| e.code), Some("limit_exceeded"));
+    // 繰り返した後の合計で数える。1 つ分なら作れる
+    let mut l = bare((0..11).map(|i| ring(i as f32 * 0.1, 1.0, 100, 1.0).iter().map(|p| [p[0], p[1] + 5.0, p[2]]).collect()).collect());
+    l.steps = [10, 1];
+    assert!(l.build().is_ok());
+    l.repeat = Some(Repeat { axis: Axis::Z, count: 10 });
+    assert_eq!(l.build().err().map(|e| e.code), Some("limit_exceeded"));
+    // 折り返す面から外れた 1 点には、左右対称に閉じられない
+    let tip =
+        |x: f32| loft(json!({"sections": [vec![[x, -1.0, 0.0]; 3], [[0, 0, 1], [1, 0, 0], [0, 0, -1]]], "mirror": "x", "steps": [1, 1]}));
+    let e = tip(0.5).build().unwrap_err();
+    assert!(e.code == "invalid_argument" && e.message.contains("折り返す面の上"), "{e}");
+    assert!(tip(0.0).build().is_ok());
     // 知らない項目は受け取らない
     assert!(serde_json::from_value::<Loft>(json!({"sections": [], "formula": "sin(x)"})).is_err());
 }
