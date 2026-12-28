@@ -11,6 +11,12 @@
 | [シーンの構造と交換](scene-structure.md) | USD・glTF・Unreal との関係 | [ADR 0012](../adr/0012-world-model.md) |
 | [曲面](surfaces.md) | 車体のための曲面 | [ADR 0011](../adr/0011-loft-surface.md) |
 
+## 制作と開発環境
+
+- [冬の峠と夕暮れの飛行](winter-pass.md)　点光源とスポット光の影、同一版の四方向、モーション、レンズ、動画
+- [照り返しの再評価](diffuse-occlusion.md#2026-12-29-の再評価)　Cycles と五つの視点で比較
+- [品質ゲートの内訳](quality-gates.md)　CI、手元の計測、Windows の競合
+
 ## 書き方
 
 - 読んだ範囲を必ず書く: **本文** / **一部** / **要旨だけ** / **未読**。読めなかったものは、内容を推測で埋めない。
