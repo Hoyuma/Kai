@@ -930,6 +930,33 @@
           "layer": "e2e"
         }
       ]
+    },
+    {
+      "id": "INV-020",
+      "title": "日陰の明るさは、そこから見える空と、照らされた地面で決まる",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_world_sky_light_is_blocked_by_as_much_as_the_wall_hides",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_world_lit_ground_colours_the_shaded_side",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_world_sky_light_settles_and_does_not_depend_on_where_the_camera_turns",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_world_a_sunlit_wall_colours_the_shade_beside_it",
+          "layer": "e2e"
+        }
+      ]
     }
   ]
 }

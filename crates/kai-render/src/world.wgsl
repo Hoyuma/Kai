@@ -59,6 +59,8 @@ struct Material {
 @group(2) @binding(9) var<uniform> probes: array<vec4f, 8>;
 // 色と、撮った位置からの距離の逆数。粗さごとの段を持つ
 @group(2) @binding(10) var near_map: texture_cube_array<f32>;
+// 空の見え方を数えた、拡散の環境光。w は奥行き
+@group(2) @binding(11) var open_map: texture_2d<f32>;
 // 影のパスだけが使う
 @group(2) @binding(0) var<uniform> cascade: vec4u;
 
@@ -149,7 +151,7 @@ fn shadow_in(k: u32, world: vec3f, n: vec3f) -> f32 {
   let texel = f.splits[k].y;
   // 光に沿った面ほど、法線の向きへ大きくずらす
   let slope = 1.0 - clamp(dot(n, f.sun_dir.xyz), 0.0, 1.0);
-  let p = f.cascades[k] * vec4f(world + n * texel * (0.8 + 2.2 * slope), 1.0);
+  let p = f.cascades[k] * vec4f(world + n * texel * (0.5 + 1.0 * slope), 1.0);
   let uv = p.xy * vec2f(0.5, -0.5) + 0.5;
   if (any(uv < vec2f(0.002)) || any(uv > vec2f(0.998)) || p.z >= 1.0) { return 1.0; }
   let step = 1.0 / f32(textureDimensions(shadow_map).x);
@@ -232,6 +234,27 @@ fn ao_at(clip: vec2f, depth: f32) -> f32 {
     weight += w;
   }
   return sum / weight;
+}
+
+// 半分の解像度なので、奥行きの近い画素だけを混ぜる。w が 0 なら使えない
+fn open_at(clip: vec2f, depth: f32) -> vec4f {
+  let top = vec2i(textureDimensions(open_map)) - 1;
+  if (top.x < 1) { return vec4f(0.0); }
+  let p = clip * 0.5 - 0.5;
+  let b = floor(p);
+  let t = p - b;
+  var sum = vec3f(0.0);
+  var weight = 0.0;
+  for (var k = 0; k < 4; k++) {
+    let o = vec2i(k & 1, k >> 1);
+    let v = textureLoad(open_map, clamp(vec2i(b) + o, vec2i(0), top), 0);
+    let near = select(1.0 - t, t, vec2<bool>(o.x == 1, o.y == 1));
+    let w = near.x * near.y * exp(-abs(v.w - depth) / (0.02 * depth + 0.01)) + 1e-5;
+    sum += v.rgb * w;
+    weight += w;
+  }
+  // 奥行きの合う画素が無い (半透明など) なら使わない
+  return vec4f(sum / weight, select(0.0, 1.0, weight > 1e-3));
 }
 
 @fragment fn fs_mesh(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f {
@@ -323,13 +346,26 @@ fn ao_at(clip: vec2f, depth: f32) -> f32 {
   let single = s.f0 * ab.x + ab.y;
   let favg = s.f0 + (1.0 - s.f0) / 21.0;
   let many = single * favg / (1.0 - (1.0 - ess) * favg) * (1.0 - ess);
-  let irradiance = sh_at(n);
+  var irradiance = sh_at(n);
+  var open_light = open_at(v.clip.xy, depth);
+  if (v.probe > 0u && open_light.w > 0.0) {
+    // 写しを持つ物は、周りの本当の明るさを一番粗い段から取る
+    let k = v.probe - 1u;
+    let around_it = textureSampleLevel(near_map, env_sampler, ng, k, f32(textureNumLevels(near_map) - 1u)).rgb;
+    open_light = vec4f(mix(open_light.rgb, around_it, probes[k].w), 1.0);
+  }
+  if (open_light.w > 0.0) {
+    // 法線マップの凹凸は、遮りのない空での明るさの比で掛ける
+    irradiance = open_light.rgb * clamp(irradiance / max(sh_at(ng), vec3f(1e-6)), vec3f(0.0), vec3f(4.0));
+  }
   let cf = s.coat * (0.04 + 0.96 * pow(1.0 - max(dot(ng, e), 0.0), 5.0));
   lit.diffuse += s.diffuse * (1.0 - single - many) * irradiance * bounce * (1.0 - cf);
   // 鏡のような面では、反射の向きが面の下へ潜らないようにする
   var refl = reflect(-e, n);
   refl = normalize(refl + ng * max(0.0, 0.02 - dot(refl, ng)));
-  lit.specular += (around(v.probe, v.world, refl, rr) * single + irradiance * many) * so * (1.0 - cf);
+  // 粗い面の反射も、空の見えない分だけ暗くする。写しを持つ物には、近くの物がもう映っている
+  let seen = clamp(dot(open_light.rgb, vec3f(1.0)) / max(dot(sh_at(ng), vec3f(1.0)), 1e-6), 0.0, 1.0);
+  lit.specular += (around(v.probe, v.world, refl, rr) * single * select(1.0, seen, v.probe == 0u && open_light.w > 0.0) + irradiance * many) * so * (1.0 - cf);
   // 曲がった面では 1 画素に広い範囲が映るので、塗膜でも同じだけ粗くしてちらつきを抑える
   let coat_rough = pow(clamp(pow(m.params.w, 4.0) + vary, 0.0, 1.0), 0.25);
   if (cf > 0.0) { lit.specular += around(v.probe, v.world, reflect(-e, ng), coat_rough) * cf * so; }
@@ -488,6 +524,128 @@ fn face_dir(p: vec2f) -> vec3f {
     weight += l.z;
   }
   return vec4f(sum / weight, 0.0);
+}
+
+// ---- 空の見え方 (ADR 0023) ----
+// 隠れた向きから来る光。近くの地面の明るさに対する割合 (Cycles との差が小さくなるように決めた)
+const HIDDEN = 0.05;
+const DIRS = 32;
+const MAP = 512.0;
+struct Open { matrices: array<mat4x4f, DIRS * 3>, dirs: array<vec4f, DIRS>, sky: array<vec4f, DIRS>, ground: array<vec4f, 3> };
+@group(1) @binding(1) var<uniform> open: Open;
+@group(1) @binding(2) var open_maps: texture_depth_2d_array;
+@group(1) @binding(3) var open_sampler: sampler_comparison;
+@group(1) @binding(4) var ground_map: texture_2d_array<f32>;
+@group(1) @binding(5) var ground_place: texture_2d_array<f32>;
+@group(1) @binding(6) var ground_sampler: sampler;
+@group(1) @binding(0) var larger: texture_2d<f32>;
+@group(1) @binding(1) var larger_sampler: sampler;
+@fragment fn fs_shrink(q: Q) -> @location(0) vec4f {
+  return textureSampleLevel(larger, larger_sampler, q.ndc * vec2f(0.5, -0.5) + 0.5, 0.0);
+}
+// 照らされた地面の明るさ。`wide` m の範囲でならす
+fn ground_at(at: vec2f, wide: f32) -> vec4f {
+  var d = at - open.ground[0].xz;
+  let k = select(1, 0, max(abs(d.x), abs(d.y)) + wide < 58.0);
+  let r = select(400.0, 60.0, k == 0);
+  if (k == 1) { d = at - open.ground[1].xz; }
+  let c = textureSampleLevel(ground_map, ground_sampler, d / r * 0.5 + 0.5, k, log2(max(wide / (2.0 * r / MAP), 1.0)));
+  // 地形の無い所は、空の画像の下半分の明るさとみなす
+  return vec4f(c.rgb + sh_at(vec3f(0.0, -1.0, 0.0)) * (1.0 - c.a), 1.0);
+}
+fn ground_height(at: vec2f) -> f32 {
+  var d = at - open.ground[0].xz;
+  let k = select(1, 0, max(abs(d.x), abs(d.y)) < 59.0);
+  let r = select(400.0, 60.0, k == 0);
+  if (k == 1) { d = at - open.ground[1].xz; }
+  let v = textureLoad(ground_place, clamp(vec2i((d / r * 0.5 + 0.5) * MAP), vec2i(0), vec2i(511)), k, 0);
+  return open.ground[k].y - v.w;
+}
+// ある段の地図で、空の光を足す。w は隠れている割合
+fn sky_in(k: i32, reach: f32, world: vec3f, n: vec3f) -> vec4f {
+  let texel = 2.0 * reach / MAP;
+  var sky = vec3f(0.0);
+  var hidden = 0.0;
+  for (var i = 0; i < DIRS; i++) {
+    let c = dot(n, open.dirs[i].xyz);
+    if (c <= 0.0) { continue; }
+    let at = open.matrices[k * DIRS + i] * vec4f(world + n * texel * (0.5 + 1.0 * (1.0 - c)), 1.0);
+    let s = textureSampleCompareLevel(open_maps, open_sampler, at.xy * vec2f(0.5, -0.5) + 0.5, k * DIRS + i, at.z);
+    sky += open.sky[i].rgb * c * s;
+    hidden += c * (1.0 - s);
+  }
+  // 一様な明るさ 1 の空なら、上向きの面で 1 になる
+  return vec4f(sky, hidden) * 2.0 / f32(DIRS);
+}
+// 日なたの物からの照り返し。太陽から見た絵の、近くの 32 か所を小さな光源とみなす (Dachsbacher & Stamminger 2005)
+fn lit_things(world: vec3f, n: vec3f) -> vec3f {
+  let sun = f.sun_dir.xyz;
+  let x = normalize(select(vec3f(1.0, 0.0, 0.0), vec3f(sun.z, 0.0, -sun.x), abs(sun.y) < 0.9999));
+  let y = cross(sun, x);
+  let center = open.ground[2].xyz;
+  let here = vec2f(dot(world - center, x), dot(world - center, y));
+  let wide = 8.0;
+  var sum = vec3f(0.0);
+  for (var i = 0; i < 32; i++) {
+    let u = (f32(i) + 0.5) / 32.0;
+    let a = f32(i) * 2.3999632;
+    let p = here + vec2f(cos(a), sin(a)) * u * wide;
+    if (max(abs(p.x), abs(p.y)) > 39.5) { continue; }
+    let uv = p / 40.0 * vec2f(0.5, -0.5) + 0.5;
+    let c = textureSampleLevel(ground_map, ground_sampler, uv, 2, 2.0).rgb;
+    let g = textureLoad(ground_place, vec2i(uv * MAP), 2, 0);
+    let d = center + x * p.x + y * p.y - sun * g.w - world;
+    let d2 = dot(d, d);
+    let l = d / sqrt(max(d2, 1e-4));
+    // 絵の中の広さを、面の上の広さに直す
+    let area = 2.0 * PI * wide * wide * u / 32.0 / max(dot(g.xyz, sun), 0.2);
+    sum += c * max(dot(n, l), 0.0) * max(-dot(g.xyz, l), 0.0) * area / (d2 + 1.0);
+  }
+  return sum / PI;
+}
+@fragment fn fs_open(q: Q) -> @location(0) vec4f {
+  let p = vec2i(q.clip.xy);
+  let size = vec2i(textureDimensions(gbuffer));
+  let g = textureLoad(gbuffer, p, 0);
+  if (g.w <= 0.0) { return vec4f(0.0, 0.0, 0.0, 1.0e5); }
+  let v = place_at(p, size).xyz;
+  let world = f.eye.xyz + f.right.xyz * v.x + f.up.xyz * v.y + f.forward.xyz * v.z;
+  let n = normalize(g.xyz);
+  let far = length(v);
+  // 段の終わりの手前から、次の段をなじませる
+  var sky = vec4f(0.0);
+  var rest = 1.0;
+  var reach = array<f32, 3>(12.0, 60.0, 400.0);
+  for (var k = 0; k < 3; k++) {
+    let mine = rest * (1.0 - smoothstep(0.65, 0.8, far / reach[k]));
+    if (mine > 0.0) { sky += sky_in(k, reach[k], world, n) * mine; }
+    rest -= mine;
+    if (rest <= 0.0) { break; }
+  }
+  var light = sh_at(n) * rest;
+  if (rest < 1.0) {
+    // 地面からの照り返し。下の半分を 3 段 × 5 方向で見る
+    let high = max(world.y - ground_height(world.xz), 0.05);
+    var below = vec3f(0.0);
+    for (var i = 0; i < 24; i++) {
+      let y = (f32(i) + 0.5) / 24.0;
+      let a = f32(i) * 2.3999632;
+      let d = vec3f(sqrt(1.0 - y * y) * cos(a), -y, sqrt(1.0 - y * y) * sin(a));
+      let c = dot(n, d);
+      if (c <= 0.0) { continue; }
+      let t = min(high / y, 80.0);
+      below += ground_at(world.xz + d.xz * t, t * 0.35).rgb * c;
+    }
+    light += lit_things(world, n) * (1.0 - rest);
+    // 隠れた向きには、周りの地面 (3 m と 8 m の輪) に照らされた物があるとみなす
+    var beside = vec3f(0.0);
+    for (var i = 0; i < 8; i++) {
+      let a = f32(i) * PI * 0.25;
+      beside += ground_at(world.xz + vec2f(cos(a), sin(a)) * select(8.0, 3.0, (i & 1) == 0), 1.5).rgb;
+    }
+    light += sky.rgb + (below * 2.0 / 24.0) * (1.0 - rest) + beside / 8.0 * sky.w * HIDDEN;
+  }
+  return vec4f(light, g.w);
 }
 
 // ---- 露出と色の変換 ----

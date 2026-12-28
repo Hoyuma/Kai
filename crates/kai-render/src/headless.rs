@@ -20,6 +20,8 @@ pub struct WorldTimes {
     pub frames: Vec<[f64; 3]>,
     /// 映り込みの写し 1 つを撮り直す GPU の時間 (ms)
     pub reflection_ms: f64,
+    /// 空の見え方の地図を全部撮り直す GPU の時間 (ms)
+    pub open_ms: f64,
     pub problems: Vec<String>,
 }
 
@@ -213,15 +215,20 @@ impl Headless {
         let mut problems = Vec::new();
         // 映り込みの写しは普段は撮り直さないので、別に測る
         let mut made = Vec::new();
+        let mut open = Vec::new();
         for _ in 0..6 {
             r.forget_reflections();
             r.render_world(&WorldScene { frame: req.frame, view: req.view, quality: req.quality });
             read(device, queue, r.output_texture(), [1, 1], 4)?;
-            made.push(r.world_gpu_ms().map_or(f64::NAN, |t| t[1] / f64::from(r.stats.reflections_made.max(1))));
+            let t = r.world_gpu_ms().unwrap_or([f64::NAN; 3]);
+            made.push(t[1] / f64::from(r.stats.reflections_made.max(1)));
+            open.push(t[2]);
         }
         made.remove(0);
         let reflections = r.stats.reflections;
         made.sort_by(f64::total_cmp);
+        open.remove(0);
+        open.sort_by(f64::total_cmp);
         for i in 0..frames + 5 {
             let mut view = req.view;
             view.pose *= glam::Mat4::from_rotation_y((i as f32 * 0.7).to_radians());
@@ -235,7 +242,13 @@ impl Headless {
                 out.push([cpu, r.world_gpu_ms().map_or(f64::NAN, |t| t[0]), all]);
             }
         }
-        Ok(WorldTimes { stats: crate::Stats { reflections, ..r.stats }, frames: out, reflection_ms: made[made.len() / 2], problems })
+        Ok(WorldTimes {
+            stats: crate::Stats { reflections, ..r.stats },
+            frames: out,
+            reflection_ms: made[made.len() / 2],
+            open_ms: open[open.len() / 2],
+            problems,
+        })
     }
 }
 

@@ -1204,8 +1204,8 @@ impl App {
         now.exposure_ev = s.environment.exposure_ev;
         now.haze = s.environment.haze;
         self.studio.problems = self.view.renderer.render_world(&WorldScene { frame: &now, view, quality: self.studio.quality });
-        // 映り込みは 1 枚に 1 つずつ新しくなる。そろうまで描き直す
-        if self.view.renderer.stats.reflections_waiting > 0 {
+        // 映り込みと空の見え方は、少しずつ新しくなる。そろうまで描き直す
+        if self.view.renderer.stats.reflections_waiting + self.view.renderer.stats.open_waiting > 0 {
             ui.ctx().request_repaint();
         }
     }

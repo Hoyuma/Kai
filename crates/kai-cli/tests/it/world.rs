@@ -607,6 +607,138 @@ fn e2e_world_reflections_agree_with_cycles() {
     }
 }
 
+// Integrity: INV-020
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_world_sky_light_is_blocked_by_as_much_as_the_wall_hides() {
+    let s = Set::new();
+    let plate = s.make("床", json!({"shape": "box", "size": [80, 1, 80]}), json!({"base_color": [0.5, 0.5, 0.5, 1], "roughness": 1}));
+    let wall = s.make("黒い壁", json!({"shape": "box", "size": [1, 40, 80]}), json!({"base_color": [0, 0, 0, 1], "roughness": 1}));
+    let store = s.kai.open_project("p").unwrap();
+    // どこを見ても同じ明るさの空
+    let even = kai_core::geom::sky::EnvMap { width: 64, height: 32, data: vec![[1.0; 3]; 64 * 32] };
+    std::fs::write(store.path("imports/even.hdr").unwrap(), even.write_hdr()).unwrap();
+    let r = call(&s.kai, "world_resource_import", json!({"project": "p", "path": "imports/even.hdr"}));
+    let id = r["resource"].as_str().or(r["resource_id"].as_str()).unwrap().to_string();
+    s.edit(json!([{"op": "place", "asset_id": plate, "location": [0, -0.5, 0]}, above(12.0),
+        {"op": "set_environment", "environment": {"sun_intensity": 0, "hdri": {"resource": id, "mode": "lighting"}}}]));
+    // 画面の幅は 8.23 m。右が +X
+    let line = |q| {
+        let (px, _) = s.draw(256, q);
+        [-3.0f32, 0.0, 3.0].map(|x| {
+            let c = (128.0 + x / 8.23 * 256.0) as u32;
+            mean(&px, 256, c - 3..c + 3, 125..131)[1]
+        })
+    };
+    let open = [Quality::Standard, Quality::High].map(line);
+    // 壁の面は x = -6
+    s.edit(json!([{"op": "place", "asset_id": wall, "location": [-6.5, 20, 0]}]));
+    for (q, open) in [Quality::Standard, Quality::High].into_iter().zip(open) {
+        for ((x, got), before) in [-3.0f32, 0.0, 3.0].into_iter().zip(line(q)).zip(open) {
+            // 高さ H の長い壁から d 離れた水平な面が見る空は (1 + cos(atan(H / d))) / 2
+            let want = 0.5 + 0.5 * (40.0f32 / (x + 6.0)).atan().cos();
+            assert!((got / before - want).abs() < 0.07, "{q:?} {x} m: {} / {want}", got / before);
+        }
+    }
+}
+
+// Integrity: INV-020
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_world_lit_ground_colours_the_shaded_side() {
+    use kai_core::geom::terrain::{Relief, Surface, Terrain};
+    let s = Set::new();
+    let t = Terrain {
+        generator: 1,
+        seed: 1,
+        size_m: 400.0,
+        cells: 16,
+        focus: 1.0,
+        relief: Relief::Flat,
+        surface: Surface { snow: 0.0, soil: [0.7, 0.05, 0.05], rock: [0.7, 0.05, 0.05], ..Default::default() },
+    };
+    let white = s.make("白い箱", json!({"shape": "box", "size": [2, 2, 2]}), json!({"base_color": [0.8, 0.8, 0.8, 1], "roughness": 1}));
+    // 太陽は +Z (奥から手前) の側。-Z の面は日陰になる
+    s.edit(json!([{"op": "set_terrain", "terrain": t}, {"op": "place", "asset_id": white, "location": [0, 1, 0]},
+        {"op": "set_camera", "name": "c", "location": [0, 1, -8], "look_at": [0, 1, 0], "focal_length_mm": 50},
+        {"op": "set_environment", "environment": {"sun_elevation_deg": 60, "sun_azimuth_deg": 0, "ground_albedo": [0.3, 0.3, 0.3]}}]));
+    let side = |q| {
+        let c = mean(&s.draw(128, q).0, 128, 56..72, 56..72);
+        c[0] / c[1]
+    };
+    let plain = side(Quality::Draft);
+    let red = [Quality::Standard, Quality::High].map(side);
+    assert!(red.iter().all(|r| *r > plain * 1.4), "赤い地面の照り返しで赤みが増す: {red:?} / {plain}");
+    // 地面を撮る目は遠くに置く。その間の霞が、照り返しに混ざってはいけない
+    s.edit(json!([{"op": "set_environment", "environment": {"sun_elevation_deg": 60, "sun_azimuth_deg": 0, "ground_albedo": [0.3, 0.3, 0.3], "haze": {"visibility_km": 4}}}]));
+    let hazy = side(Quality::Standard);
+    assert!((hazy / red[0] - 1.0).abs() < 0.1, "8 m 先の色は、霞があってもほとんど同じ: {hazy} / {}", red[0]);
+}
+
+// Integrity: INV-020
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_world_a_sunlit_wall_colours_the_shade_beside_it() {
+    let s = Set::new();
+    let plate = flat_gray(&s);
+    let wall = |name: &str, c: [f32; 4]| {
+        s.make(name, json!({"shape": "box", "size": [0.3, 4, 8]}), json!({"name": name, "base_color": c, "roughness": 1}))
+    };
+    let (red, black) = (wall("赤", [0.6, 0.03, 0.03, 1.0]), wall("黒", [0.0, 0.0, 0.0, 1.0]));
+    let post = s.make("柱", json!({"shape": "box", "size": [1, 2, 1]}), json!({"roughness": 1}));
+    // 太陽は +X の側。柱の影が、-X にある壁の方へ伸びる
+    let g = s.edit(json!([{"op": "place", "asset_id": plate}, {"op": "place", "asset_id": post, "location": [1, 1, 0]},
+        {"op": "place", "asset_id": black, "location": [-2.5, 2, 0]}, above(12.0),
+        {"op": "set_environment", "environment": {"sun_elevation_deg": 45, "sun_azimuth_deg": 90}}]));
+    let shade = |q| {
+        let c = (128.0 - 0.6 / 8.23 * 256.0) as u32;
+        let c = mean(&s.draw(256, q).0, 256, c - 3..c + 3, 125..131);
+        c[0] / c[2]
+    };
+    let before = [Quality::Standard, Quality::High].map(shade);
+    let node = g["ids"][2].clone();
+    s.edit(json!([{"op": "remove", "id": node}, {"op": "place", "asset_id": red, "location": [-2.5, 2, 0]}]));
+    for (q, before) in [Quality::Standard, Quality::High].into_iter().zip(before) {
+        assert!(shade(q) > before * 1.5, "{q:?}: 日なたの赤い壁の色が影に出る: {} / {before}", shade(q));
+    }
+}
+
+// Integrity: INV-020
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_world_sky_light_settles_and_does_not_depend_on_where_the_camera_turns() {
+    let s = Set::new();
+    let plate = flat_gray(&s);
+    let post = s.make("柱", json!({"shape": "box", "size": [1, 3, 1]}), json!({"roughness": 1}));
+    s.edit(json!([{"op": "place", "asset_id": plate}, {"op": "place", "asset_id": post, "location": [0, 1.5, 0]},
+        {"op": "set_camera", "name": "c", "location": [0, 2, 9], "look_at": [0, 1, 0], "focal_length_mm": 35}]));
+    let store = s.kai.open_project("p").unwrap();
+    let (_, w, _) = s.kai.world(&store, &s.world).unwrap();
+    let mut frame = s.kai.frame(&store, &w, None).unwrap();
+    let view = w.camera(None).unwrap().view(None, 0.0);
+    let mut r = s.gpu.renderer().unwrap();
+    r.reflections_per_frame = 1;
+    r.resize([320, 180]);
+    let mut draw = |frame: &kai_core::world::Frame, view| {
+        assert!(r.render_world(&kai_render::WorldScene { frame, view, quality: Quality::Standard }).is_empty());
+        (r.stats.open_made, r.stats.open_waiting)
+    };
+    let mut settle = |frame: &kai_core::world::Frame, view| (1..60).find(|_| draw(frame, view).1 == 0).expect("いつまでも終わらない");
+    assert!(settle(&frame, view) > 3, "少しずつ撮る");
+    let mut turned = view;
+    turned.pose *= glam::Mat4::from_rotation_y(1.0);
+    assert_eq!(settle(&frame, turned), 1);
+    assert_eq!(draw(&frame, turned), (0, 0), "見る向きを変えるだけなら撮り直さない");
+    let post = frame.batches.iter().find(|b| b.worlds[0].w_axis.y > 1.0).unwrap().owners[0].clone();
+    frame.preview_move(&std::collections::HashMap::from([(post, glam::Mat4::from_translation(glam::Vec3::new(2.0, 1.5, 0.0)))]));
+    assert!(draw(&frame, view).0 > 0, "物が動いたら撮り直す");
+    // 視点が離れたら撮り直す
+    while draw(&frame, view).1 > 0 {}
+    let mut away = view;
+    away.pose.w_axis.x += 30.0;
+    assert!(draw(&frame, away).0 > 0);
+}
+
 /// 直す前は、GPU を十数個同時に開け閉めすると 60 秒待っても終わらなかった。
 #[test]
 #[ignore = "e2e: GPU が要る"]

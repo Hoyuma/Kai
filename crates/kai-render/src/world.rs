@@ -1,6 +1,6 @@
 //! 世界を描くパス (ADR 0013)。形状は造形の描画と同じものを使う。
 
-use crate::{DEPTH, Renderer, Stats, Uv, Vertex, near, texture};
+use crate::{DEPTH, Renderer, Stats, Uv, Vertex, near, open, texture};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3, Vec4};
 use kai_core::geom::texture::{Texture, Wrap, srgb_decode, srgb_encode};
@@ -88,6 +88,7 @@ struct Sized {
     gbuffer_depth: wgpu::TextureView,
     raw: wgpu::TextureView,
     ao: wgpu::TextureView,
+    open: wgpu::TextureView,
     ao_bind: wgpu::BindGroup,
     blur_bind: wgpu::BindGroup,
     linear: Option<wgpu::Texture>,
@@ -103,6 +104,12 @@ struct Air {
 pub(crate) struct World {
     near_tools: near::Tools,
     near: Option<near::Near>,
+    open: Option<open::Open>,
+    open_data: wgpu::Buffer,
+    open_layout: wgpu::BindGroupLayout,
+    open_pass: wgpu::RenderPipeline,
+    shrink_layout: wgpu::BindGroupLayout,
+    shrink: wgpu::RenderPipeline,
     probes: wgpu::Buffer,
     frame_layout: wgpu::BindGroupLayout,
     maps_layout: wgpu::BindGroupLayout,
@@ -127,6 +134,8 @@ pub(crate) struct World {
     depth: Set,
     shadow: Set,
     shadow_mask: Set,
+    open_shadow: Set,
+    open_shadow_mask: Set,
     sky: wgpu::RenderPipeline,
     ao: wgpu::RenderPipeline,
     blur: wgpu::RenderPipeline,
@@ -163,6 +172,8 @@ struct Eye {
     near: f32,
     size: [u32; 2],
     exposure_ev: f32,
+    /// あれば、[半径, 目の高さ] (m) で平らに写す
+    flat: Option<[f32; 2]>,
 }
 
 impl Eye {
@@ -177,14 +188,26 @@ impl Eye {
             near: v.near,
             size,
             exposure_ev: v.exposure_ev,
+            flat: None,
         }
     }
     fn face(at: Vec3, (forward, up): (Vec3, Vec3), side: u32) -> Self {
-        Self { at, right: forward.cross(up), up, forward, tan: [1.0; 2], near: 0.05, size: [side; 2], exposure_ev: 0.0 }
+        Self { at, right: forward.cross(up), up, forward, tan: [1.0; 2], near: 0.05, size: [side; 2], exposure_ev: 0.0, flat: None }
     }
     /// 奥行きを反転し、奥の限界を置かない。遠くの山までちらつかない
     fn view_proj(&self) -> Mat4 {
         let [tx, ty] = self.tan;
+        if let Some([r, lift]) = self.flat {
+            // 中心の手前 2 km から奥 2 km まで
+            let row = |v: Vec3, k: f32, add: f32| (v * k).extend(add - v.dot(self.at) * k);
+            return Mat4::from_cols(
+                row(self.right, 1.0 / r, 0.0),
+                row(self.up, 1.0 / r, 0.0),
+                row(self.forward, -1.0 / 4000.0, 0.5 + lift / 4000.0),
+                Vec4::W,
+            )
+            .transpose();
+        }
         let proj =
             Mat4::from_cols_array(&[1.0 / tx, 0.0, 0.0, 0.0, 0.0, 1.0 / ty, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, self.near, 0.0]);
         let pose = Mat4::from_cols(self.right.extend(0.0), self.up.extend(0.0), (-self.forward).extend(0.0), self.at.extend(1.0));
@@ -221,10 +244,23 @@ struct Shot<'a> {
     picked: &'a Picked,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum What {
+    /// 見えるもの全部
+    View,
+    /// 影の地図だけ。向きでは省かない
+    Maps { coarse: bool },
+    /// 地形と道路と、置いた床だけ。影はすべての物が落とす
+    Ground,
+    /// 地面のほかの物だけ。平らに写す範囲で選ぶ
+    Objects,
+}
+
 /// 何をどう選ぶか
 struct Choice<'a> {
     eye: &'a Eye,
     casts: &'a [Cascade; CASCADES],
+    what: What,
     /// 影も描くか
     shadows: bool,
     /// 写しを撮る物。自分は写さないが、影は落とす
@@ -307,6 +343,7 @@ impl World {
             image(8, exact, d2, false),
             uniform(9, false, size_of::<[[f32; 4]; near::SLOTS]>()),
             image(10, smooth, wgpu::TextureViewDimension::CubeArray, false),
+            image(11, exact, d2, false),
         ]);
         let cascade_layout = layout(&[uniform(0, true, 16)]);
         let material_layout = layout(&[uniform(0, true, size_of::<MaterialData>())]);
@@ -336,6 +373,7 @@ impl World {
             samples: u32,
             /// (書く, 比べ方)
             depth: Option<(bool, wgpu::CompareFunction)>,
+            stored: wgpu::TextureFormat,
             blend: Option<wgpu::BlendState>,
             coverage: bool,
             bias: wgpu::DepthBiasState,
@@ -358,7 +396,7 @@ impl World {
                 },
                 primitive: wgpu::PrimitiveState { front_face, cull_mode, ..Default::default() },
                 depth_stencil: k.depth.map(|(write, compare)| wgpu::DepthStencilState {
-                    format: DEPTH,
+                    format: k.stored,
                     depth_write_enabled: Some(write),
                     depth_compare: Some(compare),
                     stencil: Default::default(),
@@ -386,6 +424,7 @@ impl World {
             format: Some(HDR),
             samples: SAMPLES,
             depth: Some((write, GreaterEqual)),
+            stored: DEPTH,
             blend,
             coverage,
             bias: Default::default(),
@@ -398,6 +437,7 @@ impl World {
             format: None,
             samples: 1,
             depth: Some((true, LessEqual)),
+            stored: DEPTH,
             blend: None,
             coverage: false,
             bias: wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
@@ -412,6 +452,7 @@ impl World {
                     format: Some(format),
                     samples,
                     depth,
+                    stored: DEPTH,
                     blend: None,
                     coverage: false,
                     bias: Default::default(),
@@ -423,6 +464,20 @@ impl World {
         };
 
         let near_tools = near::Tools::new(device, &frame_layout, |layout, fs| full(layout, fs, HDR, 1, None));
+
+        let open_layout = layout(&[
+            image(0, exact, d2, false),
+            uniform(1, false, size_of::<open::OpenData>()),
+            image(2, wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2Array, false),
+            sampler(3, wgpu::SamplerBindingType::Comparison),
+            image(4, smooth, wgpu::TextureViewDimension::D2Array, false),
+            image(5, exact, wgpu::TextureViewDimension::D2Array, false),
+            sampler(6, filtering),
+        ]);
+        let shrink_layout = layout(&[image(0, smooth, d2, false), sampler(1, filtering)]);
+        let shrink = full(&pl(&[Some(&frame_layout), Some(&shrink_layout)]), "fs_shrink", HDR, 1, None);
+        let open_pl = pl(&[Some(&frame_layout), Some(&open_layout)]);
+        let open_pass = full(&open_pl, "fs_open", HDR, 1, None);
 
         let empty = |size: usize, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
@@ -502,16 +557,16 @@ impl World {
         };
         let timer = device.features().contains(wgpu::Features::TIMESTAMP_QUERY).then(|| {
             (
-                device.create_query_set(&wgpu::QuerySetDescriptor { label: None, ty: wgpu::QueryType::Timestamp, count: 4 }),
+                device.create_query_set(&wgpu::QuerySetDescriptor { label: None, ty: wgpu::QueryType::Timestamp, count: 6 }),
                 device.create_buffer(&wgpu::BufferDescriptor {
                     label: None,
-                    size: wgpu::QUERY_RESOLVE_BUFFER_ALIGNMENT * 2,
+                    size: wgpu::QUERY_RESOLVE_BUFFER_ALIGNMENT * 3,
                     usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
                     mapped_at_creation: false,
                 }),
                 device.create_buffer(&wgpu::BufferDescriptor {
                     label: None,
-                    size: 32,
+                    size: 48,
                     usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
                     mapped_at_creation: false,
                 }),
@@ -526,6 +581,8 @@ impl World {
             depth: set(depth_kind),
             shadow: set(shadow(None)),
             shadow_mask: set(shadow(Some("fs_shadow_mask"))),
+            open_shadow: set(Kind { stored: open::FORMAT, ..shadow(None) }),
+            open_shadow_mask: set(Kind { stored: open::FORMAT, ..shadow(Some("fs_shadow_mask")) }),
             sky: full(&sky_pl, "fs_sky", HDR, SAMPLES, Some((false, GreaterEqual))),
             ao: full(&ao_pl, "fs_ao", HDR, 1, None),
             blur: full(&ao_pl, "fs_ao_blur", HDR, 1, None),
@@ -536,6 +593,12 @@ impl World {
             ao_params: empty(16, wgpu::BufferUsages::UNIFORM),
             near_tools,
             near: None,
+            open: None,
+            open_data: empty(size_of::<open::OpenData>(), wgpu::BufferUsages::UNIFORM),
+            open_layout,
+            open_pass,
+            shrink_layout,
+            shrink,
             probes: empty(size_of::<[[f32; 4]; near::SLOTS]>(), wgpu::BufferUsages::UNIFORM),
             cascade_bind,
             none_bind,
@@ -582,7 +645,7 @@ impl World {
         let read = attach | wgpu::TextureUsages::TEXTURE_BINDING;
         let small = size.map(|v| v.div_ceil(2));
         let hdr = view(&texture(device, size, HDR, SAMPLES, read, &[]));
-        let [gbuffer, raw, ao] = [0; 3].map(|_| view(&texture(device, small, HDR, 1, read, &[])));
+        let [gbuffer, raw, ao, open] = [0; 4].map(|_| view(&texture(device, small, HDR, 1, read, &[])));
         let from = |v: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,
@@ -608,6 +671,7 @@ impl World {
             gbuffer,
             raw,
             ao,
+            open,
             linear: None,
         });
     }
@@ -888,6 +952,14 @@ fn material_of<'a>(b: &'a Batch, own: &'a Material) -> &'a Material {
     b.materials.iter().find(|m| m.name == own.name).unwrap_or(own)
 }
 
+/// 床のように平らか。高さが、広さの 2% に満たない。
+fn is_floor(own: Option<Bounds>, world: Mat4) -> bool {
+    let Some(own) = own else { return false };
+    let c = own.corners().map(|c| world.transform_point3(c));
+    let size = c.iter().copied().fold(Vec3::MIN, Vec3::max) - c.iter().copied().fold(Vec3::MAX, Vec3::min);
+    size.y < 0.02 * size.x.max(size.z)
+}
+
 /// 周りが映って見える材質か。粗さの画像があるときは、滑らかな所を含むかもしれないとみなす。
 fn glossy(m: &Material, t: Option<&PartTextures>) -> bool {
     m.roughness < 0.5 || m.clearcoat > 0.0 || t.is_some_and(|t| t.sets[1] & 2 != 0)
@@ -1088,15 +1160,19 @@ impl Renderer {
         self.stats = Stats { geometry_bytes: self.bytes(), instances: frame.instances as u32, ..Default::default() };
         self.send_lights(w, frame);
 
+        // ---- 空の見え方 ----
+        let use_ao = scene.quality != Quality::Draft;
+        if use_ao {
+            self.update_open(w, frame, &ready, &eye);
+        }
         // ---- 近くの写し ----
         let slots = self.update_near(w, frame, &ready, &eye, (sun_dir, shadows), mirror);
 
         // ---- 描くものを選んで、値を送る ----
         let casts = cascades(eye.at, eye.forward, eye.tan, far, sun_dir, side);
-        let picked = self.pick(w, frame, &ready, &Choice { eye: &eye, casts: &casts, shadows, hidden: None, slots });
+        let picked = self.pick(w, frame, &ready, &Choice { eye: &eye, casts: &casts, what: What::View, shadows, hidden: None, slots });
         self.stats.visible = picked.seen;
         self.send_draws(w, &picked.visible, &picked.materials);
-        let use_ao = scene.quality != Quality::Draft;
         self.send_frame(w, frame, &eye, &casts, use_ao, true);
         let slices = if scene.quality == Quality::High { [1.2f32, 4.0, 8.0, 0.0] } else { [1.2, 2.0, 6.0, 0.0] };
         self.queue.write_buffer(&w.ao_params, 0, bytemuck::cast_slice(&slices));
@@ -1108,7 +1184,8 @@ impl Renderer {
         let s = w.sized.as_ref().expect("sized");
         let near = w.near.as_ref().map_or(&w.near_tools.none, |n| &n.all);
         let ao = if use_ao { &s.ao } else { &w.no_ao };
-        let light_bind = self.light_bind(w, ao, near, &w.air.as_ref().expect("set").background);
+        let opened = if use_ao && w.open.is_some() { &s.open } else { &w.no_ao };
+        let light_bind = self.light_bind(w, ao, opened, near, &w.air.as_ref().expect("set").background);
         let frame_bind = w.frame_bind.as_ref().expect("bound");
 
         // ---- 描く ----
@@ -1119,6 +1196,30 @@ impl Renderer {
         submitted += self.draw_shadows(shot, &mut enc, stamp(Some(0), None));
         if use_ao {
             submitted += self.draw_places(shot, &mut enc, [&s.gbuffer, &s.gbuffer_depth]);
+            if let Some(o) = w.open.as_ref() {
+                let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: None,
+                    layout: &w.open_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&s.gbuffer) },
+                        wgpu::BindGroupEntry { binding: 1, resource: w.open_data.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&o.all) },
+                        wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&w.shadow_sampler) },
+                        wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&o.ground_all) },
+                        wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&o.place_all) },
+                        wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&w.clamp) },
+                    ],
+                });
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("open"),
+                    color_attachments: &[color_to(&s.open, None)],
+                    ..Default::default()
+                });
+                pass.set_pipeline(&w.open_pass);
+                pass.set_bind_group(0, frame_bind, &[]);
+                pass.set_bind_group(1, &bind, &[]);
+                pass.draw(0..3, 0..1);
+            }
             for (to, bind, pipeline) in [(&s.raw, &s.ao_bind, &w.ao), (&s.ao, &s.blur_bind, &w.blur)] {
                 let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("ao"),
@@ -1248,6 +1349,199 @@ impl Renderer {
         slots
     }
 
+    /// 空の見え方の地図のうち、足りないものと古いものを撮る (契約 §18)。
+    fn update_open(&mut self, w: &mut World, frame: &Frame, ready: &[bool], eye: &Eye) {
+        let mut o = w.open.take().unwrap_or_else(|| open::Open::new(&self.device));
+        let dirs = open::directions();
+        let air = &frame.atmosphere;
+        // 向き 1 つ分の広さ (約 25 度) にならした空
+        let env = &air.lighting.specular[2];
+        for (i, d) in dirs.iter().enumerate() {
+            o.data.dirs[i] = d.extend(0.0).to_array();
+            o.data.sky[i] = env.sample(*d).extend(0.0).to_array();
+        }
+        let sign = |v: &dyn Fn(&mut DefaultHasher)| {
+            let mut h = DefaultHasher::new();
+            (w.content, ready).hash(&mut h);
+            v(&mut h);
+            h.finish().max(1)
+        };
+        let whole = |c: Vec3| c.to_array().map(f32::to_bits);
+        let reach = |unit: usize| match unit.checked_sub(open::GROUND.len()) {
+            None => open::GROUND[unit],
+            Some(k) => open::REACH[k * open::BATCH / open::DIRS],
+        };
+        let mut stale: Vec<(usize, u64)> = Vec::new();
+        for (unit, made) in o.made.iter().enumerate() {
+            let center = whole(open::center(eye.at, reach(unit)));
+            let now = sign(&|h| {
+                center.hash(h);
+                if unit < open::GROUND.len() {
+                    (w.shadow_map.0, &air.key, format!("{:?}", frame.lights)).hash(h);
+                }
+            });
+            if *made != now {
+                stale.push((unit, now));
+            }
+        }
+        // 撮ったことのないもの、次に、長く待っているものから
+        stale.sort_by_key(|(u, _)| (o.made[*u] != 0, (*u + open::UNITS - o.next) % open::UNITS));
+        let budget = if self.reflections_per_frame == usize::MAX { usize::MAX } else { open::UNITS_PER_FRAME };
+        let now: Vec<_> = stale.iter().take(budget).copied().collect();
+        for (n, (unit, sign)) in now.iter().enumerate() {
+            let center = open::center(eye.at, reach(*unit));
+            let mut enc = self.device.create_command_encoder(&Default::default());
+            let time = [(n == 0).then_some(4), (n + 1 == now.len()).then_some(5)];
+            if *unit < open::GROUND.len() {
+                self.shoot_ground(w, &mut o, &mut enc, frame, ready, (*unit, center), time);
+            } else {
+                self.shoot_sky(w, &mut o, &mut enc, frame, ready, (*unit - open::GROUND.len(), center, reach(*unit)), time);
+            }
+            if let (Some((q, resolve, read)), Some(_)) = (&w.timer, time[1]) {
+                enc.resolve_query_set(q, 4..6, resolve, wgpu::QUERY_RESOLVE_BUFFER_ALIGNMENT * 2);
+                enc.copy_buffer_to_buffer(resolve, wgpu::QUERY_RESOLVE_BUFFER_ALIGNMENT * 2, read, 32, 16);
+            }
+            self.queue.submit([enc.finish()]);
+            o.made[*unit] = *sign;
+            o.next = (*unit + 1) % open::UNITS;
+        }
+        self.queue.write_buffer(&w.open_data, 0, bytemuck::bytes_of(&o.data));
+        self.stats.open_made = now.len() as u32;
+        self.stats.open_waiting = (stale.len() - now.len()) as u32;
+        self.stats.open_bytes = o.bytes;
+        w.open = Some(o);
+    }
+
+    /// 空の 4 つの向きから、影の地図を撮る。
+    #[expect(clippy::too_many_arguments)]
+    fn shoot_sky(
+        &mut self,
+        w: &mut World,
+        o: &mut open::Open,
+        enc: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        ready: &[bool],
+        (unit, center, reach): (usize, Vec3, f32),
+        [begin, end]: [Option<u32>; 2],
+    ) {
+        let (dirs, first) = (open::directions(), unit * open::BATCH);
+        let casts: [Cascade; CASCADES] =
+            std::array::from_fn(|k| cast(center, reach, [0.0, 1.0], dirs[(first + k) % open::DIRS], open::SIDE));
+        let eye = Eye::face(center, near::FACES[0], open::SIDE);
+        // 近くの段だけ、元の形で撮る
+        let what = What::Maps { coarse: reach > open::REACH[0] };
+        let picked =
+            self.pick(w, frame, ready, &Choice { eye: &eye, casts: &casts, what, shadows: true, hidden: None, slots: HashMap::new() });
+        self.send_draws(w, &picked.visible, &picked.materials);
+        self.send_frame(w, frame, &eye, &casts, false, false);
+        for (k, list) in picked.shadow.iter().enumerate() {
+            o.data.matrices[first + k] = casts[k].matrix.to_cols_array_2d();
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("open"),
+                depth_stencil_attachment: depth_to(&o.layers[first + k], 1.0, wgpu::StoreOp::Store),
+                timestamp_writes: stamps(w, begin.filter(|_| k == 0), end.filter(|_| k + 1 == CASCADES)),
+                ..Default::default()
+            });
+            pass.set_bind_group(0, w.frame_bind.as_ref().expect("bound"), &[]);
+            pass.set_bind_group(2, &w.cascade_bind, &[k as u32 * w.cascade_stride]);
+            self.stats.submitted +=
+                self.run(Shot { w, frame, picked: &picked }, &mut pass, list, [&w.open_shadow, &w.open_shadow_mask, &w.open_shadow]);
+        }
+    }
+
+    /// 照らされた地面を、真上から撮る。明るさと、中心からの深さ。
+    #[expect(clippy::too_many_arguments)]
+    fn shoot_ground(
+        &mut self,
+        w: &mut World,
+        o: &mut open::Open,
+        enc: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        ready: &[bool],
+        (unit, center): (usize, Vec3),
+        [begin, end]: [Option<u32>; 2],
+    ) {
+        let r = open::GROUND[unit];
+        let sun = Vec3::from(frame.atmosphere.sun.direction).normalize_or(Vec3::Y);
+        // 影は 1 段で全体を覆い、残りの段には何も入れない
+        let casts: [Cascade; CASCADES] =
+            std::array::from_fn(|k| cast(center, if k == 0 { r * 1.5 } else { 1.0e-3 }, [0.0, 1.0e9], sun, w.shadow_map.0));
+        // 真上から見た地面か、太陽から見た物か
+        let from_sun = unit == open::FROM_SUN;
+        let towards = if from_sun { sun } else { Vec3::Y };
+        let right = if from_sun { casts[0].axes[0] } else { Vec3::X };
+        let up = towards.cross(right);
+        let mut eye = Eye {
+            at: center,
+            right,
+            up,
+            forward: -towards,
+            tan: [1.0; 2],
+            near: 0.05,
+            size: [open::SIDE; 2],
+            exposure_ev: 0.0,
+            flat: Some([r, 0.0]),
+        };
+        let choice = Choice {
+            eye: &eye,
+            casts: &casts,
+            what: if from_sun { What::Objects } else { What::Ground },
+            shadows: true,
+            hidden: None,
+            slots: HashMap::new(),
+        };
+        let picked = self.pick(w, frame, ready, &choice);
+        self.send_draws(w, &picked.visible, &picked.materials);
+        // 高さは中心から測る。半精度なので、遠くから測ると粗くなる
+        self.send_frame(w, frame, &eye, &casts, false, false);
+        let mut first = self.device.create_command_encoder(&Default::default());
+        let mut count = self.draw_places(Shot { w, frame, picked: &picked }, &mut first, [&o.place[unit], &o.flat_depth]);
+        self.queue.submit([first.finish()]);
+        // 明るさは、どこも真上から見たものにする。中心から見ると、近くの路面が真横から照って見える
+        eye.at += towards * 1.0e4;
+        eye.flat = Some([r, 1.0e4]);
+        self.send_frame(w, frame, &eye, &casts, false, false);
+        o.data.ground[unit] = center.extend(r).to_array();
+        let sky = &w.air.as_ref().expect("set").env;
+        let bind = self.light_bind(w, &w.no_ao, &w.no_ao, &w.near_tools.none, sky);
+        let frame_bind = w.frame_bind.as_ref().expect("bound");
+        let shot = Shot { w, frame, picked: &picked };
+        count += self.draw_shadows(shot, enc, stamps(w, begin, None));
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("ground"),
+                color_attachments: &[color_to(&o.hdr, Some(&o.ground[unit][0]))],
+                depth_stencil_attachment: depth_to(&o.depth, 0.0, wgpu::StoreOp::Discard),
+                ..Default::default()
+            });
+            pass.set_bind_group(0, frame_bind, &[]);
+            pass.set_bind_group(2, &bind, &[]);
+            count += self.run(shot, &mut pass, &picked.main, [&w.opaque, &w.mask, &w.blend]);
+        }
+        let levels = &o.ground[unit];
+        for l in 1..levels.len() {
+            let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &w.shrink_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&levels[l - 1]) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&w.clamp) },
+                ],
+            });
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shrink"),
+                color_attachments: &[color_to(&levels[l], None)],
+                timestamp_writes: stamps(w, None, end.filter(|_| l + 1 == levels.len())),
+                ..Default::default()
+            });
+            pass.set_pipeline(&w.shrink);
+            pass.set_bind_group(0, frame_bind, &[]);
+            pass.set_bind_group(1, &bind, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        self.stats.submitted += count;
+    }
+
     /// 物の中心から 6 面を描き、写しにする。
     fn shoot_near(
         &mut self,
@@ -1267,12 +1561,18 @@ impl Renderer {
         for (face, look) in near::FACES.into_iter().enumerate() {
             let eye = Eye::face(c.center, look, n.side);
             // 影は 6 面で同じなので、最初の 1 回だけ描く
-            let choice =
-                Choice { eye: &eye, casts: &casts, shadows: shadows && face == 0, hidden: Some(c.instance), slots: HashMap::new() };
+            let choice = Choice {
+                eye: &eye,
+                casts: &casts,
+                what: What::View,
+                shadows: shadows && face == 0,
+                hidden: Some(c.instance),
+                slots: HashMap::new(),
+            };
             let picked = self.pick(w, frame, ready, &choice);
             self.send_draws(w, &picked.visible, &picked.materials);
             self.send_frame(w, frame, &eye, &casts, false, false);
-            let bind = self.light_bind(w, &w.no_ao, &w.near_tools.none, sky);
+            let bind = self.light_bind(w, &w.no_ao, &w.no_ao, &w.near_tools.none, sky);
             let frame_bind = w.frame_bind.as_ref().expect("bound");
             let mut enc = self.device.create_command_encoder(&Default::default());
             let shot = Shot { w, frame, picked: &picked };
@@ -1306,7 +1606,7 @@ impl Renderer {
 
     /// 描くものを選ぶ。
     fn pick(&self, w: &World, frame: &Frame, ready: &[bool], c: &Choice) -> Picked {
-        let Choice { eye, casts, shadows, hidden, slots } = c;
+        let Choice { eye, casts, shadows, hidden, slots, what } = c;
         let (planes, pixel) = (eye.planes(), eye.pixel());
         let mut out = Picked::default();
         let mut glass: Vec<(f32, Draw)> = Vec::new();
@@ -1360,7 +1660,16 @@ impl Renderer {
                         (from, to)
                     };
                     let seen = |i: u32| {
-                        if *hidden == Some(i) || (simple && coarse(i) != (level == 1)) {
+                        if matches!(what, What::Ground | What::Objects) {
+                            let s = w.spheres[i as usize];
+                            let d = s.truncate() - eye.at;
+                            let r = eye.flat.map_or(0.0, |f| f[0]) + s.w;
+                            let ground = b.owners.iter().all(String::is_empty)
+                                || (s.w > near::LARGE && is_floor(g.bounds, b.worlds[(i - range.start) as usize]));
+                            let inside = d.dot(eye.right).abs() < r && d.dot(eye.up).abs() < r;
+                            return if *what == What::Ground { ground } else { !ground && inside && (level == 1) == simple };
+                        }
+                        if matches!(what, What::Maps { .. }) || *hidden == Some(i) || (simple && coarse(i) != (level == 1)) {
                             return false;
                         }
                         let s = w.spheres[i as usize];
@@ -1372,13 +1681,17 @@ impl Renderer {
                     out.seen += to - from;
                     if *shadows {
                         for (k, c) in casts.iter().enumerate() {
-                            if simple && (k >= 2) != (level == 1) {
+                            let far = match what {
+                                What::Maps { coarse } => *coarse,
+                                _ => k >= 2,
+                            };
+                            if simple && far != (level == 1) {
                                 continue;
                             }
                             push(&mut out.shadow[k], &|i| {
                                 let s = w.spheres[i as usize];
                                 // 写しの影は 6 面で使い回すので、向きでは省かない
-                                c.sees(s) && (hidden.is_some() || can_shade(eye.at, eye.forward, &planes, c, s))
+                                c.sees(s) && (*what != What::View || hidden.is_some() || can_shade(eye.at, eye.forward, &planes, c, s))
                             });
                         }
                     }
@@ -1422,8 +1735,10 @@ impl Renderer {
             sun_dir: sun_dir.extend(flag(disc)).to_array(),
             sun: [sun[0], sun[1], sun[2], 2f32.powf(eye.exposure_ev)],
             sh: a.lighting.sh.map(|c| [c[0], c[1], c[2], 0.0]),
+            // 平らに写すときの目は遠くにあるので、間の霞を入れない
             haze: frame
                 .haze
+                .filter(|_| eye.flat.is_none())
                 .map_or([0.0, 1.0, 0.0, (steps - 1) as f32], |h| [3.912 / (h.visibility_km * 1000.0), h.height_m, 1.0, (steps - 1) as f32]),
             size: [eye.size[0] as f32, eye.size[1] as f32, flag(use_ao), frame.lights.len().min(64) as f32],
         };
@@ -1445,7 +1760,14 @@ impl Renderer {
         self.queue.write_buffer(&w.lights, 0, bytemuck::cast_slice(&lights));
     }
 
-    fn light_bind(&self, w: &World, ao: &wgpu::TextureView, near: &wgpu::TextureView, sky: &wgpu::TextureView) -> wgpu::BindGroup {
+    fn light_bind(
+        &self,
+        w: &World,
+        ao: &wgpu::TextureView,
+        open: &wgpu::TextureView,
+        near: &wgpu::TextureView,
+        sky: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
         let air = w.air.as_ref().expect("set");
         let tex = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
         let smp = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::Sampler(v) };
@@ -1464,6 +1786,7 @@ impl Renderer {
                 tex(8, ao),
                 wgpu::BindGroupEntry { binding: 9, resource: w.probes.as_entire_binding() },
                 tex(10, near),
+                tex(11, open),
             ],
         })
     }
@@ -1626,26 +1949,33 @@ impl Renderer {
         }
     }
 
-    /// 映り込みの写しを、次の描画で全部撮り直す (計測用)。
+    /// 映り込みの写しと空の見え方を、次の描画で全部撮り直す (計測用)。
     pub(crate) fn forget_reflections(&mut self) {
         if let Some(n) = self.world.as_mut().and_then(|w| w.near.as_mut()) {
             n.slots.iter_mut().for_each(|s| s.made = 0);
         }
+        if let Some(o) = self.world.as_mut().and_then(|w| w.open.as_mut()) {
+            o.made = [0; open::UNITS];
+        }
     }
 
     /// 直前の世界の描画に GPU が使った時間 (ms)。測れない装置では None。
-    /// [画面, 写しの撮り直し]
-    pub(crate) fn world_gpu_ms(&self) -> Option<[f64; 2]> {
+    /// [画面, 写しの撮り直し, 空の見え方の撮り直し]
+    pub(crate) fn world_gpu_ms(&self) -> Option<[f64; 3]> {
         let (_, _, read) = self.world.as_ref()?.timer.as_ref()?;
         read.map_async(wgpu::MapMode::Read, .., |_| {});
         self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(20)) }).ok()?;
-        let t: [u64; 4] = {
+        let t: [u64; 6] = {
             let data = read.get_mapped_range(..).ok()?;
-            bytemuck::pod_read_unaligned(&data[..32])
+            bytemuck::pod_read_unaligned(&data[..48])
         };
         read.unmap();
         let ms = |a: u64, b: u64| b.saturating_sub(a) as f64 * f64::from(self.queue.get_timestamp_period()) / 1.0e6;
-        Some([ms(t[0], t[1]), if self.stats.reflections_made > 0 { ms(t[2], t[3]) } else { 0.0 }])
+        Some([
+            ms(t[0], t[1]),
+            if self.stats.reflections_made > 0 { ms(t[2], t[3]) } else { 0.0 },
+            if self.stats.open_made > 0 { ms(t[4], t[5]) } else { 0.0 },
+        ])
     }
 }
 
