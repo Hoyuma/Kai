@@ -282,6 +282,43 @@ fn e2e_rounded_cone_is_not_reported_as_wrong() {
     }
 }
 
+// Integrity: INV-005, INV-008
+#[test]
+#[ignore = "e2e: 実物の Blender が要る"]
+fn e2e_smooth_surfaces_are_cut_without_losing_their_shape() {
+    use kai_core::geom::glb;
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Client::start(d.path());
+    c.ok("project_create", json!({"project": "e2e"}));
+    // 半径 1・長さ 4 の円柱を、曲面で作る。法線の正解が分かる
+    let ring = |x: f32, r: f32| -> Value {
+        (0..16).map(|i| (i as f32 / 16.0 * std::f32::consts::TAU).sin_cos()).map(|(s, c)| json!([x, r * c, r * s])).collect()
+    };
+    let hole = json!({"sections": [[[-0.3, -2, -0.2], [0.3, -2, -0.2], [0.3, -2, 0.2], [-0.3, -2, 0.2]], [[-0.3, 2, -0.2], [0.3, 2, -0.2], [0.3, 2, 0.2], [-0.3, 2, 0.2]]]});
+    let j = c.ok("blender_generate", json!({"project": "e2e", "name": "曲面", "wait_seconds": 50, "parts": [
+        {"name": "胴", "shape": "loft", "location": [0, 1, 0], "loft": {"sections": [ring(-2.0, 1.0), ring(0.0, 1.0), ring(2.0, 1.0)], "steps": [8, 4]},
+         "cuts": [{"shape": "loft", "loft": hole}, {"shape": "cylinder", "size": [0.5, 3, 0.5], "location": [1.2, 0, 0], "segments": 64}]},
+        {"name": "羽根", "shape": "loft", "location": [0, 5, 0], "rotation_deg": [0, 30, 0],
+         "loft": {"sections": [ring(1.0, 0.1), ring(2.0, 0.2)], "repeat": {"axis": "z", "count": 5}}}
+    ]}));
+    assert_eq!((&j["status"], &j["result"]["verification"]), (&json!("succeeded"), &json!("pass")), "{j}");
+    assert!(j["result"]["measurement"]["volume"].is_number(), "閉じている");
+    let file = d.path().join("e2e/revisions").join(j["result"]["revision_id"].as_str().unwrap()).join("display.glb");
+    let model = glb::read(&std::fs::read(file).unwrap()).unwrap();
+    let body = model.parts.iter().find(|p| p.object_name() == "胴").unwrap();
+    // 側面に残った点の法線は、くり抜いた後も軸から外を向く
+    let mut seen = 0;
+    for (p, n) in body.mesh.positions.iter().zip(&body.mesh.normals) {
+        let r = glam::Vec3::new(0.0, p[1] - 1.0, p[2]);
+        let n = glam::Vec3::from(*n);
+        if (r.length() - 1.0).abs() < 0.01 && p[0].abs() < 1.99 && n.dot(r) > 0.8 {
+            seen += 1;
+            assert!(n.dot(r.normalize()) > 0.998, "{p:?} {n:?}");
+        }
+    }
+    assert!(seen > 500, "{seen}");
+}
+
 // Integrity: INV-001
 #[test]
 #[ignore = "e2e: 実物の Blender が要る"]

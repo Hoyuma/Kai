@@ -1,6 +1,6 @@
 use crate::app::{ACCENT, App, BAD, Compare, GOOD, MUTED, Msg, WARN, origin_name};
 use eframe::egui::{self, Color32, DragValue, RichText};
-use kai_core::blender::{Bevel, PartSpec, Shape};
+use kai_core::blender::{Bevel, PartSpec, Shape, outline};
 use kai_core::geom::{CheckStatus, Keyframe, Material, Primitive, Transform, sample};
 use kai_core::job::{Job, JobStatus};
 use kai_core::model::{FileRole, Recipe, Revision};
@@ -537,7 +537,9 @@ impl App {
         egui::CollapsingHeader::new("生成パラメーター").id_salt((&r.id, "params")).show(ui, |ui| {
             ui.add(
                 egui::Label::new(
-                    RichText::new(serde_json::to_string_pretty(&r.provenance.params).unwrap_or_default()).monospace().size(11.0),
+                    RichText::new(serde_json::to_string_pretty(&outline(r.provenance.params.clone())).unwrap_or_default())
+                        .monospace()
+                        .size(11.0),
                 )
                 .wrap(),
             );
@@ -934,6 +936,7 @@ impl App {
                     name: f.name.clone(),
                     shape: f.shape,
                     size: f.size,
+                    loft: None,
                     location: [0.0, f.size[1] / 2.0, 0.0],
                     rotation_deg: [0.0; 3],
                     segments: 48,

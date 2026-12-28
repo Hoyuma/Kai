@@ -12,6 +12,7 @@ fn params(name: &str, asset: Option<String>) -> GenerateParams {
         name: name.into(),
         shape: Shape::Box,
         size: [4.0, 1.5, 2.0],
+        loft: None,
         location: [0.0; 3],
         rotation_deg: [0.0; 3],
         segments: 32,

@@ -816,7 +816,7 @@ exports/ へ書き出す。同じ名前があれば上書きせず失敗する�
 
 ## blender_generate
 
-Blender を起動して部品を組み合わせたモデルを作り、原本 (.blend) と表示用 (GLB) を界に登録するジョブ。新しく作るときは name と parts、既存モデルの修正版は asset_id と edits (部品を足すなら parts も) を渡す。元の版は残る。新しいモデルは原点を基準に置かれるので、並べるときは node_update で動かす。wait_seconds で完了を待つか、job_status で確認する
+Blender を起動して部品を組み合わせたモデルを作り (箱などの基本の形と、断面をつないだ滑らかな曲面 loft)、原本 (.blend) と表示用 (GLB) を界に登録するジョブ。新しく作るときは name と parts、既存モデルの修正版は asset_id と edits (部品を足すなら parts も) を渡す。元の版は残る。新しいモデルは原点を基準に置かれるので、並べるときは node_update で動かす。wait_seconds で完了を待つか、job_status で確認する
 
 ```json
 {
@@ -971,13 +971,156 @@ Blender を起動して部品を組み合わせたモデルを作り、原本 (.
               "additionalProperties": false,
               "properties": {
                 "location": {
-                  "description": "部品の中心からの位置 m",
+                  "description": "部品の中心 (loft は原点) からの位置 m",
                   "items": {
                     "type": "number"
                   },
                   "maxItems": 3,
                   "minItems": 3,
                   "type": "array"
+                },
+                "loft": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "closed": {
+                      "description": "最後の断面を最初につなぐ (輪・縁取り)",
+                      "type": "boolean"
+                    },
+                    "creases": {
+                      "description": "点の列に沿う折れ目",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "first": {
+                            "description": "効き始める断面。省くと最初から",
+                            "maximum": 127,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "last": {
+                            "description": "効き終わる断面。省くと最後まで",
+                            "maximum": 127,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "point": {
+                            "description": "断面の中の点の番号 (0 から)",
+                            "maximum": 127,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "strength": {
+                            "description": "0 で滑らか、1 で角",
+                            "maximum": 1,
+                            "minimum": 0,
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "point",
+                          "strength"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 128,
+                      "type": "array"
+                    },
+                    "mirror": {
+                      "description": "半分だけ書き、この軸の向きに折り返す。折り返す面の上に置けるのは最初と最後の点だけ",
+                      "enum": [
+                        "x",
+                        "y",
+                        "z"
+                      ]
+                    },
+                    "repeat": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "axis": {
+                          "description": "部品の原点を通る軸",
+                          "enum": [
+                            "x",
+                            "y",
+                            "z"
+                          ]
+                        },
+                        "count": {
+                          "description": "等間隔に並べる数",
+                          "maximum": 64,
+                          "minimum": 2,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "axis",
+                        "count"
+                      ],
+                      "type": "object"
+                    },
+                    "section_creases": {
+                      "description": "断面に沿う折れ目",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "section": {
+                            "description": "断面の番号 (0 から)",
+                            "maximum": 127,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "strength": {
+                            "description": "0 で滑らか、1 で角",
+                            "maximum": 1,
+                            "minimum": 0,
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "section",
+                          "strength"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 128,
+                      "type": "array"
+                    },
+                    "sections": {
+                      "description": "断面の並び。面はすべての点を通る",
+                      "items": {
+                        "description": "輪を回る順の点。数はすべての断面で同じ。両端の断面は、全部同じ点にすると 1 点に閉じる",
+                        "items": {
+                          "description": "location からの位置 m",
+                          "items": {
+                            "type": "number"
+                          },
+                          "maxItems": 3,
+                          "minItems": 3,
+                          "type": "array"
+                        },
+                        "maxItems": 128,
+                        "minItems": 2,
+                        "type": "array"
+                      },
+                      "maxItems": 128,
+                      "minItems": 2,
+                      "type": "array"
+                    },
+                    "steps": {
+                      "description": "[断面の間, 点の間] の分割。既定 [4, 4]",
+                      "items": {
+                        "maximum": 16,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "sections"
+                  ],
+                  "type": "object"
                 },
                 "rotation_deg": {
                   "description": "内在的 XYZ オイラー角。度",
@@ -995,17 +1138,18 @@ Blender を起動して部品を組み合わせたモデルを作り、原本 (.
                   "type": "integer"
                 },
                 "shape": {
-                  "description": "cylinder と cone の軸は Y。torus は XZ 平面に寝て、太さは size の y",
+                  "description": "cylinder と cone の軸は Y。torus は XZ 平面に寝て、太さは size の y。loft は断面をつないだ滑らかな曲面で、size の代わりに loft を渡す。bevel は付けられない",
                   "enum": [
                     "box",
                     "sphere",
                     "cylinder",
                     "cone",
-                    "torus"
+                    "torus",
+                    "loft"
                   ]
                 },
                 "size": {
-                  "description": "界の軸での外形 [x, y, z] m。Y が上",
+                  "description": "界の軸での外形 [x, y, z] m。Y が上。loft 以外では必須",
                   "items": {
                     "type": "number"
                   },
@@ -1015,8 +1159,7 @@ Blender を起動して部品を組み合わせたモデルを作り、原本 (.
                 }
               },
               "required": [
-                "shape",
-                "size"
+                "shape"
               ],
               "type": "object"
             },
@@ -1030,6 +1173,149 @@ Blender を起動して部品を組み合わせたモデルを作り、原本 (.
             "maxItems": 3,
             "minItems": 3,
             "type": "array"
+          },
+          "loft": {
+            "additionalProperties": false,
+            "properties": {
+              "closed": {
+                "description": "最後の断面を最初につなぐ (輪・縁取り)",
+                "type": "boolean"
+              },
+              "creases": {
+                "description": "点の列に沿う折れ目",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "first": {
+                      "description": "効き始める断面。省くと最初から",
+                      "maximum": 127,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "last": {
+                      "description": "効き終わる断面。省くと最後まで",
+                      "maximum": 127,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "point": {
+                      "description": "断面の中の点の番号 (0 から)",
+                      "maximum": 127,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "strength": {
+                      "description": "0 で滑らか、1 で角",
+                      "maximum": 1,
+                      "minimum": 0,
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "point",
+                    "strength"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 128,
+                "type": "array"
+              },
+              "mirror": {
+                "description": "半分だけ書き、この軸の向きに折り返す。折り返す面の上に置けるのは最初と最後の点だけ",
+                "enum": [
+                  "x",
+                  "y",
+                  "z"
+                ]
+              },
+              "repeat": {
+                "additionalProperties": false,
+                "properties": {
+                  "axis": {
+                    "description": "部品の原点を通る軸",
+                    "enum": [
+                      "x",
+                      "y",
+                      "z"
+                    ]
+                  },
+                  "count": {
+                    "description": "等間隔に並べる数",
+                    "maximum": 64,
+                    "minimum": 2,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "axis",
+                  "count"
+                ],
+                "type": "object"
+              },
+              "section_creases": {
+                "description": "断面に沿う折れ目",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "section": {
+                      "description": "断面の番号 (0 から)",
+                      "maximum": 127,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "strength": {
+                      "description": "0 で滑らか、1 で角",
+                      "maximum": 1,
+                      "minimum": 0,
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "section",
+                    "strength"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 128,
+                "type": "array"
+              },
+              "sections": {
+                "description": "断面の並び。面はすべての点を通る",
+                "items": {
+                  "description": "輪を回る順の点。数はすべての断面で同じ。両端の断面は、全部同じ点にすると 1 点に閉じる",
+                  "items": {
+                    "description": "location からの位置 m",
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 3,
+                    "minItems": 3,
+                    "type": "array"
+                  },
+                  "maxItems": 128,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "maxItems": 128,
+                "minItems": 2,
+                "type": "array"
+              },
+              "steps": {
+                "description": "[断面の間, 点の間] の分割。既定 [4, 4]",
+                "items": {
+                  "maximum": 16,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              }
+            },
+            "required": [
+              "sections"
+            ],
+            "type": "object"
           },
           "material": {
             "additionalProperties": false,
@@ -1093,17 +1379,18 @@ Blender を起動して部品を組み合わせたモデルを作り、原本 (.
             "type": "integer"
           },
           "shape": {
-            "description": "cylinder と cone の軸は Y。torus は XZ 平面に寝て、太さは size の y",
+            "description": "cylinder と cone の軸は Y。torus は XZ 平面に寝て、太さは size の y。loft は断面をつないだ滑らかな曲面で、size の代わりに loft を渡す。bevel は付けられない",
             "enum": [
               "box",
               "sphere",
               "cylinder",
               "cone",
-              "torus"
+              "torus",
+              "loft"
             ]
           },
           "size": {
-            "description": "界の軸での外形 [x, y, z] m。Y が上",
+            "description": "界の軸での外形 [x, y, z] m。Y が上。loft 以外では必須",
             "items": {
               "type": "number"
             },
@@ -1114,8 +1401,7 @@ Blender を起動して部品を組み合わせたモデルを作り、原本 (.
         },
         "required": [
           "name",
-          "shape",
-          "size"
+          "shape"
         ],
         "type": "object"
       },
@@ -1150,7 +1436,7 @@ Blender を起動して部品を組み合わせたモデルを作り、原本 (.
 
 ## solidcraft_generate
 
-SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッドを作り、原本 (.sc)・STEP・表示用 GLB を界に登録するジョブ。寸法精度の要る機械部品や、同じ形を Blender と比べたいときに使う。楕円の球・円柱と、球・ドーナツの角の丸めは作れない。segments (bevel の中も) は使わない。新しく作るときは name と parts を渡す。部品ごとの修正 (edits) はできないので、既存モデルを直すときは asset_id と、作り直す parts の全部を渡す
+SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッドを作り、原本 (.sc)・STEP・表示用 GLB を界に登録するジョブ。寸法精度の要る機械部品や、同じ形を Blender と比べたいときに使う。楕円の球・円柱、球・ドーナツの角の丸め、滑らかな曲面 (loft) は作れない。segments (bevel の中も) は使わない。新しく作るときは name と parts を渡す。部品ごとの修正 (edits) はできないので、既存モデルを直すときは asset_id と、作り直す parts の全部を渡す
 
 ```json
 {
@@ -1197,7 +1483,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
               "additionalProperties": false,
               "properties": {
                 "location": {
-                  "description": "部品の中心からの位置 m",
+                  "description": "部品の中心 (loft は原点) からの位置 m",
                   "items": {
                     "type": "number"
                   },
