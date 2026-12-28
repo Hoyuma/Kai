@@ -131,6 +131,10 @@ pub struct Stats {
     pub reflections_waiting: u32,
     /// 写しに使っている GPU メモリ (バイト)
     pub reflection_bytes: u64,
+    /// 空の見え方 (契約 §18): 撮り直した数、残っている数、GPU メモリ (バイト)
+    pub open_made: u32,
+    pub open_waiting: u32,
+    pub open_bytes: u64,
 }
 
 pub struct Renderer {

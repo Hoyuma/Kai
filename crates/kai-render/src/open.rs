@@ -11,6 +11,19 @@ pub(crate) const SIDE: u32 = 512;
 pub(crate) const GROUND: [f32; 2] = [60.0, 400.0];
 pub(crate) const GROUND_LEVELS: u32 = 8;
 pub(crate) const MAPS: usize = DIRS * REACH.len();
+/// 1 度に撮る影の地図の数
+pub(crate) const BATCH: usize = 4;
+/// 撮り直しの単位の数。前の 2 つが地面、後ろが影の地図
+pub(crate) const UNITS: usize = GROUND.len() + MAPS / BATCH;
+/// 画面で、1 枚ごとに撮り直す単位の数
+pub(crate) const UNITS_PER_FRAME: usize = 3;
+pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
+
+/// 範囲の中心。視点の位置だけで決まり、少し動いただけでは変わらない。
+pub(crate) fn center(eye: Vec3, reach: f32) -> Vec3 {
+    let step = reach / 6.0;
+    (eye / step).round() * step
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -19,7 +32,8 @@ pub(crate) struct OpenData {
     /// 向きと、その向きの空の明るさ
     pub dirs: [[f32; 4]; DIRS],
     pub sky: [[f32; 4]; DIRS],
-    pub center: [f32; 4],
+    /// 地面を撮った中心
+    pub ground: [[f32; 4]; GROUND.len()],
 }
 
 /// 上半分の空を、同じ広さずつに分ける向き (フィボナッチの並び)。
@@ -44,6 +58,12 @@ pub(crate) struct Open {
     pub hdr: wgpu::TextureView,
     pub depth: wgpu::TextureView,
     pub flat_depth: wgpu::TextureView,
+    pub data: OpenData,
+    /// 単位ごとの、撮ったときの中身の印。0 はまだ撮っていない
+    pub made: [u64; UNITS],
+    /// 次に撮り直す単位
+    pub next: usize,
+    pub bytes: u64,
 }
 
 impl Open {
@@ -54,7 +74,7 @@ impl Open {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: crate::DEPTH,
+            format: FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
@@ -107,6 +127,12 @@ impl Open {
             hdr: flat(crate::DEPTH, 0),
             depth: flat(crate::DEPTH, 4),
             flat_depth: flat(crate::DEPTH, 1),
+            // 行列が 0 なら、撮るまではどの向きの空も見えることになる
+            data: bytemuck::Zeroable::zeroed(),
+            made: [0; UNITS],
+            next: 0,
+            // 影の地図 (2 バイト)、地面 (8 バイト、縮小の列つき) と位置、描く画面
+            bytes: u64::from(SIDE).pow(2) * (2 * MAPS as u64 + GROUND.len() as u64 * (11 + 8) + 32 + 16 + 4),
         }
     }
 }
