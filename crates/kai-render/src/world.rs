@@ -108,6 +108,8 @@ pub(crate) struct World {
     open_data: wgpu::Buffer,
     open_layout: wgpu::BindGroupLayout,
     open_pass: wgpu::RenderPipeline,
+    shrink_layout: wgpu::BindGroupLayout,
+    shrink: wgpu::RenderPipeline,
     probes: wgpu::Buffer,
     frame_layout: wgpu::BindGroupLayout,
     maps_layout: wgpu::BindGroupLayout,
@@ -168,6 +170,8 @@ struct Eye {
     near: f32,
     size: [u32; 2],
     exposure_ev: f32,
+    /// あれば、この半径 (m) を平らに写す
+    flat: Option<f32>,
 }
 
 impl Eye {
@@ -182,14 +186,26 @@ impl Eye {
             near: v.near,
             size,
             exposure_ev: v.exposure_ev,
+            flat: None,
         }
     }
     fn face(at: Vec3, (forward, up): (Vec3, Vec3), side: u32) -> Self {
-        Self { at, right: forward.cross(up), up, forward, tan: [1.0; 2], near: 0.05, size: [side; 2], exposure_ev: 0.0 }
+        Self { at, right: forward.cross(up), up, forward, tan: [1.0; 2], near: 0.05, size: [side; 2], exposure_ev: 0.0, flat: None }
     }
     /// 奥行きを反転し、奥の限界を置かない。遠くの山までちらつかない
     fn view_proj(&self) -> Mat4 {
         let [tx, ty] = self.tan;
+        if let Some(r) = self.flat {
+            // 手前 2 km から奥 2 km まで
+            let row = |v: Vec3, k: f32, add: f32| (v * k).extend(add - v.dot(self.at) * k);
+            return Mat4::from_cols(
+                row(self.right, 1.0 / r, 0.0),
+                row(self.up, 1.0 / r, 0.0),
+                row(self.forward, -1.0 / 4000.0, 0.5),
+                Vec4::W,
+            )
+            .transpose();
+        }
         let proj =
             Mat4::from_cols_array(&[1.0 / tx, 0.0, 0.0, 0.0, 0.0, 1.0 / ty, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, self.near, 0.0]);
         let pose = Mat4::from_cols(self.right.extend(0.0), self.up.extend(0.0), (-self.forward).extend(0.0), self.at.extend(1.0));
@@ -232,6 +248,8 @@ struct Choice<'a> {
     casts: &'a [Cascade; CASCADES],
     /// 影だけを、向きで省かずに選ぶ
     only: bool,
+    /// 地面だけを描く
+    ground: bool,
     /// 影も描くか
     shadows: bool,
     /// 写しを撮る物。自分は写さないが、影は落とす
@@ -442,7 +460,12 @@ impl World {
             uniform(1, false, size_of::<open::OpenData>()),
             image(2, wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2Array, false),
             sampler(3, wgpu::SamplerBindingType::Comparison),
+            image(4, smooth, wgpu::TextureViewDimension::D2Array, false),
+            image(5, exact, wgpu::TextureViewDimension::D2Array, false),
+            sampler(6, filtering),
         ]);
+        let shrink_layout = layout(&[image(0, smooth, d2, false), sampler(1, filtering)]);
+        let shrink = full(&pl(&[Some(&frame_layout), Some(&shrink_layout)]), "fs_shrink", HDR, 1, None);
         let open_pl = pl(&[Some(&frame_layout), Some(&open_layout)]);
         let open_pass = full(&open_pl, "fs_open", HDR, 1, None);
 
@@ -562,6 +585,8 @@ impl World {
             open_data: empty(size_of::<open::OpenData>(), wgpu::BufferUsages::UNIFORM),
             open_layout,
             open_pass,
+            shrink_layout,
+            shrink,
             probes: empty(size_of::<[[f32; 4]; near::SLOTS]>(), wgpu::BufferUsages::UNIFORM),
             cascade_bind,
             none_bind,
@@ -1123,7 +1148,8 @@ impl Renderer {
 
         // ---- 描くものを選んで、値を送る ----
         let casts = cascades(eye.at, eye.forward, eye.tan, far, sun_dir, side);
-        let picked = self.pick(w, frame, &ready, &Choice { eye: &eye, casts: &casts, only: false, shadows, hidden: None, slots });
+        let picked =
+            self.pick(w, frame, &ready, &Choice { eye: &eye, casts: &casts, only: false, ground: false, shadows, hidden: None, slots });
         self.stats.visible = picked.seen;
         self.send_draws(w, &picked.visible, &picked.materials);
         let use_ao = scene.quality != Quality::Draft;
@@ -1159,6 +1185,9 @@ impl Renderer {
                         wgpu::BindGroupEntry { binding: 1, resource: w.open_data.as_entire_binding() },
                         wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&o.all) },
                         wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&w.shadow_sampler) },
+                        wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&o.ground_all) },
+                        wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&o.place_all) },
+                        wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&w.clamp) },
                     ],
                 });
                 let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1313,18 +1342,74 @@ impl Renderer {
             data.dirs[i] = d.extend(0.0).to_array();
             data.sky[i] = env.sample(*d).extend(0.0).to_array();
         }
-        let b = &frame.atmosphere.lighting.specular[4];
-        data.bounce = b.sample(Vec3::NEG_Y).extend(0.0).to_array();
         let casts: Vec<Cascade> =
             (0..open::MAPS).map(|k| cast(center, open::REACH[k / open::DIRS], [0.0, 1.0], dirs[k % open::DIRS], open::SIDE)).collect();
         for (k, c) in casts.iter().enumerate() {
             data.matrices[k] = c.matrix.to_cols_array_2d();
         }
         self.queue.write_buffer(&w.open_data, 0, bytemuck::bytes_of(&data));
+        // ---- 照らされた地面を、真上から ----
+        let sun = Vec3::from(frame.atmosphere.sun.direction).normalize_or(Vec3::Y);
+        for (k, r) in open::GROUND.into_iter().enumerate() {
+            let one = || cast(center, r * 1.5, [0.0, 1.0e9], sun, w.shadow_map.0);
+            let four: [Cascade; CASCADES] = std::array::from_fn(|_| one());
+            let top = Eye {
+                at: center,
+                right: Vec3::X,
+                up: Vec3::NEG_Z,
+                forward: Vec3::NEG_Y,
+                tan: [1.0; 2],
+                near: 0.05,
+                size: [open::SIDE; 2],
+                exposure_ev: 0.0,
+                flat: Some(r),
+            };
+            let choice = Choice { eye: &top, casts: &four, only: true, ground: true, shadows: true, hidden: None, slots: HashMap::new() };
+            let picked = self.pick(w, frame, ready, &choice);
+            self.send_draws(w, &picked.visible, &picked.materials);
+            self.send_frame(w, frame, &top, &four, false, false);
+            let none = w.near_tools.none.clone();
+            let bind = self.light_bind(w, &w.no_ao, &w.no_ao, &none, &w.air.as_ref().expect("set").env);
+            let mut enc = self.device.create_command_encoder(&Default::default());
+            let shot = Shot { w, frame, picked: &picked };
+            self.draw_shadows(shot, &mut enc, None);
+            self.draw_places(shot, &mut enc, [&o.place[k], &o.flat_depth]);
+            {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("ground"),
+                    color_attachments: &[color_to(&o.hdr, Some(&o.ground[k][0]))],
+                    depth_stencil_attachment: depth_to(&o.depth, 0.0, wgpu::StoreOp::Discard),
+                    ..Default::default()
+                });
+                pass.set_bind_group(0, w.frame_bind.as_ref().expect("bound"), &[]);
+                pass.set_bind_group(2, &bind, &[]);
+                self.run(shot, &mut pass, &picked.main, [&w.opaque, &w.mask, &w.blend]);
+            }
+            for l in 1..o.ground[k].len() {
+                let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: None,
+                    layout: &w.shrink_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&o.ground[k][l - 1]) },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&w.clamp) },
+                    ],
+                });
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("shrink"),
+                    color_attachments: &[color_to(&o.ground[k][l], None)],
+                    ..Default::default()
+                });
+                pass.set_pipeline(&w.shrink);
+                pass.set_bind_group(0, w.frame_bind.as_ref().expect("bound"), &[]);
+                pass.set_bind_group(1, &bind, &[]);
+                pass.draw(0..3, 0..1);
+            }
+            self.queue.submit([enc.finish()]);
+        }
         let mut casts = casts.into_iter();
         for k in (0..open::MAPS).step_by(CASCADES) {
             let four: [Cascade; CASCADES] = std::array::from_fn(|_| casts.next().expect("four"));
-            let choice = Choice { eye, casts: &four, only: true, shadows: true, hidden: None, slots: HashMap::new() };
+            let choice = Choice { eye, casts: &four, only: true, ground: false, shadows: true, hidden: None, slots: HashMap::new() };
             let picked = self.pick(w, frame, ready, &choice);
             self.send_draws(w, &picked.visible, &picked.materials);
             self.send_frame(w, frame, eye, &four, false, false);
@@ -1367,6 +1452,7 @@ impl Renderer {
                 eye: &eye,
                 casts: &casts,
                 only: false,
+                ground: false,
                 shadows: shadows && face == 0,
                 hidden: Some(c.instance),
                 slots: HashMap::new(),
@@ -1408,7 +1494,7 @@ impl Renderer {
 
     /// 描くものを選ぶ。
     fn pick(&self, w: &World, frame: &Frame, ready: &[bool], c: &Choice) -> Picked {
-        let Choice { eye, casts, shadows, hidden, slots, only } = c;
+        let Choice { eye, casts, shadows, hidden, slots, only, ground } = c;
         let (planes, pixel) = (eye.planes(), eye.pixel());
         let mut out = Picked::default();
         let mut glass: Vec<(f32, Draw)> = Vec::new();
@@ -1462,6 +1548,9 @@ impl Renderer {
                         (from, to)
                     };
                     let seen = |i: u32| {
+                        if *ground {
+                            return b.owners.iter().all(String::is_empty);
+                        }
                         if *only || *hidden == Some(i) || (simple && coarse(i) != (level == 1)) {
                             return false;
                         }
