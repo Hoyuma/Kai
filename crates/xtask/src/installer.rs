@@ -6,9 +6,8 @@ use std::process::Command;
 
 fn run(c: &mut Command) -> Result<String, String> {
     let name = c.get_program().to_string_lossy().into_owned();
-    let o = c.output().map_err(|e| format!("{name} を起動できません: {e}"))?;
-    let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-    if o.status.success() { Ok(text) } else { Err(text) }
+    let (ok, text) = crate::turn::run(c, crate::turn::limit(20), false)?;
+    if ok { Ok(text) } else { Err(format!("{name}: {text}")) }
 }
 
 fn compiler() -> Result<PathBuf, String> {
