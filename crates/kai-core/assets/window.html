@@ -10,7 +10,7 @@
 :root{color-scheme:dark;--bg:#141b2b;--line:#ffffff40;--ink:#f1efec;--dim:#b3bbcb;--red:#d9322f;--snow:#e9e6e1;--l:max(env(safe-area-inset-left),16px);--r:max(env(safe-area-inset-right),16px)}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif;overscroll-behavior:none;-webkit-text-size-adjust:100%}
-h1{font:700 28px/1.2 "Hiragino Mincho ProN","Yu Mincho",serif;margin:0;overflow-wrap:anywhere}p{margin:2px 0 0}
+h1,#where{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}h1{font:700 28px/1.2 "Hiragino Mincho ProN","Yu Mincho",serif;margin:0;overflow-wrap:anywhere}p{margin:2px 0 0}
 #view{position:fixed;inset:0;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;outline-offset:-3px}
 #flat,#gl{position:absolute;inset:0;width:100%;height:100%;display:block}#flat{object-fit:cover}#gl{opacity:0;transition:opacity .4s}#gl.on{opacity:1}
 /* 平らな画像しか出せないときは、端まで見えるように収める */
@@ -18,21 +18,41 @@ h1{font:700 28px/1.2 "Hiragino Mincho ProN","Yu Mincho",serif;margin:0;overflow-
 .top,.low{position:fixed;left:0;right:0;padding-left:var(--l);padding-right:var(--r);pointer-events:none;transition:opacity .25s}
 .top{top:0;padding-top:calc(env(safe-area-inset-top) + 8px);padding-bottom:56px;background:linear-gradient(#141b2be0,#141b2b00)}
 .low{bottom:0;padding-top:64px;padding-bottom:calc(env(safe-area-inset-bottom) + 12px);background:linear-gradient(#141b2b00,#141b2be8 60%)}
-.top div{display:flex;justify-content:space-between;gap:12px}#ask{border:1px solid var(--line);background:#141b2bb8;border-radius:22px;padding:0 16px}.top a,.low button{pointer-events:auto}.quiet .top,.quiet .low{opacity:0}.quiet .top a,.quiet .low button{pointer-events:none}
+.top div{display:flex;justify-content:space-between;gap:12px}#ask{border:1px solid var(--line);background:#141b2bb8;border-radius:22px;padding:0 16px}.top a,.low button,#places,#quality{pointer-events:auto}.quiet .top,.quiet .low{opacity:0}.quiet .top a,.quiet .low button,.quiet #places,.quiet #quality{pointer-events:none}
 a{display:inline-flex;align-items:center;min-height:44px;color:inherit;text-decoration:none;font-size:15px}
-button{font:inherit;color:inherit;min-height:44px;border:1px solid var(--line);background:#141b2bb8;border-radius:22px;padding:0 16px}
+button,select{font:inherit;color:inherit;min-height:44px;border:1px solid var(--line);background:#141b2bb8;border-radius:22px;padding:0 16px}
 button[aria-pressed=true]{background:var(--snow);color:#182036;border-color:var(--snow)}
-.row{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 calc(var(--r)*-1) 0 calc(var(--l)*-1);padding:3px var(--r) 3px var(--l)}.row::-webkit-scrollbar{display:none}.row button{flex:none;max-width:80vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:auto}
-#acts{margin-top:6px}#say{min-height:24px;color:var(--ink);font-size:14px;margin-bottom:8px;text-shadow:0 1px 3px #000}
+.row{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0;padding:3px}.row::-webkit-scrollbar{display:none}.row button{flex:none;max-width:80vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:auto}
+#acts{margin-top:6px;display:flex;gap:8px;align-items:center}
+#acts button{padding:0 12px;white-space:nowrap}
+#quality{display:flex;gap:6px;align-items:center;font-size:14px}
+select{padding:0 8px;font-size:16px}
+@media(max-width:370px){#acts{gap:5px}#acts button{padding:0 9px}#quality span{display:none}}
+#say{min-height:24px;color:var(--ink);font-size:14px;margin-bottom:8px;text-shadow:0 1px 3px #000}
 :focus-visible{outline:2px solid var(--snow);outline-offset:2px}[hidden]{display:none!important}
-@media (orientation:landscape) and (max-height:520px){h1{font-size:21px}.low{padding-top:40px}.top{padding-bottom:36px}#bar{display:flex;gap:16px;align-items:center;justify-content:space-between}#acts{margin-top:0;flex:none}}
+@media (orientation:landscape) and (max-height:520px){
+  h1{font-size:21px}.low{padding-top:40px}.top{padding-bottom:36px}
+  #bar{display:flex;gap:12px;align-items:center;justify-content:space-between}
+  #places{mask-image:linear-gradient(to right,#000 94%,transparent)}
+  #places button{max-width:36vw}#acts{margin-top:0;flex:none}
+}
+@media (orientation:landscape) and (max-width:680px){
+  #quality span{display:none}#acts{gap:4px}#acts button{padding:0 8px}
+  #places button{max-width:24vw}
+}
 @media (prefers-reduced-motion:reduce){#gl,.top,.low{transition:none}}
 </style>
 </head>
 <body>
 <div id="view" tabindex="0" role="application" aria-label="世界を見回す。矢印キーで向き、プラスとマイナスで拡大"><img id="flat" alt="" draggable="false" hidden><canvas id="gl"></canvas></div>
 <div class="top"><div><a href="/">‹ 界へ戻る</a><a id="ask" hidden>この場所を頼む</a></div><h1 id="name">世界を読み込んでいます…</h1><p id="where"></p></div>
-<div class="low"><p id="say" role="status"></p><div id="bar"><div class="row" id="places"></div><div class="row" id="acts"><button id="tilt" aria-pressed="false" hidden>傾きで見回す</button><button id="home">最初の向き</button></div></div></div>
+<div class="low"><p id="say" role="status"></p><div id="bar"><div class="row" id="places"></div><div id="acts">
+  <label id="quality"><span>画質</span><select id="mode" aria-label="窓の画質">
+    <option value="1024">標準</option><option value="512">軽量</option><option value="1536">原寸</option><option value="0">静止画</option>
+  </select></label>
+  <button id="tilt" aria-label="傾きで見回す" aria-pressed="false" hidden>傾き</button>
+  <button id="home">最初の向き</button>
+</div></div></div>
 <script type="application/json" id="data">/*KAI_DATA*/</script>
 <script>
 "use strict";
@@ -46,26 +66,59 @@ const say=(t,stay)=>{$("say").textContent=t;clearTimeout(timer);if(t&&!stay)time
 const VS="#version 300 es\nout vec2 p;void main(){p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(p,0,1);}";
 const FS="#version 300 es\nprecision highp float;in vec2 p;uniform vec2 t;uniform mat3 m;uniform samplerCube c;out vec4 o;void main(){vec3 d=m*vec3(p*t,-1);o=vec4(texture(c,d*vec3(1,1,-1)).rgb,1);}";
 function start(){
-  const g=cv.getContext("webgl2",{alpha:false,antialias:false,powerPreference:"low-power"});if(!g)return null;
-  const p=g.createProgram();
-  for(const [k,s] of [[g.VERTEX_SHADER,VS],[g.FRAGMENT_SHADER,FS]]){const x=g.createShader(k);g.shaderSource(x,s);g.compileShader(x);g.attachShader(p,x)}
+  try{return setup()}catch{return null}
+}
+function setup(){
+  const g=cv.getContext("webgl2",{alpha:false,depth:false,antialias:false,powerPreference:"low-power"});if(!g)return null;
+  const p=g.createProgram();if(!p)return null;
+  for(const [k,s] of [[g.VERTEX_SHADER,VS],[g.FRAGMENT_SHADER,FS]]){const x=g.createShader(k);if(!x)return null;g.shaderSource(x,s);g.compileShader(x);g.attachShader(p,x);g.deleteShader(x)}
   g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))return null;
   g.useProgram(p);
   return {g,t:g.getUniformLocation(p,"t"),m:g.getUniformLocation(p,"m"),tex:null}}
-const open=async src=>{const i=new Image();i.src=src;await i.decode();return i};
-async function load(n){
-  const {g}=G,all=await Promise.all(D.places[n].faces.map(open));
-  if(n!==place)return false;
-  if(all[0].width>g.getParameter(g.MAX_CUBE_MAP_TEXTURE_SIZE))throw Error("size");
-  // 前の場所の画像を先に放す。2 か所分を同時に持つと、端末によってはメモリーが足りない
-  if(G.tex)g.deleteTexture(G.tex);
-  while(g.getError());
-  G.tex=g.createTexture();g.bindTexture(g.TEXTURE_CUBE_MAP,G.tex);
-  all.forEach((i,k)=>g.texImage2D(g.TEXTURE_CUBE_MAP_POSITIVE_X+k,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,i));
-  g.generateMipmap(g.TEXTURE_CUBE_MAP);
-  g.texParameteri(g.TEXTURE_CUBE_MAP,g.TEXTURE_MIN_FILTER,g.LINEAR_MIPMAP_LINEAR);
-  if(g.getError()||g.isContextLost())throw Error("gpu");
-  return true}
+const mode=$("mode");
+let serial=0,queue=Promise.resolve();
+function release(){
+  if(G?.tex){G.g.deleteTexture(G.tex);G.tex=null}
+}
+function check(g){
+  if(g.isContextLost()||g.getError()!==g.NO_ERROR)throw Error("gpu");
+}
+// 6 面を同時に展開しない。前の場所の処理が終わってから次の場所を開く。
+async function load(id,faces,limit){
+  const {g}=G,max=g.getParameter(g.MAX_CUBE_MAP_TEXTURE_SIZE);
+  if(max<512)throw Error("size");
+  const small=document.createElement("canvas");
+  let size=0;
+  try{
+    G.tex=g.createTexture();
+    if(!G.tex)throw Error("gpu");
+    g.bindTexture(g.TEXTURE_CUBE_MAP,G.tex);
+    for(const [k,src] of faces.entries()){
+      const pic=new Image();
+      try{
+        pic.src=src;await pic.decode();
+        if(id!==serial)return;
+        if(!pic.naturalWidth||pic.naturalHeight!==pic.naturalWidth)throw Error("image");
+        const side=Math.min(pic.naturalWidth,limit);
+        if(side>max)throw Error("size");
+        if(k&&side!==size)throw Error("image");
+        size=side;
+        let face=pic;
+        if(side!==pic.naturalWidth){
+          if(small.width!==side||small.height!==side)small.width=small.height=side;
+          const ctx=small.getContext("2d",{alpha:false});
+          if(!ctx)throw Error("gpu");
+          ctx.drawImage(pic,0,0,side,side);face=small;
+        }
+        g.texImage2D(g.TEXTURE_CUBE_MAP_POSITIVE_X+k,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,face);
+        check(g);
+      }finally{pic.removeAttribute("src")}
+    }
+    g.generateMipmap(g.TEXTURE_CUBE_MAP);
+    g.texParameteri(g.TEXTURE_CUBE_MAP,g.TEXTURE_MIN_FILTER,g.LINEAR_MIPMAP_LINEAR);
+    check(g);
+  }finally{small.width=small.height=0}
+}
 
 // ---- 向き ----
 const mul=(a,b)=>[a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1],a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3],a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]];
@@ -77,7 +130,9 @@ const heading=q=>{const m=matrix(q);return Math.atan2(m[6],m[8])/RAD};
 const now=()=>tilt?mul(about(1,turn),tilt):mul(about(1,yaw),about(0,pitch));
 function paint(){
   frame=0;if(!ready)return;
-  const {g}=G,s=Math.min(devicePixelRatio||1,2.5),w=Math.round(view.clientWidth*s),h=Math.round(view.clientHeight*s);
+  const {g}=G,edge=Math.max(view.clientWidth,view.clientHeight);
+  const [ratio,cap]=mode.value==="512"?[1.5,1280]:mode.value==="1024"?[2,2048]:[2.5,3072];
+  const s=Math.min(devicePixelRatio||1,ratio,cap/edge),w=Math.round(view.clientWidth*s),h=Math.round(view.clientHeight*s);
   if(!w||!h)return;
   if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
   // 長い辺の画角を決める。縦でも横でも、見える広さが変わりすぎない
@@ -90,20 +145,55 @@ const per=()=>fov/Math.max(view.clientWidth,view.clientHeight);
 
 // ---- 場所 ----
 const chips=D.places.map((p,i)=>{const b=document.createElement("button");b.textContent=p.name;b.onclick=()=>stand(i);return b});
-// 描けないときは、平らな画像のまま、理由を言う
-function plain(why){ready=false;document.body.className="plain";cv.classList.remove("on");$("acts").hidden=true;say(why+"。平らな画像で見ています",true)}
-async function stand(n){
-  place=n;ready=false;const p=D.places[n];cancelAnimationFrame(go);
+function plain(why){
+  ready=false;release();still();
+  cv.classList.remove("on");cv.width=cv.height=1;
+  document.body.className="plain";$("tilt").hidden=$("home").hidden=true;
+  $("quality").hidden=!G;mode.value="0";
+  say(why?why+"。静止画で表示しています":"静止画で表示しています",!!why);
+}
+function stand(n){
+  place=n;const p=D.places[n];
   chips.forEach((b,i)=>b.setAttribute("aria-pressed",i===n));chips[n].scrollIntoView({inline:"center",block:"nearest"});
-  $("where").textContent=p.name;$("flat").src=p.flat;$("flat").alt=D.world+"、"+p.name;$("flat").hidden=false;cv.classList.remove("on");
+  $("where").textContent=p.name;$("flat").src=p.flat;$("flat").alt=D.world+"、"+p.name;$("flat").hidden=false;
   // 頼めるのは場所の番号だけ。見回した向きは送らない
   const up=/^\/s\/(shf_[0-9a-f]{32})$/.exec(new URL(document.URL).pathname);$("ask").hidden=!up;if(up)$("ask").href="/#irai/"+up[1]+"/"+n;
-  if(!G)return plain("この端末では全周を描けません");
+  yaw=0;pitch=p.pitch;fov=80;if(tilt)turn=-heading(tilt);
+  refresh();
+}
+function refresh(note=""){
+  const id=++serial;
+  ready=false;cancelAnimationFrame(go);release();
+  at.clear();speed=[0,0];
+  cv.classList.remove("on");document.body.classList.remove("quiet");
+  if(!G)return plain(note||"この端末では全周を描けません");
+  if(G.g.isContextLost())return lost();
+  if(mode.value==="0")return plain("");
+  $("quality").hidden=false;
   say("見回す用意をしています…",true);
-  try{if(!await load(n))return}
-  catch(e){if(n===place)plain(e.message==="size"?"この端末には画像が大きすぎます":"全周の画像を開けませんでした");return}
-  document.body.className="";$("acts").hidden=false;yaw=0;pitch=p.pitch;fov=80;if(tilt)turn=-heading(tilt);
-  ready=true;paint();cv.classList.add("on");say(tilt?"端末を動かすと、見回せます":"指で見回す・2 本の指で拡大・軽く触ると文字を隠す")}
+  queue=queue.then(async()=>{
+    if(id!==serial)return;
+    while(true){
+      try{
+        await load(id,D.places[place].faces,Number(mode.value));
+        if(id!==serial)return;
+        ready=true;paint();check(G.g);
+        document.body.className="";cv.classList.add("on");
+        $("home").hidden=false;$("tilt").hidden=!T||!matchMedia("(pointer:coarse)").matches;
+        const hint=tilt?"端末を動かすと、見回せます":"指で見回す・2 本の指で拡大・軽く触ると文字を隠す";
+        say(note||hint);return;
+      }catch(e){
+        if(id!==serial)return;
+        ready=false;release();
+        const why=e.message==="size"?"端末の画像サイズ上限を超えました":"全周の画像を開けませんでした";
+        if(G.g.isContextLost())return lost();
+        if(mode.value==="512")return plain(why);
+        mode.value="512";note=why+"。軽量に切り替えました";
+      }
+    }
+  });
+}
+mode.onchange=()=>refresh("窓の画質を変更しました。PC への依頼には影響しません");
 
 // ---- 指 ----
 const at=new Map;let moved=0,since=0,apart=0;
@@ -112,18 +202,19 @@ view.onpointerdown=e=>{view.setPointerCapture(e.pointerId);cancelAnimationFrame(
 view.onpointermove=e=>{
   const p=at.get(e.pointerId);if(!p)return;
   const dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;moved+=Math.abs(dx)+Math.abs(dy);
+  if(!ready)return;
   if(at.size===2){const d=gap();if(d>0&&apart>0)zoom(fov*apart/d);apart=d;return}
   if(at.size===1){const k=per();speed=[dx*k,dy*k,e.timeStamp];look(dx*k,dy*k)}};
 const up=e=>{
   if(!at.delete(e.pointerId)||at.size)return;
   if(e.type==="pointerup"&&moved<8&&e.timeStamp-since<400){document.body.classList.toggle("quiet");return}
-  if(calm||e.timeStamp-speed[2]>60)return;
+  if(!ready||calm||e.timeStamp-speed[2]>60)return;
   // 速く払っても、目が回るほどは流さない
   const n=Math.max(1,Math.hypot(speed[0],speed[1])/2.5);speed[0]/=n;speed[1]/=n;
   const coast=()=>{speed[0]*=.93;speed[1]*=.93;look(speed[0],speed[1]);if(Math.hypot(speed[0],speed[1])>.02)go=requestAnimationFrame(coast)};go=requestAnimationFrame(coast)};
 view.onpointerup=view.onpointercancel=up;
-view.addEventListener("wheel",e=>{e.preventDefault();zoom(fov*Math.exp(e.deltaY*.001))},{passive:false});
-view.onkeydown=e=>{const k={ArrowLeft:[5,0],ArrowRight:[-5,0],ArrowUp:[0,5],ArrowDown:[0,-5]}[e.key];if(k)look(...k);else if(e.key==="+"||e.key===";")zoom(fov*.9);else if(e.key==="-")zoom(fov/.9);else return;e.preventDefault()};
+view.addEventListener("wheel",e=>{e.preventDefault();if(ready)zoom(fov*Math.exp(e.deltaY*.001))},{passive:false});
+view.onkeydown=e=>{if(!ready)return;const k={ArrowLeft:[5,0],ArrowRight:[-5,0],ArrowUp:[0,5],ArrowDown:[0,-5]}[e.key];if(k)look(...k);else if(e.key==="+"||e.key===";")zoom(fov*.9);else if(e.key==="-")zoom(fov/.9);else return;e.preventDefault()};
 // 隠した文字は、キーボードで触れたら戻す
 document.addEventListener("focusin",e=>{if(e.target!==view)document.body.classList.remove("quiet")});
 $("home").onclick=()=>{cancelAnimationFrame(go);yaw=0;pitch=D.places[place].pitch;fov=80;if(tilt)turn=-heading(tilt);draw()};
@@ -134,15 +225,30 @@ function feel(e){if(e.alpha==null&&e.beta==null)return;clearTimeout(heard);const
 function still(why){clearTimeout(heard);removeEventListener("deviceorientation",feel);if(tilt){yaw=heading(now());pitch=Math.asin(Math.max(-1,Math.min(1,-matrix(now())[7])))/RAD;tilt=null}$("tilt").setAttribute("aria-pressed",false);if(why)say(why);draw()}
 $("tilt").hidden=!T||!matchMedia("(pointer:coarse)").matches;
 $("tilt").onclick=async()=>{
+  if(!ready)return;
+  const id=serial;
   if($("tilt").getAttribute("aria-pressed")==="true")return still("指で見回します");
-  try{if(T.requestPermission&&await T.requestPermission()!=="granted")return say("傾きが許可されていません。界を開き直して「傾きで見回す」を押すと、もう一度選べます")}
-  catch{return say("この端末では、傾きを使えませんでした。指で見回せます")}
+  let granted=false;
+  try{granted=!T.requestPermission||await T.requestPermission()==="granted"}catch{}
+  if(id!==serial||!ready)return;
+  if(!granted)return say("傾きを使えません。端末の設定をご確認ください。指で見回せます");
   $("tilt").setAttribute("aria-pressed",true);addEventListener("deviceorientation",feel);
   heard=setTimeout(()=>still("傾きを読み取れませんでした。指で見回せます"),1500)};
 
 addEventListener("resize",draw);
-cv.addEventListener("webglcontextlost",e=>{e.preventDefault();plain("画面の描画が止まりました");});
-cv.addEventListener("webglcontextrestored",()=>{G=start();stand(place)});
+let restore=false;
+// 転送中に先に isContextLost() が真になる場合も、後着の通知で選択を上書きしない。
+function lost(){
+  if(!G)return;
+  restore=mode.value!=="0";G=null;
+  refresh(restore?"画面の描画が止まりました":"静止画を選択中です");
+}
+cv.addEventListener("webglcontextlost",e=>{e.preventDefault();lost()});
+cv.addEventListener("webglcontextrestored",()=>{
+  G=start();
+  if(restore)mode.value="512";
+  refresh(restore&&G?"描画が戻りました。軽量で表示しています":"");
+});
 $("name").textContent=D.world;document.title="界 "+D.world;$("places").append(...chips);
 G=start();stand(0);
 </script>

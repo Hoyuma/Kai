@@ -16,7 +16,10 @@ nav{display:grid;grid-template-columns:repeat(3,1fr);background:var(--bg);paddin
 nav button{border-radius:12px;color:var(--dim);font-family:"Shippori Mincho",serif;font-size:19px;min-height:50px}nav button[aria-current=true]{color:var(--ink);box-shadow:inset 0 3px var(--red);border-radius:0}
 nav i{font:13px/1 -apple-system,sans-serif;background:var(--red);color:#fff;border-radius:9px;padding:3px 7px;margin-left:6px;vertical-align:3px}
 #mado{padding:0;overflow:hidden}#look{position:absolute;inset:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}#look img{height:100%;max-width:none;width:auto;min-width:100%;object-fit:cover}
-.top{position:absolute;inset:0 0 auto;padding:18px 18px 60px;background:linear-gradient(#141b2bd0,#141b2b00);pointer-events:none}.top h1{font-size:32px}.top p{color:var(--snow)}
+.top{position:absolute;inset:0 0 auto;padding:18px 18px 60px;background:linear-gradient(#141b2bd0,#141b2b00);pointer-events:none}.top h1{font-size:32px}
+#windowMode{display:flex;align-items:center;gap:6px;width:max-content;height:44px;margin:8px 0 0;background:#141b2bc0;border-radius:24px;padding:0 12px;font-size:14px}
+#windowMode select{background:transparent;height:44px;color:inherit;border:0}
+#look.still img{object-fit:contain;max-width:100%}.top p{color:var(--snow)}
 .low{position:absolute;inset:auto 0 0;padding:70px 14px 14px;background:linear-gradient(#141b2b00,#141b2bee 60%);pointer-events:none}.low>*{pointer-events:auto}
 .row{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}.row button{flex:none}
 .chip{background:#141b2ba8;border:1px solid #ffffff40}.chip[aria-pressed=true]{background:var(--snow);color:#182036;border-color:var(--snow)}
@@ -46,7 +49,7 @@ aside{display:none}
 <div id="app"><main>
 <section id="mado"><div id="look" tabindex="0" aria-label="世界を見回す"><img id="view" src="front.jpg" alt="雪山の道路に立つ赤いスポーツカー"></div>
 <div class="top"><h1>雪山の道路</h1><p id="where">正面の低い位置</p></div>
-<div class="low"><div class="row" id="places"></div><div class="acts"><button id="cmp">くらべる</button><button class="go" id="shoot">動画を頼む</button><button id="note">書きとめる</button></div></div>
+<div class="low"><div class="row" id="places"></div><label id="windowMode">画質<select id="quality"><option>標準</option><option>軽量</option><option>原寸</option><option>静止画</option></select></label><div class="acts"><button id="cmp">くらべる</button><button class="go" id="shoot">動画を頼む</button><button id="note">書きとめる</button></div></div>
 <div id="diff" hidden><h2>界と Cycles の差</h2><div class="two"><img src="cyc.jpg" alt="Cycles の絵"><img id="kai" src="kai.jpg" alt="界の絵"><b id="cut"></b><span style="left:8px">界</span><span style="right:8px">Cycles</span></div><input type="range" id="cutr" min="0" max="100" value="50" aria-label="境目の位置"><p class="dim">同じ形・光・カメラ。界が全体に約 1 割明るい (実測)。</p><button class="chip" id="back">窓に戻る</button></div></section>
 <section id="tana" hidden><h2>棚</h2><p class="dim">決定版だけが並ぶ。途中の版は PC にある。</p><div class="row" id="kind"></div><div id="shelf"></div></section>
 <section id="irai" hidden><h2>依頼</h2><p class="dim">PC の界が動いている間に進む。</p><button class="go full" id="ask">動画を頼む</button><h3>いま</h3><div id="jobs"></div></section>
@@ -93,5 +96,11 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b){
 addEventListener('keydown',e=>{if(e.key==='Escape')close()});
 const cut=()=>{const v=$('cutr').value;$('kai').style.clipPath=`inset(0 ${100-v}% 0 0)`;$('cut').style.left=v+'%'};$('cutr').addEventListener('input',cut);
 $('view').addEventListener('load',()=>{$('look').scrollLeft=($('look').scrollWidth-$('look').clientWidth)*[.5,.56,.68][place]});
+$('quality').onchange=()=>{
+ const q=$('quality').value;
+ $('look').classList.toggle('still',q==='静止画');
+ say(q==='静止画'?'平らな絵で見る':'画質の見本 ・ 実際の窓は1面'+({標準:1024,軽量:512,原寸:1536})[q]+' px まで');
+ look(place);
+};
 draw();look(0);
 }</script></body></html>
