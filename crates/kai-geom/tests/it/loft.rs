@@ -180,6 +180,14 @@ fn shapes_that_cannot_be_solid_are_refused_with_a_reason() {
     assert!(l.build().is_ok());
     l.repeat = Some(Repeat { axis: Axis::Z, count: 10 });
     assert_eq!(l.build().err().map(|e| e.code), Some("limit_exceeded"));
+    // 同じ平面で重なる面: 両端のふたが同じ場所にある形と、ずれて重なる形
+    for last in [1.0, 0.7] {
+        let mut l = bare([(0.0, 1.0), (1.0, 2.0), (1.0, 1.5), (0.0, last)].map(|(z, r)| square(z, r)).to_vec());
+        l.creases = sharp(4);
+        l.steps = [1, 1];
+        let e = l.build().unwrap_err();
+        assert!(e.code == "invalid_argument" && e.message.contains("交わっています"), "{last}: {e}");
+    }
     // 折り返す面から外れた 1 点には、左右対称に閉じられない
     let tip =
         |x: f32| loft(json!({"sections": [vec![[x, -1.0, 0.0]; 3], [[0, 0, 1], [1, 0, 0], [0, 0, -1]]], "mirror": "x", "steps": [1, 1]}));

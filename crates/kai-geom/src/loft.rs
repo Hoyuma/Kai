@@ -450,7 +450,10 @@ fn crossing(p: &[DVec3], tri: &[[u32; 3]]) -> Option<(usize, usize)> {
                 continue;
             }
             for &j in &order[node.range.0..node.range.1] {
-                if j > i && overlap(&boxes[i], &boxes[j]) && (pierce(p, &tri[i], &tri[j]) || pierce(p, &tri[j], &tri[i])) {
+                if j > i
+                    && overlap(&boxes[i], &boxes[j])
+                    && (pierce(p, &tri[i], &tri[j]) || pierce(p, &tri[j], &tri[i]) || flat_overlap(of(i), of(j)))
+                {
                     return Some((i, j));
                 }
             }
@@ -473,5 +476,27 @@ fn pierce(p: &[DVec3], a: &[u32; 3], b: &[u32; 3]) -> bool {
         }
         let v = [side(s, e, x, y), side(s, e, y, z), side(s, e, z, x)];
         v.iter().all(|v| *v >= 0.0) || v.iter().all(|v| *v <= 0.0)
+    })
+}
+
+/// 同じ平面にある 2 つの三角形が、面積を持って重なっているか。辺や点で触れるだけなら重なりとしない。
+fn flat_overlap(a: [DVec3; 3], b: [DVec3; 3]) -> bool {
+    let cross = |t: [DVec3; 3]| (t[1] - t[0]).cross(t[2] - t[0]);
+    // 大きい方の面で測る。小さい面の向きは、f32 の丸めで傾きやすい
+    let (a, b) = if cross(a).length_squared() < cross(b).length_squared() { (b, a) } else { (a, b) };
+    let normal = cross(a).normalize_or_zero();
+    // 点の位置は f32 に丸めてある
+    let error = a.iter().chain(&b).map(|p| p.abs().max_element()).fold(0.0, f64::max) * 4.0e-7;
+    if b.iter().any(|p| (*p - a[0]).dot(normal).abs() > error) {
+        return false;
+    }
+    // 間を分ける直線が、どの辺の向きにも無ければ重なっている
+    [a, b].iter().all(|t| {
+        (0..3).all(|i| {
+            let axis = (t[(i + 1) % 3] - t[i]).cross(normal).normalize_or_zero();
+            let span = |t: &[DVec3; 3]| t.iter().map(|p| p.dot(axis)).fold((f64::MAX, f64::MIN), |(l, h), v| (l.min(v), h.max(v)));
+            let ((l0, h0), (l1, h1)) = (span(&a), span(&b));
+            h0.min(h1) - l0.max(l1) > error * 4.0
+        })
     })
 }
