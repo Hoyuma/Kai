@@ -1,9 +1,10 @@
 // 界のレビューの通り道。中身を作らず、頼まれた版と返事を期限まで預かるだけ (docs/contracts/CONTRACTS.md §9)
 import {page} from './page.mjs';
+import {icon} from './icon.mjs';
 
 const MB=1024*1024,DAY=86400_000;
 export const LIMITS={html:15*MB,chunk:MB,total:200*MB,days:30,replies:200,reply:256*1024,replyDays:90,codeMs:600_000,tries:10,devices:10,deviceDays:180};
-const CSP="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const CSP="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const HEAD={'cache-control':'no-store','x-robots-tag':'noindex, nofollow','x-content-type-options':'nosniff','referrer-policy':'no-referrer','content-security-policy':CSP};
 const json=(v,status=200,more)=>new Response(JSON.stringify(v),{status,headers:{...HEAD,'content-type':'application/json; charset=utf-8',...more}});
 const html=(v,status=200)=>new Response(v,{status,headers:{...HEAD,'content-type':'text/html; charset=utf-8'}});
@@ -65,6 +66,8 @@ export class Relay {
   async route(q,url){
     const path=url.pathname,m=q.method;
     if(path.startsWith('/api/pc/'))return await this.isPc(q)?this.pc(q,m,path.slice(8).split('/')):no(401,'unauthorized','PC の鍵が違います');
+    // iOS はホーム画面へ追加するとき、Cookie を付けずに取りに来ることがある。中身は公開してよい絵だけ
+    if(m==='GET'&&path==='/icon.png')return new Response(icon,{headers:{...HEAD,'cache-control':'public, max-age=86400','content-type':'image/png'}});
     // 値を変える要求は、同じ生成元のページからだけ
     if(m!=='GET'&&q.headers.get('origin')!==url.origin)return no(403,'forbidden','別の場所からの要求は受けません');
     if(m==='POST'&&path==='/api/pair')return this.pair(q);

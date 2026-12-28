@@ -9,7 +9,7 @@ button{background:#57b3c9;color:#0c1b20;border:0;font-weight:700}button:disabled
 a.r{display:block;text-decoration:none;padding:10px 14px;margin:10px 0}a.r small{display:block;color:#9aa3ad}#bad{color:#e28277;min-height:1.6em}
 :focus-visible{outline:2px solid #57b3c9;outline-offset:2px}`;
 const wrap=(title,body)=>`<!doctype html>
-<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#1b1e21"><title>${title}</title><style>${style}</style></head><body><main>${body}</main></body></html>`;
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#1b1e21"><meta name="apple-mobile-web-app-title" content="界 - Kai -"><link rel="apple-touch-icon" href="/icon.png"><link rel="icon" href="/icon.png"><title>${title}</title><style>${style}</style></head><body><main>${body}</main></body></html>`;
 const day=t=>new Date(t+9*3600_000).toISOString().slice(0,16).replace('T',' ');
 
 export function page(kind,rows=[]){

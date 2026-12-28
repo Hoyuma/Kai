@@ -6,6 +6,7 @@
 |---|---|
 | `worker.mjs` | 受け渡しの全部。Worker 1 つと、SQLite の Durable Object 1 種類 (`Relay`) |
 | `page.mjs` | 端末の登録・一覧・終了の画面 |
+| `icon.mjs` | ホーム画面のアイコン。登録していない端末にも見せる |
 | `wrangler.toml` | 配置の設定。アカウントや実際の宛先は書かない |
 | `local.mjs` | 試験用。Cloudflare に触れず、`worker.mjs` を Node で動かす (`cargo test -p kai-testkit relay`) |
 
@@ -17,7 +18,7 @@
 2. `npx wrangler deploy`。表示された `https://kai-review.….workers.dev` を控える。鍵を入れるまでは、何を開いても「PC の鍵がまだ設定されていません」と答える。
 3. PC の界で「スマホ」を開き、宛先に入れて「設定する」。「預かり先に入れる値」をコピーする。
 4. `npx wrangler secret put PC_KEY_HASH` に、その値を貼る。これは鍵そのものではなくハッシュ。
-5. 界で「登録コードを出す」。iPhone で宛先を開き、10 分以内に 8 文字を入れる。
+5. iPhone の Safari で宛先を開き、使うなら先に「ホーム画面に追加」する。界で「登録コードを出す」を押し、**ホーム画面のアイコンから開いて** 10 分以内に 8 文字を入れる。Safari とホーム画面のアプリは登録を分けて持ち、アプリを消すと登録も消える。
 6. 外出先から AI に頼みたければ、界で「AI からの送信を許す」を入れる。
 
 ## やめるとき
