@@ -8,6 +8,7 @@
 //!   cargo xtask cargo <引数>  cargo を 1 つだけ動かす
 //! fast のほかは、PC 全体で同時に 1 つだけ動く (ADR 0019)。full e2e のように並べると、順番を持ったまま続ける
 
+mod group;
 mod guard;
 mod installer;
 mod manifest;

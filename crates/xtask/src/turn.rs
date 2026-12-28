@@ -1,10 +1,11 @@
 //! PC を分け合うための順番と、時間の上限 (ADR 0019)。
 //! 重い検査は PC 全体で同時に 1 つ。鍵は OS のファイルの鍵なので、落ちたり止められたりしても残らない。
 
+use crate::group;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -74,9 +75,9 @@ pub fn limit(minutes: u64) -> Duration {
 pub fn run(c: &mut Command, limit: Duration, show: bool) -> Result<(bool, String), String> {
     let name = c.get_program().to_string_lossy().into_owned();
     let pipe = || if show { Stdio::inherit() } else { Stdio::piped() };
+    group::enter()?;
     let mut child =
         c.env(HELD, "1").stdin(Stdio::null()).stdout(pipe()).stderr(pipe()).spawn().map_err(|e| format!("{name} を起動できません: {e}"))?;
-    let group = Group::of(&child)?;
     let parts = [collect(child.stdout.take()), collect(child.stderr.take())];
     let start = Instant::now();
     let status = loop {
@@ -89,7 +90,8 @@ pub fn run(c: &mut Command, limit: Duration, show: bool) -> Result<(bool, String
         std::thread::sleep(Duration::from_millis(50));
     };
     if status.is_none() {
-        group.stop(&mut child);
+        group::stop();
+        let _ = child.kill();
         let _ = child.wait();
     }
     // 残った子が出力の口を握っていると終わらないので、待ちすぎない
@@ -139,61 +141,6 @@ fn stuck(text: &str) -> Vec<&str> {
     .collect()
 }
 
-/// 起動したものの組。xtask が止められたときも、残さず一緒に終わる。
-#[cfg(windows)]
-struct Group(windows_sys::Win32::Foundation::HANDLE);
-
-#[cfg(windows)]
-impl Group {
-    fn of(child: &Child) -> Result<Self, String> {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::System::JobObjects::*;
-        // SAFETY: 構造体は 0 で初期化してよい型で、大きさを正しく渡している。ハンドルは Drop で閉じる
-        unsafe {
-            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            let g = Group(job);
-            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            let size = std::mem::size_of_val(&info) as u32;
-            let ok = !job.is_null()
-                && SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const info).cast(), size) != 0
-                && AssignProcessToJobObject(job, child.as_raw_handle()) != 0;
-            // すぐ終わったものは組に入れられないが、止める必要も無い
-            if ok || std::io::Error::last_os_error().raw_os_error() == Some(5) {
-                Ok(g)
-            } else {
-                Err(format!("処理の組を作れません: {}", std::io::Error::last_os_error()))
-            }
-        }
-    }
-    fn stop(&self, child: &mut Child) {
-        // SAFETY: 自分が作ったハンドル
-        unsafe { windows_sys::Win32::System::JobObjects::TerminateJobObject(self.0, 1) };
-        let _ = child.kill();
-    }
-}
-
-#[cfg(windows)]
-impl Drop for Group {
-    fn drop(&mut self) {
-        // SAFETY: 自分が作ったハンドルを 1 回だけ閉じる
-        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
-    }
-}
-
-#[cfg(not(windows))]
-struct Group;
-
-#[cfg(not(windows))]
-impl Group {
-    fn of(_: &Child) -> Result<Self, String> {
-        Ok(Group)
-    }
-    fn stop(&self, child: &mut Child) {
-        let _ = child.kill();
-    }
-}
-
 #[cfg(windows)]
 fn free_gb(at: &Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt;
@@ -220,6 +167,9 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         d
     }
+    /// 組はプロセスに 1 つなので、動かして止める試験は 1 つずつ。
+    #[cfg(windows)]
+    static RUNS: Mutex<()> = Mutex::new(());
     const TICK: Duration = Duration::from_millis(10);
 
     #[test]
@@ -244,6 +194,7 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn a_run_past_its_limit_is_stopped_with_its_children() {
+        let _one = RUNS.lock().unwrap();
         let start = Instant::now();
         // cmd の子の ping が、出力の口を握り続ける
         let e = run(
@@ -256,6 +207,17 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(5));
         let (ok, out) = run(Command::new("cmd").args(["/c", "echo out& echo err 1>&2& exit 3"]), Duration::from_secs(20), false).unwrap();
         assert!(!ok && out.contains("out") && out.contains("err"), "{out}");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_grandchild_stays_in_the_group_after_its_parent_is_gone() {
+        let _one = RUNS.lock().unwrap();
+        // 親はすぐ終わり、孫だけが残る。起動の後で組に入れる作りだと、孫は組の外になる
+        let (ok, _) = run(Command::new("cmd").args(["/c", "start /b ping -n 60 127.0.0.1 >nul"]), Duration::from_secs(20), false).unwrap();
+        assert!(ok && !group::others().is_empty());
+        group::stop();
+        assert!(group::others().is_empty());
     }
 
     #[test]

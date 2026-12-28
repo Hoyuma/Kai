@@ -87,8 +87,11 @@ pub fn files(dir: &Path) -> Vec<PathBuf> {
 
 /// 行コメントと、末尾の `#[cfg(test)]` 以降を除く。
 fn code(text: &str) -> String {
-    let body = text.split("#[cfg(test)]").next().unwrap_or("");
-    body.lines().map(|l| if l.trim_start().starts_with("//") { "" } else { l }).collect::<Vec<_>>().join("\n")
+    uncommented(text.split("#[cfg(test)]").next().unwrap_or(""))
+}
+
+fn uncommented(text: &str) -> String {
+    text.lines().map(|l| if l.trim_start().starts_with("//") { "" } else { l }).collect::<Vec<_>>().join("\n")
 }
 
 pub fn check(rel: &str, text: &str) -> Vec<String> {
@@ -146,15 +149,19 @@ pub fn check(rel: &str, text: &str) -> Vec<String> {
             }
         }
     }
+    // 固まるのは主に試験なので、GPU だけは試験のコードも見る
+    if !["crates/kai-render/src/headless.rs", "crates/kai-app/src/ui_test.rs"].contains(&rel) {
+        let all = uncommented(text);
+        for w in ["wgpu::Instance", "request_adapter", "request_device"].iter().filter(|w| all.contains(**w)) {
+            hit("AG-GPU-01", w);
+        }
+    }
     let c = code(text);
     let mut ban = |rule: &str, words: &[&str]| {
         for w in words.iter().filter(|w| c.contains(**w)) {
             hit(rule, w);
         }
     };
-    if !["crates/kai-render/src/headless.rs", "crates/kai-app/src/ui_test.rs"].contains(&rel) {
-        ban("AG-GPU-01", &["wgpu::Instance", "request_adapter", "request_device"]);
-    }
     if area != "src" || krate == "kai-testkit" {
         return bad;
     }
@@ -225,6 +232,7 @@ mod tests {
             ("AG-PY-01", "crates/kai-core/src/blender.rs", "\"--background\""),
             ("AG-LOG-01", "crates/kai-core/src/x.rs", "println!(\"{prompt}\")"),
             ("AG-GPU-01", "crates/kai-flow/src/lib.rs", "wgpu::Instance::new(d)"),
+            ("AG-GPU-01", "crates/kai-flow/src/lib.rs", "fn a() {}\n#[cfg(test)]\nmod tests { fn t() { wgpu::Instance::new(d); } }"),
             ("AG-GPU-01", "crates/kai-cli/tests/it/x.rs", "adapter.request_device(&d)"),
             ("AG-TEST-01", "crates/kai-core/tests/it/x.rs", "#[ignore]"),
             ("AG-TEST-01", "crates/kai-core/tests/it/x.rs", "#[ignore = \"flaky\"]"),
