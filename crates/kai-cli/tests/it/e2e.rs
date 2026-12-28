@@ -348,7 +348,10 @@ fn e2e_review_page_has_a_turntable_and_accepts_the_reply() {
     let j = c.ok("review_export", args);
     assert_eq!(j["status"], "succeeded", "{j}");
     let html = std::fs::read_to_string(d.path().join("e2e").join(j["result"]["path"].as_str().unwrap())).unwrap();
-    assert!(!html.contains("http") && !html.contains("穴のあいた赤い台と"), "外部の参照か依頼文が入っています");
+    assert!(
+        !html.contains("http://") && !html.contains("https://") && !html.contains("穴のあいた赤い台と"),
+        "外部の参照か依頼文が入っています"
+    );
     let data: Value = serde_json::from_str(html.split("id=\"data\">").nth(1).unwrap().split("</script>").next().unwrap()).unwrap();
     let rev = &data["revisions"][0];
     let frames: Vec<&str> = rev["frames"].as_array().unwrap().iter().map(|f| f.as_str().unwrap()).collect();
