@@ -792,3 +792,76 @@ fn e2e_world_prepares_many_transparent_objects_quickly() {
     let cpu = ms.iter().map(|m| m[0]).fold(f64::MAX, f64::min);
     assert!(cpu < 400.0, "命令を作るだけで {cpu:.0} ms かかりました");
 }
+
+/// 依頼を 1 件渡し、届いた絵を貯める預かり先。通信はしない。
+#[derive(Default)]
+struct Desk {
+    ask: std::sync::Mutex<Value>,
+    got: std::sync::Mutex<(Value, Vec<u8>)>,
+}
+impl kai_core::relay::Link for Desk {
+    fn send(&self, _: &str, r: &kai_core::relay::Request) -> kai_core::Result<(u16, Vec<u8>)> {
+        let mut got = self.got.lock().unwrap();
+        let last = r.path.rsplit('/').next().unwrap_or("");
+        let v = match (r.method, last) {
+            ("POST", "poll") => json!({"taken": *self.ask.lock().unwrap(), "stopped": [], "next": null}),
+            ("GET", "state") => json!({"window": true, "shelf_ready": true}),
+            ("PUT", n) if r.path.contains("/asks/") && n.len() < 4 => {
+                got.1.extend_from_slice(r.body);
+                json!({})
+            }
+            ("PUT", _) if r.path.contains("/asks/") => {
+                got.0 = serde_json::from_slice(r.body).unwrap();
+                json!({})
+            }
+            _ => json!({}),
+        };
+        Ok((200, v.to_string().into_bytes()))
+    }
+    fn load(&self) -> kai_core::Result<Option<kai_core::relay::Config>> {
+        Ok(Some(serde_json::from_value(json!({"url": "https://kai.test", "key": "0".repeat(64)})).unwrap()))
+    }
+    fn save(&self, _: Option<&kai_core::relay::Config>) -> kai_core::Result<()> {
+        unreachable!()
+    }
+}
+
+/// スマホからの依頼を本物の描画で描く。横長は、PC で撮る静止画と同じ絵。縦長は、同じ向きを縦に構えた絵。
+// Integrity: INV-021
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_a_picture_asked_from_the_phone_is_what_the_camera_sees() {
+    let s = Set::new();
+    let ball = s.make("球", json!({"shape": "sphere", "radius": 1.0}), json!({"name": "赤", "base_color": [0.8, 0.05, 0.05, 1]}));
+    s.edit(json!([{"op": "place", "asset_id": ball, "location": [0, 1, 0]},
+        {"op": "set_camera", "name": "前", "location": [0, 1, 9], "look_at": [0, 1, 0], "focal_length_mm": 35}]));
+    let (desk, store) = (Arc::new(Desk::default()), s.kai.open_project("p").unwrap());
+    let ui = Kai::new(s.kai.workspace.clone(), "ui").with_renderer(s.gpu.clone()).with_link(desk.clone());
+    let seen = ui.world(&store, &s.world).unwrap().0.generation;
+    let up = ui.send_world(&store, &s.world, seen, None).unwrap()["shelf_id"].clone();
+    let ask = |n: u32, shape: &str| {
+        *desk.ask.lock().unwrap() = json!([{"id": format!("ask_{n:032x}"), "up": up, "place": 0, "shape": shape, "quality": "standard"}]);
+        *desk.got.lock().unwrap() = Default::default();
+        while ui.serve_asks(&[]).unwrap()["active"] == true {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let (about, png) = desk.got.lock().unwrap().clone();
+        assert_eq!(about["digest"], kai_core::store::sha256(&png), "{about}");
+        png
+    };
+    let p = json!({"project": "p", "world_id": s.world, "width": 1920, "height": 1080, "quality": "standard"});
+    let still = call(&s.kai, "world_capture", p)["path"].as_str().unwrap().to_string();
+    assert!(ask(1, "wide") == std::fs::read(store.path(&still).unwrap()).unwrap(), "PC で撮った静止画と違います");
+
+    let tall = image::load_from_memory(&ask(2, "tall")).unwrap().to_rgb8();
+    assert_eq!(tall.dimensions(), (1080, 1920));
+    let red = |x: u32, y: u32| {
+        let p = tall.get_pixel(x, y).0;
+        p[0] > 60 && p[0] > p[2].saturating_mul(2)
+    };
+    let (w, h) = ((0..1080).filter(|x| red(*x, 960)).count() as f32, (0..1920).filter(|y| red(540, *y)).count() as f32);
+    // 縦の画角は 35 mm の横の画角。球 (直径 2 m、9 m 先) が画面の高さに占める割合から、写る大きさを求める
+    let c = ui.world(&store, &s.world).unwrap().1.cameras[0].clone();
+    let want = 1920.0 / ((c.yfov() * 0.5).tan() * 16.0 / 9.0) * (1.0f32 / 9.0).asin().tan();
+    assert!((w - want).abs() < want * 0.04 && (h - want).abs() < want * 0.12, "幅 {w}・高さ {h}、計算では {want}");
+}

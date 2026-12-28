@@ -21,7 +21,7 @@ nav button{color:var(--dim);font-size:19px;min-height:56px;border-radius:0}nav b
 #back{position:fixed;z-index:2;inset:0;background:#0b101cb8;display:flex;align-items:flex-end;justify-content:center}#card{background:var(--up);width:100%;max-width:760px;max-height:92dvh;overflow-y:auto;overscroll-behavior:contain;border-radius:18px 18px 0 0;padding:16px var(--r) 0 var(--l);outline:0}
 .shut{position:sticky;bottom:0;margin:14px 0 0;background:var(--up);padding:8px 0 calc(env(safe-area-inset-bottom) + 12px)}.shut button{width:100%;background:var(--bg)}
 dl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}dt{font-size:13px;color:var(--dim)}dd{margin:0;font-size:19px;font-variant-numeric:tabular-nums}
-.go{display:grid;place-items:center;width:100%;min-height:50px;border-radius:25px;margin:14px 0;background:var(--red);color:#fff;font-weight:700;text-decoration:none}.go:not([href]){background:var(--bg);color:var(--dim)}
+.go{display:grid;place-items:center;width:100%;min-height:50px;border-radius:25px;margin:14px 0;background:var(--red);color:#fff;font-weight:700;text-decoration:none}a.go:not([href]){background:var(--bg);color:var(--dim)}
 .ask{border-top:1px solid var(--line);padding:14px 0}.ask p{margin:2px 0}.ask>.it{width:100%}.ask .pic.tall{aspect-ratio:4/5}.ask .row{margin:8px 0 0}#card .full{aspect-ratio:auto;height:min(62dvh,640px);background:var(--bg)}#card .full img{object-fit:contain}
 input{width:100%;min-height:48px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg)}input[type=search]{background:var(--up);margin-top:12px;-webkit-appearance:none}
 .wait{background:linear-gradient(100deg,#202a40 40%,#2c3853 50%,#202a40 60%) 0 0/300% 100%;animation:wait 1.4s linear infinite}@keyframes wait{from{background-position:100% 0}to{background-position:0 0}}
@@ -97,7 +97,7 @@ function link(){
   if(live)return [];
   const have=Object.keys(kept).length;
   return [D.lost?say("一覧を読めませんでした",why+"。"+(have?"この端末に保存したものだけを出しています。":"電波の良い所で、もう一度読んでください。"),again())
-    :say("圏外です",(read?day(read)+" に読んだ一覧です。":"最後に読んだ一覧です。")+(have?"「保存済み」のものは開けます。":"保存したものが無いので、今は開けません。"),again())]}
+    :say("圏外です",(read?day(read)+" に読んだ一覧です。":"最後に読んだ一覧です。")+(tab==="irai"?"今の進み具合は、つながると分かります。":have?"「保存済み」のものは開けます。":"保存したものが無いので、今は開けません。"),again())]}
 
 // ---- 画面 ----
 const go=t=>{if(t==="irai")fresh=seen;tab=t;draw();scrollTo(0,0)};
