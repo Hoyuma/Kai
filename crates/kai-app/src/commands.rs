@@ -392,7 +392,7 @@ impl App {
                         let text = RichText::new(e.name);
                         let b = egui::Button::new(if why.is_some() { text.color(MUTED) } else { text })
                             .selected(i == p.at)
-                            .frame_when_inactive(false)
+                            .frame_when_inactive(i == p.at)
                             .min_size(egui::vec2(ui.available_width(), 26.0))
                             .shortcut_text(why.map_or_else(|| e.key_text(), Into::into));
                         let r = ui.add(b);

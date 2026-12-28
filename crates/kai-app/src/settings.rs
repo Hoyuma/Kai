@@ -134,7 +134,9 @@ impl App {
                     _ => ("未実装", MUTED),
                 };
                 ui.strong(e["name"].as_str().unwrap_or(""));
-                ui.label(e["version"].as_str().unwrap_or(""));
+                if let Some(v) = e["version"].as_str() {
+                    ui.label(v);
+                }
                 ui.label(RichText::new(text).color(color));
             });
             if let Some(why) = e["reason"].as_str() {
