@@ -96,7 +96,7 @@ fn operations() -> Value {
         op("set_scatter", &["name", "asset_id", "rules"], json!({"id": s("直すときだけ"), "name": s(""), "asset_id": s(""), "revision_id": s("省くと、新しい散布ではいまの版、直すときは固定済みの版"), "visible": {"type": "boolean"}, "rules": rules()})),
         op("set_environment", &["environment"], json!({"environment": obj(&[], environment)})),
         op("set_light", &["light"], json!({"light": obj(&["name", "kind", "location", "power_w"], json!({"id": s("直すときだけ"), "name": s(""), "kind": {"enum": ["point", "spot"]}, "location": vec3("m"), "direction": vec3("スポットの向き"),
-            "color": color("線形 RGB"), "power_w": num("放射束 W (Blender と同じ)。影は落とさない", 0.0, 1.0e9), "cone_deg": num("スポットの全角", 1.0, 179.0), "visible": {"type": "boolean"}}))})),
+            "color": color("線形 RGB"), "power_w": num("放射束 W (Blender と同じ)。表示中で光を出す先頭 8 灯が影を落とす", 0.0, 1.0e9), "cone_deg": num("スポットの全角", 1.0, 179.0), "visible": {"type": "boolean"}}))})),
         op("set_camera", &["name", "location"], json!({"id": s("直すときだけ"), "name": s(""), "location": vec3("m"), "rotation_deg": vec3("度。向きは look_at でも指定できる"), "look_at": vec3("見る点 m"),
             "focal_length_mm": num("既定 35", 1.0, 2000.0), "sensor_height_mm": num("既定 24", 1.0, 200.0), "near_m": num("既定 0.1", 0.001, 100.0), "exposure_ev": num("省くと環境の露出", -16.0, 24.0), "keyframes": key(json!({"look_at": vec3("見る点 m")}))})),
         op("use_camera", &["camera_id"], json!({"camera_id": s("")})),

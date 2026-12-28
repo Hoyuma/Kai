@@ -61,6 +61,7 @@ struct Material {
 @group(2) @binding(10) var near_map: texture_cube_array<f32>;
 // 空の見え方を数えた、拡散の環境光。w は奥行き
 @group(2) @binding(11) var open_map: texture_2d<f32>;
+@group(2) @binding(12) var lamp_map: texture_depth_cube_array;
 // 影のパスだけが使う
 @group(2) @binding(0) var<uniform> cascade: vec4u;
 
@@ -81,6 +82,21 @@ struct In { @location(0) p: vec3f, @location(1) n: vec3f, @location(2) uv0: vec2
   return V(f.view_proj * w, w.xyz, o.normal * v.n, v.uv0, v.uv1, visible[i] >> 24u);
 }
 struct S { @builtin(position) clip: vec4f, @location(0) uv0: vec2f, @location(1) uv1: vec2f };
+@vertex fn vs_lamp(v: In, @builtin(instance_index) i: u32) -> S {
+  var c = f.view_proj * instances[visible[i] & 0xffffffu].world * vec4f(v.p, 1.0);
+  c.z = c.w - c.z;
+  return S(c, v.uv0, v.uv1);
+}
+
+// 立方体の各面で奥行きになる成分を使う。地図の 1 画素分、法線の側へ寄せる。
+fn lamp_visible(slot: f32, to: vec3f, normal: vec3f) -> f32 {
+  let offset = 2.0 * length(to) / f32(textureDimensions(lamp_map).x);
+  let ray = normal * offset - to;
+  let d = max(abs(ray.x), max(abs(ray.y), abs(ray.z)));
+  if (d <= 0.05) { return 1.0; }
+  return textureSampleCompareLevel(lamp_map, shadow_sampler, ray * vec3f(1.0, 1.0, -1.0), i32(slot) - 1, 1.0 - 0.05 / d);
+}
+
 @vertex fn vs_shadow(v: In, @builtin(instance_index) i: u32) -> S {
   var c = f.cascades[cascade.x] * instances[visible[i] & 0xffffffu].world * vec4f(v.p, 1.0);
   // 範囲より手前にある物の影も落とす
@@ -323,7 +339,7 @@ fn open_at(clip: vec2f, depth: f32) -> vec4f {
   // 太陽
   let sun = f.sun.rgb * sunlit(v.world, ng) * smoothstep(-0.02, 0.06, dot(ng, f.sun_dir.xyz));
   var lit = direct(s, f.sun_dir.xyz, sun);
-  // 点・スポット光 (影なし)
+  // 点・スポット光。place.w は影の番号 + 1、または影なしの 0。
   for (var i = 0u; i < u32(f.size.w); i++) {
     let L = lights[i];
     let to = L.place.xyz - v.world;
@@ -333,6 +349,7 @@ fn open_at(clip: vec2f, depth: f32) -> vec4f {
     if (L.color.w > 0.5) { k *= smoothstep(L.dir.w, mix(L.dir.w, 1.0, 0.15), dot(-l, L.dir.xyz)); }
     // 露出を掛けても白の 0.05% に満たない光と、裏からの光は、計算しても見えない
     if (max(L.color.r, max(L.color.g, L.color.b)) * k * f.sun.w < 0.0005 || (dot(n, l) <= 0.0 && dot(ng, l) <= 0.0)) { continue; }
+    if (L.place.w > 0.0) { k *= lamp_visible(L.place.w, to, ng); }
     let r = direct(s, l, L.color.rgb * k);
     lit.diffuse += r.diffuse;
     lit.specular += r.specular;

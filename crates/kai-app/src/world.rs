@@ -1072,7 +1072,7 @@ impl App {
             c.of(&ui.color_edit_button_rgb(&mut l.color));
             ui.label("色");
         });
-        ui.label(RichText::new("このライトは影を落としません (未実装)。").color(MUTED).size(12.0));
+        ui.label(RichText::new("表示中で光を出す先頭 8 灯に影が付きます。").color(MUTED).size(12.0));
         let settled =
             self.studio.draft.is_some() && !c.0 && !ui.input(|i| i.pointer.any_down()) && !self.studio.busy && self.studio.queue.is_empty();
         let key = id.to_string();

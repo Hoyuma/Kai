@@ -27,6 +27,7 @@ pub enum Cmd {
     OpenFolder,
     Import,
     Export,
+    Views,
     Home,
     ShowWork,
     Settings,
@@ -90,6 +91,7 @@ pub const LIST: &[Entry] = &[
     e(Cmd::OpenFolder, Menu::File, "ほかのフォルダを開く…", Some((C, Key::O)), "open 開く", false),
     e(Cmd::Home, Menu::File, "ホームに戻る", Some((C, Key::H)), "home 閉じる 一覧 最近の作品", false),
     e(Cmd::Import, Menu::File, "取り込む…", Some((C, Key::I)), "import glb blend 読み込む", true),
+    e(Cmd::Views, Menu::File, "選んだ版を4方向から書き出す", None, "正面 右 上 斜め 画像 PNG 四方向 正投影", false),
     e(Cmd::Export, Menu::File, "シーンを GLB に書き出す", Some((C, Key::E)), "export 保存 出力", false),
     e(Cmd::ShowWork, Menu::File, "作品のフォルダを開く", None, "folder explorer エクスプローラー", false),
     e(Cmd::Settings, Menu::File, "設定", Some((C, Key::Comma)), "settings preferences オプション", true),
@@ -186,7 +188,7 @@ impl App {
             Movie => self.movie_blocked(),
             Play => no(if modeling { o.duration() } else { self.world_duration() } <= 0.0, "動きを記録すると使えます"),
             Window => self.window_blocked(),
-            Final => no(!modeling || o.node().and_then(|n| o.current(n)).is_none(), "「造形」でモデルを選ぶと使えます"),
+            Views | Final => no(!modeling || o.node().and_then(|n| o.current(n)).is_none(), "「造形」でモデルを選ぶと使えます"),
             _ => None,
         }
     }
@@ -223,6 +225,19 @@ impl App {
             Cmd::OpenFolder => self.pick(ctx, || rfd::FileDialog::new().pick_folder().map(Msg::OpenFolder)),
             Cmd::Import => {
                 self.pick(ctx, || rfd::FileDialog::new().add_filter("3D モデル", &["glb", "blend"]).pick_file().map(Msg::Import))
+            }
+            Cmd::Views => {
+                let Some(o) = self.open.as_ref() else { return };
+                let Some(rev) = o.node().and_then(|n| o.current(n)) else { return };
+                let (store, id, number, wire) = (o.store.clone(), rev.id.clone(), rev.number, self.view.wireframe);
+                self.say(format!("r{number} を正面・右・上・斜めから描いています"), ACCENT);
+                self.background(ctx, move |k| {
+                    Msg::Done(k.preview_views(&store, &id, 512, wire).map(|(v, _)| {
+                        let file = v["path"].as_str().expect("保存した場所");
+                        let opened = k.show_file(&store, file).is_ok();
+                        format!("r{number} の4方向を {file} に保存しました{}", if opened { "" } else { " (フォルダを開けませんでした)" })
+                    }))
+                });
             }
             Cmd::Export => {
                 let file = format!("scene-{}.glb", kai_core::time::now().replace(':', ""));

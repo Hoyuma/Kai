@@ -49,6 +49,10 @@ pub struct PreviewRequest {
 pub trait PreviewRenderer: Send + Sync {
     /// PNG を返す
     fn render(&self, req: &PreviewRequest) -> Result<Vec<u8>>;
+    /// 同じ版を同じ縮尺で 2 × 2 の正投影にする。角度は水平・仰角 (度)、左上から行順。
+    fn four_views(&self, _: &Model, _: u32, _: [[f32; 2]; 4], _: bool) -> Result<Vec<u8>> {
+        Err(KaiError::new("unsupported", "この起動方法では四方向の画像を描けません"))
+    }
     /// 世界を描く
     fn render_world(&self, req: &crate::world::WorldRequest) -> Result<crate::world::WorldImage>;
     /// 場所ごとに、全周の 6 面と平らな 1 枚を描く。描けなかったものがあれば断る
@@ -800,6 +804,29 @@ impl Kai {
         let png = r.render(&PreviewRequest { items, width, height, yaw_deg, pitch_deg, wireframe })?;
         let path = self.write_new(store, "derived", &format!("preview-{}.png", uuid::Uuid::new_v4().simple()), &png)?;
         Ok((json!({"path": path, "width": width, "height": height, "renderer": "kai"}), png))
+    }
+
+    /// 保存済みの版だけを使う。描き終わるまでファイルを作らない。
+    pub fn preview_views(&self, store: &Store, revision: &str, side: u32, wireframe: bool) -> Result<(Value, Vec<u8>)> {
+        if !(128..=1024).contains(&side) {
+            return Err(KaiError::invalid("1 枠の辺は 128〜1024 px で指定してください"));
+        }
+        let r = self.renderer.as_ref().ok_or_else(|| KaiError::new("unsupported", "この起動方法では描けません"))?;
+        let rev = store.revision(revision)?;
+        if rev.id != revision {
+            return Err(KaiError::corrupt("版の記録と指定された版 ID が一致しません"));
+        }
+        // 同じ ID の複製もある。別の作品で展開したモデルを使わず、保存先で照合する。
+        let model = store.load_model(&rev)?;
+        let angles = [[0.0, 0.0], [90.0, 0.0], [0.0, 90.0], [35.0, 25.0]];
+        let png = r.four_views(&model, side, angles, wireframe)?;
+        let path = self.write_new(store, "derived", &format!("views-{}.png", uuid::Uuid::new_v4().simple()), &png)?;
+        Ok((
+            json!({"path":path,"revision_id":revision,"width":side*2,"height":side*2,"wireframe":wireframe,
+            "projection":"orthographic","views":[["front","right"],["top","oblique"]],"yaw_pitch_deg":angles,
+            "size_m":rev.measurement.size,"verification":rev.status,"warnings":rev.warnings}),
+            png,
+        ))
     }
 
     // ---- 取り込み ----

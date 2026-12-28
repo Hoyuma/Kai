@@ -236,6 +236,74 @@ fn e2e_world_shadows_fall_away_from_the_sun() {
     }
 }
 
+// Integrity: INV-023
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_lamp_shadows_cache_only_the_first_eight_active_lights() {
+    let s = Set::new();
+    let floor = flat_gray(&s);
+    let mut ops = vec![json!({"op":"place","asset_id":floor}), above(12.0)];
+    for i in 0..10 {
+        ops.push(json!({"op":"set_light","light":{"name":format!("灯{i}"),"kind":"point","location":[i,3,0],"power_w":i*100}}));
+    }
+    s.edit(json!(ops));
+    let store = s.kai.open_project("p").unwrap();
+    let (_, w, _) = s.kai.world(&store, &s.world).unwrap();
+    let mut frame = s.kai.frame(&store, &w, None).unwrap();
+    let view = w.camera(None).unwrap().view(None, 0.0);
+    let mut r = s.gpu.renderer().unwrap();
+    r.resize([128, 128]);
+    let mut draw = |frame: &kai_core::world::Frame, view, quality| {
+        assert!(r.render_world(&kai_render::WorldScene { frame, view, quality }).is_empty());
+        (r.stats.lamp_updates, r.stats.lamp_bytes)
+    };
+    assert_eq!(draw(&frame, view, Quality::Draft), (8, 3 * 1024 * 1024));
+    let mut turned = view;
+    turned.pose *= glam::Mat4::from_rotation_y(0.1);
+    assert_eq!(draw(&frame, turned, Quality::Draft).0, 0);
+    for i in [0, 9] {
+        frame.lights[i].location[2] += 1.0;
+    }
+    assert_eq!(draw(&frame, view, Quality::Draft).0, 0);
+    frame.lights[8].location[2] += 1.0;
+    assert_eq!(draw(&frame, view, Quality::Draft).0, 1);
+    assert_eq!(draw(&frame, view, Quality::Standard), (8, 12 * 1024 * 1024));
+    assert_eq!(draw(&frame, view, Quality::High), (8, 48 * 1024 * 1024));
+    let moved = frame.batches[0].owners[0].clone();
+    frame.preview_move(&std::collections::HashMap::from([(moved, glam::Mat4::from_translation(glam::Vec3::Y))]));
+    assert_eq!(draw(&frame, view, Quality::High).0, 8);
+}
+
+// Integrity: INV-023
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_lamp_shadows_follow_the_light_and_stop_at_the_projected_tip() {
+    for kind in ["point", "spot"] {
+        let s = Set::new();
+        let plate = flat_gray(&s);
+        let post = s.make("柱", json!({"shape":"box", "size":[0.5,2,0.5]}), json!({}));
+        s.edit(json!([{"op":"place","asset_id":plate}, {"op":"place","asset_id":post,"location":[0,1,0]}, above(12.0),
+            {"op":"set_environment","environment":{"sun_intensity":0,"sky_intensity":0}}]));
+        let mut id = json!("");
+        for sign in [1.0f32, -1.0] {
+            s.edit(json!([{"op":"set_light","light":{"id":id,"name":"灯","kind":kind,"location":[2.0*sign,4,0],
+                "direction":[-2.0*sign,-4,0],"cone_deg":140,"power_w":5000}}]));
+            id = call(&s.kai, "world_inspect", json!({"project":"p","world_id":s.world}))["lights"][0]["id"].clone();
+            assert!(id.is_string());
+            // 灯から柱の上端の外側を通る線は、反対側 2.5 m で床に当たる。
+            for q in [Quality::Standard, Quality::Draft, Quality::High, Quality::Standard] {
+                let (px, _) = s.draw(256, q);
+                let at = |x: f32| {
+                    let c = (128.0 + sign * x / 8.23 * 256.0) as u32;
+                    mean(&px, 256, c - 2..c + 2, 126..130)[1]
+                };
+                let (shade, lit, beyond) = (at(-1.25), at(1.25), at(-3.1));
+                assert!(lit > 0.002 && beyond > 0.0003 && shade < beyond * 0.15, "{kind} {q:?} {sign}: {shade} {lit} {beyond}");
+            }
+        }
+    }
+}
+
 // Integrity: INV-005
 #[test]
 #[ignore = "e2e: GPU が要る"]
@@ -336,7 +404,7 @@ fn e2e_world_agrees_with_cycles_under_the_same_light() {
     let r = j.result.unwrap_or_else(|| panic!("{:?}", j.error));
     let d = &r["difference"];
     let v = |k: &str| d[k].as_f64().unwrap();
-    // 影の無い点光源の回り込みと間接光の近似の分は残る。直接光の単位・向き・空の向きが違えば、ここで大きく外れる
+    // 影の深度画像と間接光の近似の分は残る。直接光の単位・向き・空の向きが違えば、ここで大きく外れる
     assert!(v("median_abs_ev") < 0.12 && v("bias_ev").abs() < 0.12, "{d}");
     for c in d["regions"].as_array().unwrap() {
         let ratio = c["mean_a"].as_f64().unwrap() / c["mean_b"].as_f64().unwrap();

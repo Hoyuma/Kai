@@ -23,6 +23,8 @@ pub const MAX_INSTANCES: usize = 50_000;
 pub const MAX_OPS: usize = 200;
 const MAX_ROADS: usize = 16;
 const MAX_LIGHTS: usize = 64;
+/// 表示順で、光を出している灯のうち影を持つ数 (契約 §21)。
+pub const SHADOW_LIGHTS: usize = 8;
 const MAX_CAMERAS: usize = 64;
 const MAX_HDRI: u32 = 8192;
 
@@ -549,10 +551,10 @@ fn key(kind: &str, v: &impl Serialize) -> String {
 
 pub fn capabilities() -> Value {
     json!({"scenes": true, "instancing": true, "lod": "generated conifers only", "terrain": ["flat", "slope", "mountains", "height_map"], "roads": true, "scatter": true, "sky": "single + multiple scattering",
-        "hdri": ["lighting", "backdrop"], "haze": true, "lights": ["sun", "point", "spot"], "shadows": ["sun"], "ambient_occlusion": true,
+        "hdri": ["lighting", "backdrop"], "haze": true, "lights": ["sun", "point", "spot"], "shadows": ["sun", "point", "spot"], "local_shadow_limit": SHADOW_LIGHTS, "ambient_occlusion": true,
         "textures": ["base_color", "metallic_roughness", "normal", "occlusion", "emissive"], "clearcoat": true, "reflections": "sky + surroundings of up to 8 glossy objects", "alpha": ["mask", "blend"], "cameras": true, "cycles_comparison": true,
         "camera_moves": ["dolly", "orbit", "truck"], "movie": {"format": "mp4 (needs Blender) or png_sequence", "fps": crate::movie::FPS, "max_frames": crate::movie::MAX_FRAMES, "audio": false},
-        "not_implemented": ["refraction", "punctual_light_shadows", "clouds", "precipitation", "water", "depth_of_field", "motion_blur", "movie_to_phone", "general_lod", "usd", "global_illumination"]})
+        "not_implemented": ["refraction", "clouds", "precipitation", "water", "depth_of_field", "motion_blur", "movie_to_phone", "general_lod", "usd", "global_illumination"]})
 }
 
 impl Environment {
@@ -1607,7 +1609,7 @@ impl Kai {
             out["not_same"] = json!([
                 "間接光: 界は環境光と AO の近似、Cycles は経路追跡",
                 "ガラス: 界は屈折しない",
-                "点・スポット光の影: 界には無い",
+                "点・スポット光の影: 界は発光中の先頭 8 灯に深度画像を使う。半透明の影・面光源の半影は含まない",
                 "霞: 両方で切った"
             ]);
         }

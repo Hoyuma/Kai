@@ -550,6 +550,23 @@ fn modeling() -> Vec<Tool> {
             },
         ),
         t(
+            "preview_views",
+            false,
+            "保存した版を同じ縮尺で正投影し、左上から正面・右、上・斜めの 2 × 2 に並べた PNG と、寸法・検査状態を返す。作品内の derived に 1 枚保存",
+            obj(
+                &["project", "revision_id"],
+                with(
+                    project(),
+                    json!({"revision_id":s("保存した版の ID"),"side":int("1 枠の辺 (px)。既定 512",128,1024),"wireframe":{"type":"boolean"}}),
+                ),
+            ),
+            |k, v| {
+                let a: ViewsArg = args(v)?;
+                let (value, png) = k.preview_views(&k.open_project(&a.project)?, &a.revision_id, a.side.unwrap_or(512), a.wireframe)?;
+                Ok(Output { value, png: Some(png) })
+            },
+        ),
+        t(
             "preview_capture",
             true,
             "界のエンジンでシーン、または 1 つの版を描いた画像を返す。path は作品のフォルダからの相対パス",
@@ -854,6 +871,15 @@ struct JobArg {
     wait_seconds: u64,
     #[serde(default)]
     include_log: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ViewsArg {
+    project: String,
+    revision_id: String,
+    side: Option<u32>,
+    #[serde(default)]
+    wireframe: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

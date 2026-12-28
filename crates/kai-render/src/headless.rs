@@ -308,6 +308,38 @@ impl PreviewRenderer for Headless {
         png(req.width, req.height, self.pixels(req)?)
     }
 
+    fn four_views(&self, model: &kai_core::geom::Model, side: u32, angles: [[f32; 2]; 4], wireframe: bool) -> Result<Vec<u8>> {
+        if !(128..=1024).contains(&side) {
+            return Err(KaiError::invalid("四方向の画像サイズが不正です"));
+        }
+        let world = glam::Mat4::IDENTITY;
+        let bounds = model_bounds(model, world).ok_or_else(|| KaiError::invalid("表示できる形がありません"))?;
+        self.adapter()?;
+        let g = self.0.lock().unwrap();
+        let (device, queue, _) = g.as_ref().expect("set");
+        let mut r = Renderer::new(device.clone(), queue.clone());
+        r.resize([side, side]);
+        let mut camera = Camera { ortho: true, ..Default::default() };
+        camera.fit(&bounds, 1.0);
+        let n = side as usize;
+        let mut sheet = vec![0; n * n * 16];
+        for (i, [yaw, pitch]) in angles.into_iter().enumerate() {
+            camera.yaw = yaw.to_radians();
+            camera.pitch = pitch.to_radians();
+            let item = Item { key: "revision", model, world, material: None, selected: false, ghost: false, bounds: Some(bounds) };
+            let problems = r.draw_model(&Scene { items: vec![item], camera, wireframe, grid: false }, false);
+            if let Some(p) = problems.into_iter().next() {
+                return Err(KaiError::new("limit_exceeded", p));
+            }
+            let pixels = read(device, queue, r.output_texture(), [side, side], 4)?;
+            for (y, row) in pixels.chunks_exact(n * 4).enumerate() {
+                let offset = ((i / 2 * n + y) * 2 * n + i % 2 * n) * 4;
+                sheet[offset..offset + row.len()].copy_from_slice(row);
+            }
+        }
+        png(2 * side, 2 * side, sheet)
+    }
+
     fn panorama(&self, req: &PanoramaRequest) -> Result<Vec<Panorama>> {
         self.adapter()?;
         let g = self.0.lock().unwrap();
@@ -360,7 +392,7 @@ impl PreviewRenderer for Headless {
             png: png(req.width, req.height, px)?,
             linear,
             // 形状の転送を含む 1 枚きりの時間なので、FPS の目安にはならない
-            stats: serde_json::json!({"triangles": s.triangles, "draws": s.draws, "instances": s.instances, "visible_instances": s.visible, "gpu_model_bytes": s.geometry_bytes, "first_frame_ms": ms.round()}),
+            stats: serde_json::json!({"triangles": s.triangles, "draws": s.draws, "instances": s.instances, "visible_instances": s.visible, "gpu_model_bytes": s.geometry_bytes, "lamp_shadow_bytes": s.lamp_bytes, "lamp_shadow_updates": s.lamp_updates, "first_frame_ms": ms.round()}),
             problems,
         })
     }
