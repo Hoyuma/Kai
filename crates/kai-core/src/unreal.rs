@@ -14,7 +14,11 @@ use std::fs;
 use std::io::Read;
 
 const MANIFEST: usize = 32 << 20;
-const REPORT: usize = 8 << 20;
+// kai_import.py の MAX_ACTORS / MAX_REPORT_BYTES。配置 5 千・散布 5 万・地形・カメラの
+// 各行に、識別子と倍精度の位置・寸法 6 値を含めて 256 バイトを見込む。
+const MAX_ACTORS: usize = 60_000;
+const REPORT: usize = 16 << 20;
+const _: () = assert!(MAX_ACTORS * 256 + 512 <= REPORT);
 
 fn snapshot(store: &Store, id: &str) -> Result<(String, WorldRef, WorldState)> {
     let snap = store.load()?;
@@ -40,6 +44,9 @@ fn expected(p: [f32; 3]) -> [f32; 3] {
 }
 
 fn targets(frame: &Frame, cameras: &[glb::ExportCamera]) -> Result<Vec<Target>> {
+    if frame.instances + cameras.len() > MAX_ACTORS {
+        return Err(KaiError::new("limit_exceeded", "Unreal の測定対象が 60,000 件を超えます。世界を分けてください"));
+    }
     let mut out = Vec::with_capacity(frame.instances + cameras.len());
     for b in &frame.batches {
         // UE の Actor Bounds との比較用。共有するメッシュの頂点は一度だけ調べる。

@@ -13,10 +13,10 @@
 ## 再現
 
 1. 検証用作品で原点から離した幅 2・高さ 1・奥行き 4 m の箱、親、カメラを置く。world_inspect の world_id と generation を使い `world_unreal_export` に project・world_id・base_generation・time を渡す。台帳と GLB は同じフォルダーに残す。time は秒。省くと保存姿勢、0 なら時刻 0 のキーを採用する。
-2. UE の無い PC でも次の入力照合はできる。シェル変数はこの作業中だけ使う。transfer_id は界の返り値を控え、受け取ったファイルから作り直さない。
+2. UE の無い PC でも次の入力照合はできる。シェル変数はこの作業中だけ使う。transfer_id は界の返り値を控え、受け取ったファイルから作り直さない。台帳にはローカルディスク上の絶対パスを使う。UNC とデバイスパスはファイル照会前、リンクと Windows の再解析ポイントはルートから順に拒否する。ドライブ文字に割り当てた共有やマウント先までは判別しないため使わない。
 
 ```powershell
-$env:KAI_UNREAL_MANIFEST = (Resolve-Path -LiteralPath '<作品>/exports/unreal-<transfer_id>/manifest.json').Path
+$env:KAI_UNREAL_MANIFEST = 'C:\<作品>\exports\unreal-<transfer_id>\manifest.json'
 $env:KAI_UNREAL_ID = '<transfer_id>'
 python -B -c "from adapters.unreal.kai_import import load_exchange; from pathlib import Path; import os; print(len(load_exchange(Path(os.environ['KAI_UNREAL_MANIFEST']), os.environ['KAI_UNREAL_ID'])[1]['actors']))"
 ```
@@ -29,8 +29,14 @@ $adapter = (Resolve-Path -LiteralPath 'adapters/unreal/kai_import.py').Path
 ```
 
 4. 新規マップ /Game/Kai/Transfer_…/KaiScene と result.json を確認する。終了コードだけで成功と判断しない。中断時に生成途中のアセットが残る場合がある。再実行は新たに書き出して別 ID で行う。
-5. `world_unreal_inspect` に project・world_id・transfer_id を渡す。matched は UE の Actor ラベルが一意に対応した件数。同じ名前が複数ある、結合された、改名されたものは推測しない。unmatched が残れば全体の一致は判断できない。差分は UE の報告値から台帳の目標を引いた cm。メッシュのローカル外接箱を変換した箱と Actor Bounds は、結合や回転で差が出うる。0 でも光学設定・回転・材質・動きの一致を示さない。次はカメラ、骨格、キーの対照データを追加し、Sequencer と MRQ で画を比べる。
+5. `world_unreal_inspect` に project・world_id・transfer_id を渡す。matched は UE の Actor ラベルが一意に対応し、[get_component_by_class](https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/Actor?application_version=5.6) で CameraComponent または [StaticMeshComponent](https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/StaticMeshComponent?application_version=5.6) とメッシュ実体を確認できた件数。同名の空 Actor、重複、改名されたものは推測しない。unmatched が残れば全体の一致は判断できない。差分は UE の報告値から台帳の目標を引いた cm。メッシュのローカル外接箱を変換した箱と Actor Bounds は、結合や回転で差が出うる。0 でも光学設定・回転・材質・動きの一致は示さない。次はカメラ、骨格、キーの対照データを追加し、Sequencer と MRQ で画を比べる。
+
+## 測定記録の上限
+
+従来の 8 MiB は散布 50,000 件で 1 件あたり約 167 バイト。位置・寸法 6 値の小数桁によって超過する。配置 5,000 件・散布 50,000 件・地形 1 件・カメラ 64 件を含められるよう最大 60,000 件とし、固定形式のラベルと 6 値で 1 件 256 バイトにヘッダー 512 バイトを見込み、両側で上限を 16 MiB とした。取り込み前に件数とラベルを検査し、明示的なアセット・レベル保存前に数値と記録サイズを検査する。新規レベル作成や Interchange 自体による書き込みまでは取り消せない。
 
 ## 手元での結果
+
+`python -B -m doctest -v adapters/unreal/kai_import.py` で Python 3.14.8 の 16 例が成功。UNC・デバイスパスの拒否、模擬 Actor の部品とラベルの照合、60,000 件で 8 MiB を超える記録の生成、件数超過の拒否を検査した。実際の UE での Actor 構成と大量配置時の性能は未検証。
 
 Python の標準ライブラリで台帳と GLB のヘッダーを合成し、転送 ID、GLB のヘッダー、台帳の改変、外部画像・バッファの URI、ノード名の不一致をそれぞれ拒否した。Actor を模したデータで外接箱の半径を 2 倍した寸法と、一意に対応しないラベルの除外を確認した。UE 本体は使用していない。界の回帰試験は `cargo xtask cargo test -p kai-testkit --test it unreal_`。
