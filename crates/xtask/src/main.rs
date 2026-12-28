@@ -5,6 +5,8 @@
 //!   cargo xtask test   全テストと、登録したテストが本当に走ったかの確認
 //!   cargo xtask e2e    実物の Blender と GPU を使うテスト (この PC でだけ)
 //!   cargo xtask installer  full に合格したものから、インストーラーを作る (ADR 0018)
+//!   cargo xtask cargo <引数>  cargo を 1 つだけ動かす
+//! fast のほかは、PC 全体で同時に 1 つだけ動く (ADR 0019)。full e2e のように並べると、順番を持ったまま続ける
 
 mod guard;
 mod installer;
