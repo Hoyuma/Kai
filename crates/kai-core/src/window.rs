@@ -47,6 +47,7 @@ fn pitch(v: &View) -> f32 {
     (-v.pose.z_axis.y).clamp(-1.0, 1.0).asin().to_degrees().round()
 }
 
+/// 同じ依頼の送り直しで中身が変わらないよう、描いた時刻は入れない。
 fn page(project: &str, world: &str, places: &[(String, View)], drawn: &[Panorama]) -> String {
     let url = |b: &Vec<u8>| format!("data:image/jpeg;base64,{}", base64(b));
     let places: Vec<Value> = places
@@ -54,7 +55,7 @@ fn page(project: &str, world: &str, places: &[(String, View)], drawn: &[Panorama
         .zip(drawn)
         .map(|((name, v), p)| json!({"name": name, "pitch": pitch(v), "flat": url(&p.flat), "faces": p.faces.iter().map(url).collect::<Vec<_>>()}))
         .collect();
-    PAGE.replacen("/*KAI_DATA*/", &inert(&json!({"project": project, "world": world, "at": crate::time::now(), "places": places})), 1)
+    PAGE.replacen("/*KAI_DATA*/", &inert(&json!({"project": project, "world": world, "places": places})), 1)
 }
 
 /// 上限に収まる大きさで描いて、(HTML, 最初の場所の平らな画像) を返す。

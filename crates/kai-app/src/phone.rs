@@ -105,10 +105,10 @@ impl App {
     fn send_ui(&mut self, ui: &mut egui::Ui) {
         if !self.home
             && self.stage != crate::world::Stage::Modeling
-            && let Some(s) = self.studio.state().cloned()
+            && let Some(name) = self.studio.state().map(|s| s.name.clone())
         {
-            ui.strong(format!("世界「{}」を出す", s.name));
-            self.window_ui(ui, &s);
+            ui.strong(format!("世界「{name}」を出す"));
+            self.window_ui(ui);
             ui.separator();
             return;
         }
@@ -133,8 +133,9 @@ impl App {
 
     /// 棚にある版が、いま開いている作品の決定版と違うときの知らせ。
     /// 画面で見ている世界を描いて窓に出し、棚の一覧を読み直す。
-    pub fn show_world(&mut self, ctx: &egui::Context, id: String, seen: u64) {
+    pub fn show_world(&mut self, ctx: &egui::Context) {
         let Some(store) = self.open.as_ref().map(|o| o.store.clone()) else { return };
+        let (Some(id), Some(seen)) = (self.studio.id.clone(), self.studio.loaded.as_ref().map(|l| l.at.generation)) else { return };
         let request = kai_core::store::new_id("req");
         self.phone.showing = true;
         self.phone_task(ctx, move |k| {

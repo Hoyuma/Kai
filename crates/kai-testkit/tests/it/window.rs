@@ -154,6 +154,10 @@ fn a_world_taken_off_does_not_come_back_from_an_older_upload() {
     assert_eq!(s.send(&r.ui).unwrap_err().code, "offline");
     *r.wire.fail_at.lock().unwrap() = None;
     assert_eq!(s.list(&cookie)[0]["id"], one["shelf_id"]);
+    // 時計が進んでから同じ依頼を送り直しても、途中で切れた送信の続きになる
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let resumed = s.send(&r.ui).unwrap();
+    assert_eq!(s.list(&cookie)[0]["id"], resumed["shelf_id"]);
     let two = r.ui.send_world(&r.b.store, &s.world, s.generation(), Some("もう一度")).unwrap();
     let now = s.list(&cookie);
     assert_eq!((now.len(), &now[0]["id"], now[0]["about"]["model"].as_str()), (1, &two["shelf_id"], Some("春の峠")));

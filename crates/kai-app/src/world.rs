@@ -506,7 +506,7 @@ impl App {
             self.world_ops("カメラを置く", vec![camera_op(None, &name, v.pose, 35.0, None)]);
         }
         let Some(id) = self.shot() else {
-            self.window_ui(ui, &s);
+            self.window_ui(ui);
             return;
         };
         section(ui, "撮る");
@@ -528,7 +528,7 @@ impl App {
                 }
             }
         });
-        self.window_ui(ui, &s);
+        self.window_ui(ui);
         section(ui, "まだできないこと");
         ui.label(RichText::new("被写界深度、モーションブラー、動画の書き出し、カット編集は未実装です。").color(MUTED).size(12.0));
     }
@@ -557,31 +557,39 @@ impl App {
         self.studio.loaded.as_ref().map_or(0.0, |l| l.state.duration())
     }
 
-    /// 世界をスマホで見回せるようにする。出すのは人だけ (INV-018)。
-    pub fn window_ui(&mut self, ui: &mut egui::Ui, s: &WorldState) {
-        section(ui, "スマホの窓");
-        let (Some(id), Some(seen)) = (self.studio.id.clone(), self.studio.loaded.as_ref().map(|l| l.at.generation)) else { return };
-        let why = if !self.phone.on {
-            Some("先に、上の「スマホへ送る」で宛先を設定してください")
+    /// 世界を窓に出せない理由。
+    pub fn window_blocked(&self) -> Option<&'static str> {
+        let Some(s) = self.studio.state().filter(|_| self.studio.loaded.is_some()) else {
+            return Some("「世界」で世界を開くと使えます");
+        };
+        if !self.phone.on {
+            Some("先に「スマホへ送る」で宛先を設定してください")
         } else if s.cameras.is_empty() {
-            Some("先に、立つ場所へ撮影用カメラを置いてください")
+            Some("先に「撮影」で、立つ場所へカメラを置いてください")
         } else if self.phone.busy || self.studio.busy || self.studio.draft.is_some() {
             Some("進んでいる処理が終わるのを待っています")
         } else {
             None
-        };
-        ui.horizontal_wrapped(|ui| {
-            let b = ui.add_enabled(why.is_none(), egui::Button::new("スマホの窓に出す"));
-            let b = b.on_disabled_hover_text(why.unwrap_or_default());
-            if b.on_hover_text("カメラの場所ごとに全周を描いて送り、人が外すまで棚に置く。送るのは画像と名前だけ").clicked()
-            {
-                self.show_world(ui.ctx(), id, seen);
-            }
-            if self.phone.showing {
+        }
+    }
+
+    /// 世界をスマホで見回せるようにする。出すのは人だけ (INV-018)。
+    pub fn window_ui(&mut self, ui: &mut egui::Ui) {
+        section(ui, "スマホの窓");
+        let why = self.window_blocked();
+        let b = ui.add_enabled(why.is_none(), egui::Button::new("スマホの窓に出す"));
+        if b.on_hover_text("カメラの場所ごとに全周を描いて送り、人が外すまで棚に置く。送るのは画像と名前だけ").clicked()
+        {
+            self.run(&ui.ctx().clone(), crate::commands::Cmd::Window);
+        }
+        if self.phone.showing {
+            ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(RichText::new("描いて送っています").color(MUTED).size(12.0));
-            }
-        });
+            });
+        } else if let Some(why) = why {
+            ui.label(RichText::new(why).color(MUTED).size(12.0));
+        }
     }
 
     // ---- 右 ----

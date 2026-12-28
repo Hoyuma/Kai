@@ -418,7 +418,13 @@ fn e2e_ui_puts_a_world_in_the_window_only_when_asked() {
     click(&mut h, "世界");
     wait_world(&mut h);
     click(&mut h, "撮影");
-    // 立つ場所が無ければ、押しても送らない
+    // 立つ場所が無ければ、理由を出し、押しても操作の一覧から選んでも送らない
+    let why = "先に「撮影」で、立つ場所へカメラを置いてください";
+    assert!(h.query_by_label(why).is_some());
+    assert_eq!(h.state().blocked(crate::commands::Cmd::Window), Some(why));
+    let ctx = h.ctx.clone();
+    h.state_mut().run(&ctx, crate::commands::Cmd::Window);
+    settle(&mut h);
     click(&mut h, "スマホの窓に出す");
     assert_eq!(sent("PUT"), 0);
     click(&mut h, "いまの視点にカメラを置く");
