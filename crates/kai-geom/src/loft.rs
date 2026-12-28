@@ -94,6 +94,10 @@ impl Loft {
         if !(2..=128).contains(&m) || (self.closed && m < 3) {
             return Err(bad("断面は 2〜128 個 (closed では 3 個以上) で指定してください"));
         }
+        // 折り返しは両端の点を見るので、その前に確かめる
+        if n < 2 {
+            return Err(bad("断面の点は 2 個以上 (折り返した後で 3 個以上) で指定してください"));
+        }
         if let Some(i) = self.sections.iter().position(|s| s.len() != n) {
             return Err(bad(format!("断面 {i} の点の数が、断面 0 ({n} 点) と違います")));
         }

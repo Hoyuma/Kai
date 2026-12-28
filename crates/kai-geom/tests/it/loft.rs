@@ -162,6 +162,13 @@ fn shapes_that_cannot_be_solid_are_refused_with_a_reason() {
         let got = with(change);
         assert!(!got.is_empty() && got.contains(want), "{i}: {got}");
     }
+    // 点の無い断面・1 点だけの断面は、折り返す前に断る
+    for section in [json!([]), json!([[0, 1, 0]])] {
+        for mirror in [json!("x"), Value::Null] {
+            let e = loft(json!({"sections": [section, section], "mirror": mirror})).build().unwrap_err();
+            assert!(e.code == "invalid_argument" && e.message.contains("2 個以上"), "{section} {mirror}: {e}");
+        }
+    }
     // 知らない項目は受け取らない
     assert!(serde_json::from_value::<Loft>(json!({"sections": [], "formula": "sin(x)"})).is_err());
 }
