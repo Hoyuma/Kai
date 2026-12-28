@@ -41,6 +41,7 @@ pub fn job_name(j: &Job) -> &'static str {
         "render" => "Blender レンダリング",
         "import" => "Blender ファイルの変換",
         "review" => "スマホ用の書き出し",
+        "aero" => "空力の比較",
         "world_render" => "Cycles との比較",
         _ => "ジョブ",
     }

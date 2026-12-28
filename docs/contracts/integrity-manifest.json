@@ -331,6 +331,10 @@
         {
           "file": "crates/kai-geom/tests/it/world.rs",
           "test": "a_broken_texture_is_reported_and_does_not_lose_the_shape"
+        },
+        {
+          "file": "crates/kai-geom/tests/it/flow.rs",
+          "test": "a_shape_keeps_its_volume_and_front_area_on_the_grid"
         }
       ]
     },
@@ -502,6 +506,15 @@
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "the_cycles_comparison_draws_the_same_shapes_on_both_sides"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/aero.rs",
+          "test": "an_airflow_result_is_never_called_verified"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/e2e.rs",
+          "test": "e2e_airflow_matches_known_shapes_and_feels_the_wheels_turn",
+          "layer": "e2e"
         }
       ]
     },

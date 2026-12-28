@@ -3,6 +3,7 @@
 
 pub mod anim;
 pub mod compare;
+pub mod flow;
 pub mod glb;
 pub mod loft;
 pub mod measure;

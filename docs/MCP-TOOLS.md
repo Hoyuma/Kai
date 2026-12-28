@@ -1974,6 +1974,83 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 }
 ```
 
+## aero_analyze
+
+1 つのリビジョンのまわりの気流を GPU で解き、抵抗と上下の力、空気の速さの断面図を返すジョブ。形どうしを比べるための値で、実物の値ではない (流線形では抵抗が大きめに出る)。比べるときは front・ground・cells をそろえる。作品は変えない。車 1 台で 1〜3 分かかるので、job_status で待つ
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "cells": {
+      "description": "形の長さを割る数。既定 180。大きいほど細かく遅い",
+      "maximum": 240,
+      "minimum": 16,
+      "type": "integer"
+    },
+    "front": {
+      "description": "形の前の向き。空気は前から後ろへ流れる",
+      "enum": [
+        "+x",
+        "-x",
+        "+z",
+        "-z"
+      ]
+    },
+    "ground": {
+      "description": "走る床の上に置く。既定 true。false なら宙に浮かせる",
+      "type": "boolean"
+    },
+    "project": {
+      "description": "プロジェクト名 (project_list で確認)",
+      "type": "string"
+    },
+    "request_id": {
+      "description": "再送しても二重に適用しないための依頼 ID。依頼ごとに新しい値を使い、再送のときだけ同じ値にする",
+      "type": "string"
+    },
+    "revision_id": {
+      "description": "調べる版",
+      "type": "string"
+    },
+    "wait_seconds": {
+      "description": "完了を待つ秒数。過ぎたら途中の状態を返す",
+      "maximum": 50,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "wheels": {
+      "description": "転がる車輪。前輪と後輪は別の組にし、左右は同じ組にする。省くと回さない",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "parts": {
+            "description": "一緒に回る部品の名前の始まり (例: タイヤ前, リム前)",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "parts"
+        ],
+        "type": "object"
+      },
+      "maxItems": 8,
+      "type": "array"
+    }
+  },
+  "required": [
+    "project",
+    "revision_id",
+    "front"
+  ],
+  "type": "object"
+}
+```
+
 ## job_status
 
 ジョブの状態・進み具合・結果・失敗の理由。job_id が無ければ新しい順の一覧 (読み取りのみ)

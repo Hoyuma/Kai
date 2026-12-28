@@ -16,7 +16,7 @@ const INSTRUCTIONS: &str = "界は 3D 制作・研究アプリ。単位は m、Y
 値を変えるツールには、見た generation を base_generation として渡す。conflict が返ったら、読み直して人の編集を尊重してからやり直す。\
 Blender のジョブは wait_seconds を付けて待つか、job_status で終わるまで確認する。succeeded でも verification が pass でなければ、checks の内容を人に伝える。\
 寸法精度の要る部品は solidcraft_generate、自由な形や材質は blender_generate を使う。\
-既存モデルの修正は asset_id を渡す。元の版は残る。仕上がりは preview_capture で確かめられる。";
+既存モデルの修正は asset_id を渡す。元の版は残る。仕上がりは preview_capture で確かめられる。空気の抵抗などは aero_analyze で形どうしを比べられる。";
 
 pub fn serve(kai: Kai) {
     let out = Arc::new(Mutex::new(std::io::stdout()));
