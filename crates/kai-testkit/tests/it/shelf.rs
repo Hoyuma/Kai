@@ -47,6 +47,7 @@ fn id(v: &Value) -> String {
     v["shelf_id"].as_str().unwrap().into()
 }
 
+// Integrity: INV-003, INV-015
 #[test]
 fn only_a_person_decides_and_undo_leaves_the_decision_alone() {
     let r = rig();
@@ -81,6 +82,7 @@ fn only_a_person_decides_and_undo_leaves_the_decision_alone() {
     assert_eq!(now().as_deref(), Some(one));
 }
 
+// Integrity: INV-010
 #[test]
 fn only_the_final_goes_to_the_shelf_and_private_data_stays_home() {
     let r = rig();
@@ -112,6 +114,7 @@ fn only_the_final_goes_to_the_shelf_and_private_data_stays_home() {
     assert!(r.wire.sent.lock().unwrap().is_empty());
 }
 
+// Integrity: INV-004
 #[test]
 fn a_new_final_replaces_the_old_one_only_when_it_has_all_arrived() {
     let mut r = rig();
@@ -155,6 +158,7 @@ fn a_new_final_replaces_the_old_one_only_when_it_has_all_arrived() {
     assert_eq!((late.status, late.json()["error"]["code"].as_str()), (409, Some("conflict")));
 }
 
+// Integrity: INV-004, INV-015
 #[test]
 fn the_shelf_keeps_a_model_until_a_person_takes_it_off() {
     let r = rig();
@@ -191,6 +195,7 @@ fn the_shelf_keeps_a_model_until_a_person_takes_it_off() {
     assert_eq!(r.advance(25 * HOUR)["objects"], 1);
 }
 
+// Integrity: INV-010
 #[test]
 fn strangers_cannot_see_or_change_the_shelf() {
     let r = rig();
@@ -263,4 +268,20 @@ d.prepare("INSERT INTO devices VALUES(?,?,?,?,?)").run("dev_"+"c".repeat(32),cre
             assert_eq!(sent.unwrap_err(), "unavailable");
         }
     }
+}
+
+// Integrity: INV-006
+#[cfg(windows)]
+#[test]
+fn decisions_are_not_written_through_a_junction() {
+    let r = rig();
+    let outside = r.b.dir.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let link = r.b.store.root().join("finals");
+    assert!(Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(&outside).output().unwrap().status.success());
+    let e = r.ui.set_final(&r.b.store, &r.made.asset_id, Some(&r.made.revision_id), 0).unwrap_err();
+    assert_eq!(e.code, "path_denied");
+    assert_eq!(r.ui.open_project("試作").err().unwrap().code, "path_denied");
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+    std::fs::remove_dir(link).unwrap();
 }
