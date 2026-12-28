@@ -7,7 +7,7 @@ use eframe::egui::{self, Color32, DragValue, PointerButton, RichText};
 use glam::{Mat4, Vec3};
 use kai_core::geom::terrain::{Relief, Road, Surface, Terrain};
 use kai_core::geom::{Bounds, Ease, Keyframe, Primitive, Transform, pick, scatter::Rules};
-use kai_core::model::{Node, Recipe, WorldRef};
+use kai_core::model::{Node, Recipe, Revision, WorldRef};
 use kai_core::service::{About, JobOptions, world_matrices};
 use kai_core::world::*;
 use kai_core::{Edit, Kai, KaiError, Result, Store};
@@ -36,6 +36,8 @@ pub enum Pick {
 
 pub struct Loaded {
     pub at: WorldRef,
+    /// 造形で作成前まで戻しても、世界が参照している版は残る。
+    pub pinned: HashMap<String, Revision>,
     pub state: WorldState,
     pub land: Arc<Land>,
     pub frame: Frame,
@@ -150,7 +152,18 @@ fn load(kai: &Kai, store: &Store, id: &str) -> Result<Loaded> {
     let (at, state, _) = kai.world(store, id)?;
     let land = kai.land(store, &state)?;
     let frame = kai.frame(store, &state, None)?;
-    Ok(Loaded { at, state, land, frame })
+    let mut pinned = HashMap::new();
+    for n in &state.nodes {
+        if let Some(id) = &n.revision
+            && !pinned.contains_key(id)
+            && let Ok(r) = store.revision(id)
+            && r.id == *id
+            && n.asset.as_ref() == Some(&r.asset_id)
+        {
+            pinned.insert(id.clone(), r);
+        }
+    }
+    Ok(Loaded { at, state, land, frame, pinned })
 }
 
 impl App {
@@ -408,7 +421,7 @@ impl App {
                 if self.studio.pick == Pick::Node(n.id.clone()) {
                     self.selection_menu(&row);
                 }
-                if let Some(r) = n.revision.as_ref().and_then(|r| self.open.as_ref()?.revision(r)) {
+                if let Some(r) = n.revision.as_ref().and_then(|r| self.studio.loaded.as_ref()?.pinned.get(r)) {
                     ui.label(RichText::new(format!("r{} 固定", r.number)).color(MUTED).size(11.5));
                 }
             });
@@ -872,7 +885,12 @@ impl App {
         }
         if let (Some(asset), Some(rev)) = (&n.asset, &n.revision) {
             section(ui, "使っている版 (固定)");
-            let revs = self.open.as_ref().and_then(|o| o.revisions.get(asset).cloned()).unwrap_or_default();
+            let mut revs = self.open.as_ref().and_then(|o| o.revisions.get(asset).cloned()).unwrap_or_default();
+            if !revs.iter().any(|r| r.id == *rev)
+                && let Some(r) = self.studio.loaded.as_ref().and_then(|l| l.pinned.get(rev))
+            {
+                revs.push(r.clone());
+            }
             let here = revs.iter().find(|r| r.id == *rev);
             let mut to = None;
             egui::ComboBox::from_id_salt("pin")

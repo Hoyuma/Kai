@@ -427,6 +427,11 @@ fn e2e_ui_shows_requests_from_the_phone_and_a_person_can_turn_them_off() {
 /// 書き出しと表紙のための、絵を描かない描画
 struct Blank;
 impl kai_core::PreviewRenderer for Blank {
+    fn four_views(&self, model: &kai_core::geom::Model, _: u32, _: [[f32; 2]; 4], _: bool) -> kai_core::Result<Vec<u8>> {
+        // ファイルやエクスプローラーを開かずに、実際に描画に渡った版の幅を確認する。
+        let width = kai_core::geom::measure::measure(model).size[0];
+        Err(kai_core::KaiError::new("interrupted", format!("四方向の描画を試験で中断　幅 {width}")))
+    }
     fn render_world(&self, _: &kai_core::world::WorldRequest) -> kai_core::Result<kai_core::world::WorldImage> {
         unreachable!()
     }
@@ -1295,4 +1300,39 @@ fn e2e_ui_context_menu_shows_the_pinned_model_and_each_edit_history() {
     assert!(h.query_by_label("選んだものを外す Delete").is_none());
     assert!(h.query_by_label("操作履歴を見る").is_some());
     assert_eq!(before, store.load().unwrap().project);
+
+    // 比較を開いたまま、別のプロセスが現在版を r1 に戻しても、計測と書き出しは基準の r2。
+    h.key_press(Key::Escape);
+    settle(&mut h);
+    click(&mut h, "石の台座");
+    reach(&mut h, "比べる");
+    let asset = made["asset_id"].as_str().unwrap();
+    let base = h.state().measured().unwrap().1.id.clone();
+    let first = made["revision_id"].as_str().unwrap();
+    assert_ne!(base, first);
+    kai.set_current(&store, &kai_core::Edit { base_generation: Some(generation(&h)), ..Default::default() }, asset, first).unwrap();
+    settle(&mut h);
+    let o = h.state().open.as_ref().unwrap();
+    assert_eq!(o.current(o.node().unwrap()).unwrap().id, first);
+    assert_eq!(h.state().measured().unwrap().1.id, base);
+    h.state_mut().kai = h.state().kai.clone().with_renderer(std::sync::Arc::new(Blank));
+    let ctx = h.ctx.clone();
+    h.state_mut().run(&ctx, crate::commands::Cmd::Views);
+    settle(&mut h);
+    assert!(h.state().notes.iter().any(|n| n.text == "四方向の描画を試験で中断　幅 3.5"));
+
+    // 作成前まで戻して開き直す。造形の一覧に無い版も、世界の配置から計測できる。
+    drop(h);
+    for _ in 0..3 {
+        kai.undo(&store, Some(store.generation().unwrap())).unwrap();
+    }
+    assert!(store.load().unwrap().state.assets.is_empty());
+    let mut h = open(d.path());
+    click(&mut h, "世界");
+    wait_world(&mut h);
+    click(&mut h, "石の台座");
+    click(&mut h, "計測");
+    assert!(h.state().open.as_ref().unwrap().revisions.is_empty());
+    assert_eq!(h.state().measured().unwrap().1.id, first);
+    assert!(h.query_by_label("石の台座　r1（世界に固定）").is_some());
 }

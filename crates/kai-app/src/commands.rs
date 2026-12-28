@@ -194,7 +194,8 @@ impl App {
             Movie => self.movie_blocked(),
             Play => no(if modeling { o.duration() } else { self.world_duration() } <= 0.0, "動きを記録すると使えます"),
             Window => self.window_blocked(),
-            Views | Final => no(!modeling || o.node().and_then(|n| o.current(n)).is_none(), "「造形」でモデルを選ぶと使えます"),
+            Views => no(!modeling || self.measured().is_none(), "「造形」でモデルを選ぶと使えます"),
+            Final => no(!modeling || o.node().and_then(|n| o.current(n)).is_none(), "「造形」でモデルを選ぶと使えます"),
             _ => None,
         }
     }
@@ -234,7 +235,7 @@ impl App {
             }
             Cmd::Views => {
                 let Some(o) = self.open.as_ref() else { return };
-                let Some(rev) = o.node().and_then(|n| o.current(n)) else { return };
+                let Some((_, rev)) = self.measured() else { return };
                 let (store, id, number, wire) = (o.store.clone(), rev.id.clone(), rev.number, self.view.wireframe);
                 self.say(format!("r{number} を正面・右・上・斜めから描いています"), ACCENT);
                 self.background(ctx, move |k| {

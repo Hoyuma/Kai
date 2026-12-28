@@ -38,7 +38,7 @@ impl App {
                 None => o.current(n)?,
             }
         } else {
-            o.revision(n.revision.as_deref()?)?
+            self.studio.loaded.as_ref()?.pinned.get(n.revision.as_deref()?)?
         };
         Some((&n.name, r))
     }
