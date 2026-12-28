@@ -91,9 +91,10 @@ impl App {
         self.phone.show = true;
         let request = kai_core::store::new_id("req");
         self.phone_task(ctx, move |k| {
-            News::Shelved(k.send_to_shelf(&store, &job, Some(&request)).and_then(|v| {
-                Ok((v["title"].as_str().unwrap_or("決定版").to_string(), k.relay_state()?))
-            }))
+            News::Shelved(
+                k.send_to_shelf(&store, &job, Some(&request))
+                    .and_then(|v| Ok((v["title"].as_str().unwrap_or("決定版").to_string(), k.relay_state()?))),
+            )
         });
     }
 

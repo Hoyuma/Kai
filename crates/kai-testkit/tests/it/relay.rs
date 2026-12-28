@@ -109,8 +109,7 @@ pub fn start(hash: &str, db: Option<&Path>, r2: bool) -> (Child, u16) {
     if !r2 {
         c.env("KAI_NO_R2", "1");
     }
-    let mut node =
-        c.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("Worker の試験には Node.js 22.13 以上が要ります");
+    let mut node = c.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("Worker の試験には Node.js 22.13 以上が要ります");
     let mut line = String::new();
     BufReader::new(node.stdout.take().unwrap()).read_line(&mut line).unwrap();
     (node, line.trim().parse().unwrap())

@@ -623,7 +623,8 @@ impl App {
         let (mut set, mut send) = (None, None);
         ui.horizontal_wrapped(|ui| {
             if mine {
-                if ui.button("決定版を外す").on_hover_text("棚へ送ったものは残ります。棚からは「スマホ」の窓で外せます").clicked() {
+                if ui.button("決定版を外す").on_hover_text("棚へ送ったものは残ります。棚からは「スマホ」の窓で外せます").clicked()
+                {
                     set = Some(None);
                 }
             } else if ui.button("この版を決定版にする").on_hover_text("1 モデルに 1 つ。決めるだけで、送信はしない").clicked()

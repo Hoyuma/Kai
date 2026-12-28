@@ -244,7 +244,9 @@ impl Kai {
             "not_found" => KaiError::new("unsupported", "預かり先が古く、棚に対応していません。cloud/ を配置し直してください"),
             _ => e,
         })?;
-        Ok(json!({"shelf_id": id, "url": format!("{}/s/{id}", p.config.url), "title": format!("{} r{}", asset.name, rev.number), "bytes": page.len()}))
+        Ok(
+            json!({"shelf_id": id, "url": format!("{}/s/{id}", p.config.url), "title": format!("{} r{}", asset.name, rev.number), "bytes": page.len()}),
+        )
     }
 
     /// 棚の表紙。大きすぎるものは付けない。
@@ -312,7 +314,9 @@ impl Kai {
                 })
                 .collect()
         });
-        Ok(json!({"shares": shares, "shelf": shelf, "shelf_ready": s["shelf_ready"], "devices": devices, "waiting_replies": s["replies"], "allow_ai": p.config.allow_ai}))
+        Ok(
+            json!({"shares": shares, "shelf": shelf, "shelf_ready": s["shelf_ready"], "devices": devices, "waiting_replies": s["replies"], "allow_ai": p.config.allow_ai}),
+        )
     }
 
     /// 取り消す。預けた中身はすぐ消え、同じ依頼では復活しない。

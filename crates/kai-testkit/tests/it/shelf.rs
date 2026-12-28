@@ -197,9 +197,13 @@ fn strangers_cannot_see_or_change_the_shelf() {
     let one = id(&shelve(&r, &r.made.revision_id));
     let cookie = r.pair();
     let none = format!("shf_{}", "0".repeat(32));
-    for (m, p) in [("GET", "/api/shelf".to_string()), ("GET", format!("/s/{one}/cover")), ("DELETE", format!("/api/shelf/{one}")),
-        ("PUT", format!("/api/shelf/{one}/group")), ("POST", format!("/s/{one}/reply"))]
-    {
+    for (m, p) in [
+        ("GET", "/api/shelf".to_string()),
+        ("GET", format!("/s/{one}/cover")),
+        ("DELETE", format!("/api/shelf/{one}")),
+        ("PUT", format!("/api/shelf/{one}/group")),
+        ("POST", format!("/s/{one}/reply")),
+    ] {
         assert_eq!(r.phone(m, &p, "", &json!({"group": "x"})).status, 401, "{m} {p}");
         if m != "GET" {
             let h = [("Origin", "https://evil.example"), ("Content-Type", "application/json"), ("Cookie", cookie.as_str())];
@@ -248,7 +252,10 @@ d.prepare("INSERT INTO devices VALUES(?,?,?,?,?)").run("dev_"+"c".repeat(32),cre
         assert_eq!(r.phone("GET", &format!("/r/{review}"), &cookie, &json!({})).text(), "hello");
         assert!(r.phone("GET", "/", &cookie, &json!({})).text().contains("前のレビュー"));
         let s = r.ui.relay_state().unwrap();
-        assert_eq!((s["waiting_replies"].as_u64(), s["devices"].as_array().unwrap().len(), s["shelf_ready"].as_bool()), (Some(1), 1, Some(r2)));
+        assert_eq!(
+            (s["waiting_replies"].as_u64(), s["devices"].as_array().unwrap().len(), s["shelf_ready"].as_bool()),
+            (Some(1), 1, Some(r2))
+        );
         r.ui.set_final(&r.b.store, &r.made.asset_id, Some(&r.made.revision_id), r.b.store.final_seq(&r.made.asset_id).unwrap()).unwrap();
         let sent = send(&r, &export(&r, &[&r.made.revision_id])).map_err(|e| e.code);
         assert_eq!(sent.is_ok(), r2, "{sent:?}");
