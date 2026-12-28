@@ -13,7 +13,7 @@ kai-core = { path = "crates/kai-core" }
 kai-net = { path = "crates/kai-net" }
 kai-geom = { path = "crates/kai-geom" }
 kai-render = { path = "crates/kai-render" }
-eframe = { version = "=0.38.1", default-features = false, features = ["wgpu", "default_fonts", "accesskit"] }
+eframe = { version = "=0.38.1", default-features = false, features = ["wgpu", "default_fonts", "accesskit", "clipboard"] }
 wgpu = "30.0"
 glam = { version = "=0.34.4", features = ["serde", "bytemuck"] }
 bytemuck = { version = "1", features = ["derive"] }

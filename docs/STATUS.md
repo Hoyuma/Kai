@@ -10,7 +10,7 @@
 - Blender: 部品の組み合わせ・くり抜き・角の丸め、原本を元にした修正版、.blend の取り込み、Cycles での描画、複製を開く
 - SolidCraft: Blender と同じ部品の指定から厳密なソリッドを作り、原本・STEP・GLB を登録。依頼・ソリッド・メッシュの差を検証
 - スマホのレビュー: 回せる 3D (WebGPU、界と同じシェーダー)、Cycles の全周画像、版の切り替え、場所へのコメント、返事の受け取り
-- スマホへの受け渡し: 自分の Cloudflare の預かり先へ送り、返事を受け取る。端末の登録、期限、取り消し、AI からの送信の許可。2026-12-28 に利用者の Cloudflare へ配置したが、**鍵と端末の登録がまだで、使えない** ([cloud/README.md](../cloud/README.md))
+- スマホへの受け渡し: 自分の Cloudflare の預かり先へ送り、返事を受け取る。端末の登録、期限、取り消し、AI からの送信の許可。2026-12-28 に利用者の Cloudflare へ配置し、PC とつないだ。**iPhone の登録はまだ** ([cloud/README.md](../cloud/README.md))
 - MCP (31 ツール) と CLI、Claude Code・Codex 用の設定の表示
 - 品質ゲート: Architecture Guard 8 ルール、不変条件 12 件、`fast` / `full` / `e2e`、`cargo deny`
 
@@ -49,7 +49,7 @@
 
 ## 確かめていないこと
 
-- スマホへの受け渡しの、実際の Cloudflare 上での送受信 (配置と、鍵の無い状態で断ることだけ確認)、本物の https での WinHTTP の通信、無料枠の CPU 時間で足りるか、iPhone での登録と返事
+- スマホへの受け渡しの、実際の Cloudflare 上でのレビューの送受信 (PC からの一覧の取得までは成功)、無料枠の CPU 時間で足りるか、iPhone での登録と返事
 - ほかの GPU・PC、GPU メモリが実際に足りなくなったときの動き
 - 実物の巨大な GLB、リギングや凝った材質を持つ .blend
 - 電源断。途中の失敗は障害注入で、プロセスの消失は記録を作って確かめた
@@ -68,7 +68,7 @@
 
 ## 次の一手
 
-1. PC の画面で宛先を設定し、鍵のハッシュを預かり先に入れ、iPhone を登録して確かめる ([cloud/README.md](../cloud/README.md) の 3 から)。
+1. iPhone を登録し、レビューの表示と返事を確かめる ([cloud/README.md](../cloud/README.md) の 5 から)。
 2. 修正版の部品ごとの照合、テクスチャの表示。
 3. 界・Blender・SolidCraft の比較を数値で並べる仕組み。
 
