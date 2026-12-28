@@ -2,6 +2,7 @@
 
 pub mod aero;
 pub mod blender;
+pub mod connect;
 pub mod error;
 pub mod finals;
 pub mod job;
@@ -9,6 +10,7 @@ pub mod model;
 pub mod paths;
 pub mod process;
 pub mod relay;
+pub mod relocate;
 pub mod review;
 pub mod service;
 pub mod solidcraft;
@@ -22,3 +24,8 @@ pub use error::{KaiError, Result};
 pub use kai_geom as geom;
 pub use service::{Kai, PreviewRenderer, PreviewRequest};
 pub use store::{Edit, Store};
+
+/// 画面に出す版。インストーラーを作るときだけ、コミットの番号が付く。
+pub fn version() -> String {
+    format!("{} ({})", env!("CARGO_PKG_VERSION"), option_env!("KAI_BUILD").unwrap_or("開発中"))
+}

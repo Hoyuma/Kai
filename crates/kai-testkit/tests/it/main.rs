@@ -2,6 +2,7 @@ mod aero;
 mod jobs;
 mod loft;
 mod relay;
+mod relocate;
 mod review;
 mod shelf;
 mod solid;

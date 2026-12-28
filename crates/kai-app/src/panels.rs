@@ -885,25 +885,20 @@ impl App {
         }
     }
 
+    /// 下の欄は低いので、左右に分けて、スクロールしなくても AI の設定まで見えるようにする。
     fn engine_info(&mut self, ui: &mut egui::Ui) {
-        for e in self.engines.as_array().into_iter().flatten() {
-            ui.horizontal(|ui| {
-                ui.strong(e["name"].as_str().unwrap_or(""));
-                ui.label(e["version"].as_str().or(e["reason"].as_str()).unwrap_or(""));
-            });
-        }
-        if ui.button("エンジンを探し直す").clicked() {
-            self.background(ui.ctx(), |k| Msg::Engines(k.engines()));
-        }
-        ui.label(
-            RichText::new(
-                "AI から使うには、kai-cli mcp-config claude または kai-cli mcp-config codex が出す設定を、それぞれの AI に登録します。",
-            )
-            .color(MUTED),
-        );
-        ui.label(
-            RichText::new(format!("AI が見られるのは、この保存先のプロジェクトだけです: {}", self.kai.workspace.display())).color(MUTED),
-        );
+        ui.columns(2, |c| {
+            for e in self.engines.as_array().into_iter().flatten() {
+                c[0].horizontal(|ui| {
+                    ui.strong(e["name"].as_str().unwrap_or(""));
+                    ui.label(e["version"].as_str().or(e["reason"].as_str()).unwrap_or(""));
+                });
+            }
+            if c[0].button("エンジンを探し直す").clicked() {
+                self.background(c[0].ctx(), |k| Msg::Engines(k.engines()));
+            }
+            self.connect_info(&mut c[1]);
+        });
     }
 
     pub fn dialogs(&mut self, ctx: &egui::Context) {
@@ -932,7 +927,7 @@ impl App {
         if let Some(mut name) = self.new_name.take() {
             let (mut keep, mut go) = (true, false);
             window("新しいプロジェクト").show(ctx, |ui| {
-                ui.label(RichText::new(format!("保存先: {}", self.kai.workspace.display())).color(MUTED));
+                ui.label(RichText::new(format!("保存先: {}", kai_core::relocate::short(&self.kai.workspace))).color(MUTED));
                 let r = ui.add(egui::TextEdit::singleline(&mut name).hint_text("名前").desired_width(360.0));
                 if name.is_empty() {
                     r.request_focus();
@@ -956,8 +951,14 @@ impl App {
             let mut pick = None;
             window("プロジェクトを開く").show(ctx, |ui| {
                 ui.set_min_width(420.0);
-                if list.is_empty() {
-                    ui.label("まだプロジェクトがありません。");
+                match self.kai.workspace_problem() {
+                    Some(e) => {
+                        ui.colored_label(WARN, e.message);
+                    }
+                    None if list.is_empty() => {
+                        ui.label("まだプロジェクトがありません。");
+                    }
+                    None => {}
                 }
                 egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                     for p in &list {
@@ -973,6 +974,7 @@ impl App {
                         });
                     }
                 });
+                self.takeover_ui(ui);
                 ui.separator();
                 ui.horizontal(|ui| {
                     if ui.button("新しく作る").clicked() {

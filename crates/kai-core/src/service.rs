@@ -254,12 +254,7 @@ pub(crate) struct Incoming {
     pub(crate) transform: Transform,
 }
 
-pub fn default_workspace() -> PathBuf {
-    std::env::var_os("KAI_WORKSPACE").map(PathBuf::from).unwrap_or_else(|| {
-        let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).unwrap_or_default();
-        home.join("KaiProjects")
-    })
-}
+pub use crate::relocate::default_workspace;
 
 impl Kai {
     pub fn new(workspace: PathBuf, origin: &'static str) -> Self {
@@ -343,15 +338,22 @@ impl Kai {
     // ---- プロジェクト ----
 
     pub fn create_project(&self, name: &str) -> Result<Store> {
+        self.ready_workspace()?;
         Store::create(&self.workspace, name)
     }
 
     pub fn open_project(&self, name: &str) -> Result<Store> {
+        if let Some(e) = self.workspace_problem() {
+            return Err(e);
+        }
         paths::check_name(name)?;
         Store::open(&paths::resolve(&self.workspace, name)?)
     }
 
     pub fn list_projects(&self) -> Result<Vec<Value>> {
+        if let Some(e) = self.workspace_problem() {
+            return Err(e);
+        }
         let Ok(rd) = std::fs::read_dir(&self.workspace) else { return Ok(vec![]) };
         let mut out = Vec::new();
         for e in rd.flatten() {

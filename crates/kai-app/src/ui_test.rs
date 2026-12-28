@@ -750,3 +750,64 @@ fn e2e_ui_keeps_a_move_made_in_the_middle_of_a_motion() {
     assert!((typed.x - 9.0).abs() < 1e-3 && (typed.z - moved.z).abs() < 1e-3, "{typed} {moved}");
     assert_eq!(kai.world(&store, &w).unwrap().1.nodes[0].keyframes.len(), 3);
 }
+
+// Integrity: INV-016
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_ui_takes_works_over_and_copies_the_settings_for_ai() {
+    use kai_core::relocate::{Outcome, previous_workspace, standard_workspace};
+    let d = tempfile::tempdir().unwrap();
+    let (old, new) = (d.path().join("KaiProjects"), d.path().join("Works"));
+    let before = Kai::new(old.clone(), "cli");
+    for name in ["紅凪", "雪山の道路"] {
+        before.create_project(name).unwrap();
+        let args = serde_json::json!({"project": name, "name": "箱", "primitive": {"shape": "box", "size": [1, 1, 1]}});
+        kai_core::tools::call(&before, "mesh_create_primitive", args).unwrap();
+    }
+    Kai::new(new.clone(), "cli").create_project("画面").unwrap();
+    let mut h = open(&new);
+    h.state_mut().takeover.from = Some(old.clone());
+
+    // 開いただけでは写さない
+    click(&mut h, "開く");
+    assert!(!new.join("紅凪").exists());
+    let outcomes = |h: &mut Ui| {
+        for _ in 0..40 {
+            settle(h);
+            if let Some(r) = &h.state().takeover.result {
+                return r.as_ref().unwrap().iter().map(|c| c.outcome).collect::<Vec<_>>();
+            }
+        }
+        panic!("引き継ぎが終わりません");
+    };
+    click(&mut h, "引き継ぐ");
+    assert_eq!(outcomes(&mut h), [Outcome::Copied, Outcome::Copied]);
+    h.state_mut().takeover.from = Some(previous_workspace());
+    settle(&mut h);
+    shoot(&mut h, "takeover.png");
+    h.state_mut().takeover.from = Some(old.clone());
+    // 場所の長さで窓の幅が変わるので、描き直してから押す
+    settle(&mut h);
+
+    // 引き継いだ後に元が変わったら、画面で分かる
+    before.undo(&before.open_project("紅凪").unwrap(), None).unwrap();
+    click(&mut h, "元と照合する");
+    assert_eq!(outcomes(&mut h), [Outcome::Changed, Outcome::Unchanged]);
+    click(&mut h, "紅凪");
+    assert_eq!(h.state().open.as_ref().unwrap().snap.state.nodes.len(), 1, "引き継いだ側は変わらない");
+
+    // AI の設定は、写すだけでファイルを書かない
+    h.state_mut().takeover.cli = standard_workspace().ancestors().nth(2).map(|p| p.join("Programs").join("Kai").join("kai-cli.exe"));
+    click(&mut h, "エンジン・AI 接続");
+    // 写す文字の中身は kai-core の connect で確かめる。ここでは、押すと写したと知らせることを見る
+    for (label, place) in [("Claude Code の設定をコピー", ".mcp.json"), ("Codex の設定をコピー", "config.toml")] {
+        h.state_mut().notes.clear();
+        click(&mut h, label);
+        let notes = &h.state().notes;
+        assert!(notes.iter().any(|n| n.text.starts_with("コピーしました") && n.text.contains(place)), "{label}");
+    }
+    // 文書用の絵には、この PC の一時フォルダではなく既定の場所を出す
+    h.state_mut().kai.workspace = standard_workspace();
+    settle(&mut h);
+    shoot(&mut h, "ai-connect.png");
+}

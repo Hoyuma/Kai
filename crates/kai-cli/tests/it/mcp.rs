@@ -79,3 +79,37 @@ fn both_client_configs_point_to_the_same_server() {
     assert!(codex.contains(&format!("command = '{}'", k["command"].as_str().unwrap())));
     assert!(codex.contains(&format!("args = ['--workspace', '{}', 'mcp']", k["args"][1].as_str().unwrap())));
 }
+
+// Integrity: INV-016
+#[test]
+fn the_standard_place_is_made_only_by_the_installer() {
+    let d = tempfile::tempdir().unwrap();
+    let run = |args: &[&str], other: Option<&std::path::Path>| {
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_kai-cli"));
+        c.args(args).env("LOCALAPPDATA", d.path()).env("USERPROFILE", d.path()).env_remove("KAI_WORKSPACE");
+        if let Some(p) = other {
+            c.env("KAI_WORKSPACE", p);
+        }
+        let o = c.output().unwrap();
+        (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    };
+    let create = ["call", "project_create", "{\"project\":\"試作\"}"];
+    for args in [&create[..], &["call", "project_list"], &["takeover"]] {
+        let (ok, text) = run(args, None);
+        assert!(!ok && text.contains("workspace_missing"), "{args:?}: {text}");
+    }
+    assert!(run(&["doctor"], None).1.contains("[--] 保存先"));
+    let (ok, text) = run(&["mcp-config", "claude"], None);
+    assert!(ok && !text.contains("--workspace"), "{text}");
+    assert!(!d.path().join("Kai").exists());
+
+    // 指定した場所は、無ければ作る
+    let other = d.path().join("別の場所");
+    assert!(run(&create, Some(&other)).0);
+    assert!(other.join("試作").is_dir() && !d.path().join("Kai").exists());
+
+    // インストーラーが作った後は使える
+    std::fs::create_dir_all(d.path().join("Kai").join("Works")).unwrap();
+    assert!(run(&create, None).0);
+    assert!(d.path().join("Kai/Works/試作").is_dir());
+}

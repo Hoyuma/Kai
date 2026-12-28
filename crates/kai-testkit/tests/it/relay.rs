@@ -426,3 +426,22 @@ fn a_reply_that_does_not_match_is_kept_waiting_with_a_reason() {
     assert_eq!(r.ui.relay_state().unwrap()["waiting_replies"], 2);
     assert_eq!(r.b.store.reviews().unwrap().len(), 1);
 }
+
+// Integrity: INV-016
+#[test]
+fn a_reply_reaches_a_work_that_was_taken_over() {
+    let r = rig();
+    let share = r.share(&r.export());
+    let print = kai_core::review::fingerprint(&r.b.store.load_model(&r.b.store.revision(&r.made.revision_id).unwrap()).unwrap());
+    let reply = json!({"format": "kai.review", "version": 1, "revision_id": r.made.revision_id, "fingerprint": print, "verdict": "accept",
+        "comments": [], "created_at": "2026-12-28T00:00:00.000Z"});
+    assert_eq!(r.phone("POST", &format!("{}/reply", Rig::path(&share)), &r.pair(), &reply).status, 200);
+
+    // 宛先と鍵は置き場と別にあるので、置き場が変わっても同じものを使う
+    let new = Kai::new(r.b.dir.path().join("Works"), "ui").with_renderer(Arc::new(NoGpu)).with_link(r.wire.clone());
+    let done = new.take_over(&r.b.kai.workspace, true, &|_, _| Ok(())).unwrap();
+    assert!(done.iter().all(|c| c.error.is_none()), "{done:?}");
+    let got = new.receive_replies(&[]).unwrap();
+    assert_eq!((got["received"].as_array().unwrap().len(), got["waiting"].as_array().unwrap().len()), (1, 0), "{got}");
+    assert_eq!(new.open_project("試作").unwrap().reviews().unwrap().len(), 1);
+}
