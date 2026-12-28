@@ -6,6 +6,7 @@ pub mod job;
 pub mod model;
 pub mod paths;
 pub mod process;
+pub mod relay;
 pub mod review;
 pub mod service;
 pub mod solidcraft;

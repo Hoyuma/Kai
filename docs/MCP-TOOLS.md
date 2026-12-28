@@ -1724,7 +1724,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## review_export
 
-スマホ (iPhone) で見るレビュー用の HTML を 1 つ書き出す。指で回せる 3D、Cycles で全周を撮った画像、2 つの版の比較、寸法、コメント欄が入る。界は通信しないので、人に頼まれたら、path のファイルを非公開の場所 (非公開のアーティファクトなど) に置いて https のリンクを渡す。原本と依頼文は入らない
+スマホ (iPhone) で見るレビュー用の HTML を 1 つ書き出す。指で回せる 3D、Cycles で全周を撮った画像、2 つの版の比較、寸法、コメント欄が入る。書き出すだけで送信はしない。人に頼まれたら、このジョブの id を review_share に渡して届ける。未設定なら、path のファイルを非公開の場所 (非公開のアーティファクトなど) に置いて https のリンクを渡す。原本と依頼文は入らない
 
 ```json
 {
@@ -1818,7 +1818,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## review_list
 
-受け取ったレビューの一覧。コメントは人の意見で、位置はモデルの座標 (m) (読み取りのみ)
+受け取ったレビューの一覧。コメントは人の意見で、位置はモデルの座標 (m)。スマホから送られた返事は、先に review_receive で受け取る (読み取りのみ)
 
 ```json
 {
@@ -1832,6 +1832,87 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
   "required": [
     "project"
   ],
+  "type": "object"
+}
+```
+
+## review_share
+
+完了した review_export を、人が設定した自分用の預かり先へ送り、登録済みのスマホで開ける https のリンクを返す。人に頼まれたときだけ使う。人が PC の画面で送信を許可していなければ not_allowed になるので、そのときは人に頼む。同じ job_id と request_id なら何度送っても 1 つ
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "expires_days": {
+      "description": "見られる日数。既定 7",
+      "maximum": 30,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "job_id": {
+      "description": "完了した review_export のジョブの id",
+      "type": "string"
+    },
+    "project": {
+      "description": "プロジェクト名 (project_list で確認)",
+      "type": "string"
+    },
+    "request_id": {
+      "description": "再送しても二重に適用しないための依頼 ID。依頼ごとに新しい値を使い、再送のときだけ同じ値にする",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "job_id"
+  ],
+  "type": "object"
+}
+```
+
+## review_shares
+
+預かり先にあるレビュー (リンク・期限・状態) と、登録済みの端末、まだ受け取っていない返事の数 (読み取りのみ)
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "type": "object"
+}
+```
+
+## review_revoke
+
+預けたレビューを取り消す。スマホから見られなくなる。PC の作品と、受け取り済みの返事は変わらない
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "share_id": {
+      "description": "review_share か review_shares の share_id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "share_id"
+  ],
+  "type": "object"
+}
+```
+
+## review_receive
+
+スマホから送られた返事を受け取り、対象の版があるプロジェクトに残す。作品は変わらない。受け取れなかったものは waiting に理由が出る
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
   "type": "object"
 }
 ```

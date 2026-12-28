@@ -3,6 +3,7 @@
 
 mod app;
 mod panels;
+mod phone;
 #[cfg(test)]
 mod ui_test;
 mod viewport;
@@ -25,7 +26,7 @@ fn main() -> eframe::Result {
     }
     let workspace = std::path::absolute(&workspace).unwrap_or(workspace);
     let renderer: Arc<dyn PreviewRenderer> = Arc::new(kai_render::Headless::default());
-    let kai = Kai::new(workspace, "ui").with_renderer(renderer);
+    let kai = kai_net::attach(Kai::new(workspace, "ui").with_renderer(renderer));
 
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

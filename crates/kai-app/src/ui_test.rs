@@ -10,7 +10,11 @@ use std::time::Duration;
 type Ui = Harness<'static, App>;
 
 fn open(ws: &Path) -> Ui {
-    let (kai, path) = (Kai::new(ws.into(), "ui"), ws.join("画面"));
+    open_with(Kai::new(ws.into(), "ui"), ws)
+}
+
+fn open_with(kai: Kai, ws: &Path) -> Ui {
+    let path = ws.join("画面");
     let mut setup = eframe::egui_wgpu::WgpuSetup::CreateNew(eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle());
     crate::use_gpu(&mut setup);
     let mut h =
@@ -280,4 +284,76 @@ fn e2e_ui_compares_versions_and_makes_parts_with_either_engine() {
     let rev = o.current(made).unwrap();
     assert_eq!((made.name.as_str(), rev.provenance.engine.as_str()), ("部品", "solidcraft"));
     assert!(rev.solid.is_some() && rev.status == kai_core::geom::CheckStatus::Pass, "{:?}", rev.checks);
+}
+
+/// 決まった答えを返す預かり先。通信はしない。
+#[derive(Default)]
+struct Canned {
+    config: std::sync::Mutex<Option<kai_core::relay::Config>>,
+    sent: std::sync::Mutex<Vec<String>>,
+}
+impl kai_core::relay::Link for Canned {
+    fn send(&self, _: &str, r: &kai_core::relay::Request) -> kai_core::Result<(u16, Vec<u8>)> {
+        self.sent.lock().unwrap().push(format!("{} {}", r.method, r.path));
+        let id = "0".repeat(32);
+        let v = match (r.method, r.path) {
+            ("GET", "/api/pc/state") => serde_json::json!({"replies": 0,
+                "reviews": [{"id": format!("shr_{id}"), "title": "試作車 r1・r3", "size": 1, "expires": 1_799_000_000_000u64, "state": "ready"}],
+                "devices": [{"id": format!("dev_{id}"), "name": "iPhone", "created": 1_798_400_000_000u64, "seen": 1_798_400_000_000u64}]}),
+            ("GET", _) => serde_json::json!({"replies": [], "next": 0}),
+            _ => serde_json::json!({}),
+        };
+        Ok((200, v.to_string().into_bytes()))
+    }
+    fn load(&self) -> kai_core::Result<Option<kai_core::relay::Config>> {
+        Ok(self.config.lock().unwrap().clone())
+    }
+    fn save(&self, c: Option<&kai_core::relay::Config>) -> kai_core::Result<()> {
+        *self.config.lock().unwrap() = c.cloned();
+        Ok(())
+    }
+}
+
+// Integrity: INV-010
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_ui_phone_window_sets_up_and_asks_before_removing() {
+    let d = tempfile::tempdir().unwrap();
+    Kai::new(d.path().into(), "cli").create_project("画面").unwrap();
+    let link = std::sync::Arc::new(Canned::default());
+    let mut h = open_with(Kai::new(d.path().into(), "ui").with_link(link.clone()), d.path());
+    let sent = |what: &str| link.sent.lock().unwrap().iter().filter(|s| s.starts_with(what)).count();
+
+    // 設定するまで、開いて眺めても通信しない
+    click(&mut h, "スマホ");
+    assert!(h.query_by_label("未設定です。設定するまで、界は通信しません。").is_some());
+    assert!(link.sent.lock().unwrap().is_empty());
+
+    let at = h.query_all_by_role(Role::TextInput).last().expect("宛先の欄").rect().center();
+    h.hover_at(at);
+    h.drag_at(at);
+    h.run_steps(1);
+    h.drop_at(at);
+    h.run_steps(2);
+    h.event(eframe::egui::Event::Text("https://kai-review.example.workers.dev".into()));
+    h.run_steps(2);
+    click(&mut h, "設定する");
+    assert!(link.config.lock().unwrap().as_ref().is_some_and(|c| !c.allow_ai), "許可は切から始まる");
+    h.get_by_role_and_label(Role::CheckBox, "AI からの送信を許す").click();
+    settle(&mut h);
+    assert!(link.config.lock().unwrap().as_ref().unwrap().allow_ai);
+
+    click(&mut h, "登録コードを出す");
+    click(&mut h, "一覧を読み直す");
+    assert_eq!((sent("PUT /api/pc/code"), sent("GET /api/pc/state")), (1, 1));
+    shoot(&mut h, "phone-window.png");
+
+    // 取り消しと端末の解除は、1 度聞き返す
+    click(&mut h, "外す");
+    assert_eq!(sent("DELETE"), 0);
+    click(&mut h, "本当に外す");
+    assert_eq!(sent("DELETE /api/pc/devices/dev_"), 1);
+    click(&mut h, "この PC の設定を消す");
+    click(&mut h, "本当にこの PC の設定を消す");
+    assert!(link.config.lock().unwrap().is_none());
 }

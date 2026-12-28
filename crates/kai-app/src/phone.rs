@@ -1,0 +1,261 @@
+//! スマホへの受け渡しの窓 (ADR 0010)。宛先・許可・端末を変えられるのは、この画面だけ。通信は裏で行う。
+
+use crate::app::{ACCENT, App, BAD, GOOD, MUTED, Msg, WARN};
+use eframe::egui::{self, RichText};
+use kai_core::{Kai, KaiError, Store};
+use serde_json::Value;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// 返事を取りに行く間隔
+const EVERY: Duration = Duration::from_secs(30);
+
+pub enum News {
+    Settings(Result<Value, KaiError>),
+    State(Result<Value, KaiError>),
+    Code(Result<String, KaiError>),
+    Shared(Result<Value, KaiError>),
+    Replies(Value),
+}
+
+#[derive(Default)]
+pub struct Phone {
+    /// 宛先が設定されているか
+    pub on: bool,
+    pub busy: bool,
+    show: bool,
+    url: String,
+    settings: Value,
+    state: Value,
+    code: Option<(String, Instant)>,
+    trouble: String,
+    /// いま開いている作品。返事を待つ裏の処理と共有する
+    pub opened: Arc<Mutex<Option<Store>>>,
+    /// もう一度押すと外す・消すもの
+    sure: Option<String>,
+}
+
+/// 界を開いている間、設定してあれば返事を取りに行く。つながらない間は黙って次を待つ。
+/// 開いている作品が保存先の外にあっても届くよう、それも探す。
+pub fn watch(kai: &Kai, tx: &Sender<Msg>, ctx: &egui::Context, opened: Arc<Mutex<Option<Store>>>) {
+    let (kai, tx, ctx) = (kai.clone(), tx.clone(), ctx.clone());
+    std::thread::spawn(move || {
+        let first = kai.relay_settings();
+        if matches!(&first, Err(e) if e.code == "unsupported") || tx.send(Msg::Phone(News::Settings(first))).is_err() {
+            return;
+        }
+        loop {
+            // 通信の間は鍵を放しておく。持ったままだと、画面が作品を開くのを待たせる
+            let stores: Vec<Store> = opened.lock().unwrap().iter().cloned().collect();
+            if kai.relay_settings().is_ok_and(|s| s["configured"] == true)
+                && let Ok(v) = kai.receive_replies(&stores)
+                && v["received"].as_array().is_some_and(|a| !a.is_empty())
+            {
+                if tx.send(Msg::Phone(News::Replies(v))).is_err() {
+                    return;
+                }
+                ctx.request_repaint();
+            }
+            std::thread::sleep(EVERY);
+        }
+    });
+}
+
+impl App {
+    fn phone_task(&mut self, ctx: &egui::Context, f: impl FnOnce(&Kai) -> News + Send + 'static) {
+        self.phone.busy = true;
+        self.phone.trouble.clear();
+        self.background(ctx, |k| Msg::Phone(f(k)));
+    }
+
+    pub fn open_phone(&mut self, ctx: &egui::Context) {
+        self.phone.show = true;
+        self.phone.sure = None;
+        self.phone_task(ctx, |k| News::Settings(k.relay_settings()));
+    }
+
+    pub fn share(&mut self, ctx: &egui::Context, job: String) {
+        let Some(store) = self.open.as_ref().map(|o| o.store.clone()) else { return };
+        self.phone.show = true;
+        // 取り消した後でもう一度送れるよう、押すたびに新しい依頼にする
+        let request = kai_core::store::new_id("req");
+        self.phone_task(ctx, move |k| News::Shared(k.share_review(&store, &job, kai_core::tools::week(), Some(&request))));
+    }
+
+    pub fn phone_news(&mut self, n: News) {
+        let p = &mut self.phone;
+        // 裏で返事を待つ処理の知らせは、押したボタンの結果ではない
+        if !matches!(n, News::Replies(_)) {
+            p.busy = false;
+        }
+        let failed = match n {
+            News::Settings(Ok(v)) => {
+                p.on = v["configured"] == true;
+                if let Some(u) = v["url"].as_str() {
+                    p.url = u.into();
+                }
+                p.settings = v;
+                None
+            }
+            News::State(Ok(v)) => {
+                p.state = v;
+                None
+            }
+            News::Code(Ok(c)) => {
+                p.code = Some((c, Instant::now()));
+                None
+            }
+            News::Shared(Ok(v)) => {
+                p.state = Value::Null;
+                self.say(format!("{} を送りました。スマホで開けます", v["title"].as_str().unwrap_or("レビュー")), GOOD);
+                None
+            }
+            News::Replies(v) => {
+                for r in v["received"].as_array().into_iter().flatten() {
+                    let n = r["review"]["reply"]["comments"].as_array().map_or(0, Vec::len);
+                    self.say(format!("スマホの返事を受け取りました: {} (コメント {n} 件)", r["project"].as_str().unwrap_or("")), ACCENT);
+                }
+                None
+            }
+            News::Settings(Err(e)) | News::State(Err(e)) | News::Code(Err(e)) | News::Shared(Err(e)) => Some(e.message),
+        };
+        if let Some(e) = failed {
+            self.phone.trouble = e;
+        }
+    }
+
+    pub fn phone_window(&mut self, ctx: &egui::Context) {
+        if !self.phone.show {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("スマホ").open(&mut open).collapsible(false).resizable(false).default_width(460.0).show(ctx, |ui| {
+            ui.set_width(460.0);
+            egui::ScrollArea::vertical().max_height(560.0).show(ui, |ui| self.phone_ui(ui));
+        });
+        self.phone.show = open;
+    }
+
+    fn phone_ui(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let idle = !self.phone.busy;
+        if !self.phone.trouble.is_empty() {
+            ui.add(egui::Label::new(RichText::new(&self.phone.trouble).color(BAD)).wrap());
+        }
+        ui.label(RichText::new("自分の Cloudflare に置いた預かり先を通して、レビューを届け、返事を受け取ります。").color(MUTED));
+        ui.horizontal(|ui| {
+            ui.label("宛先");
+            ui.add(egui::TextEdit::singleline(&mut self.phone.url).hint_text("https://kai-review.….workers.dev").desired_width(300.0));
+            let same = self.phone.settings["url"] == self.phone.url.as_str();
+            if ui.add_enabled(idle && !same, egui::Button::new("設定する")).clicked() {
+                let url = self.phone.url.clone();
+                self.phone.state = Value::Null;
+                self.phone_task(&ctx, move |k| News::Settings(k.relay_setup(&url)));
+            }
+        });
+        if !self.phone.on {
+            ui.label(RichText::new("未設定です。設定するまで、界は通信しません。").color(WARN));
+            return;
+        }
+        ui.horizontal(|ui| {
+            let hash = self.phone.settings["key_hash"].as_str().unwrap_or("").to_string();
+            ui.label("預かり先に入れる値 (PC_KEY_HASH)");
+            if ui.button("コピー").on_hover_text(&hash).clicked() {
+                ctx.copy_text(hash);
+            }
+        });
+        let mut allow = self.phone.settings["allow_ai"] == true;
+        if ui
+            .add_enabled(idle, egui::Checkbox::new(&mut allow, "AI からの送信を許す"))
+            .on_hover_text("外出先から AI に「スマホで見せて」と頼めるようになる")
+            .changed()
+        {
+            self.phone_task(&ctx, move |k| News::Settings(k.relay_allow_ai(allow).and_then(|()| k.relay_settings())));
+        }
+
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.add_enabled(idle, egui::Button::new("登録コードを出す")).clicked() {
+                self.phone_task(&ctx, |k| News::Code(k.relay_code()));
+            }
+            if ui.add_enabled(idle, egui::Button::new("一覧を読み直す")).clicked() {
+                self.phone_task(&ctx, |k| News::State(k.relay_state()));
+            }
+            if self.phone.busy {
+                ui.spinner();
+            }
+        });
+        if let Some((code, at)) = &self.phone.code {
+            let left = Duration::from_secs(600).saturating_sub(at.elapsed()).as_secs();
+            if left == 0 {
+                self.phone.code = None;
+            } else {
+                ui.label(RichText::new(format!("{}-{}", &code[..4], &code[4..])).monospace().size(34.0).color(ACCENT));
+                ui.label(
+                    RichText::new(format!(
+                        "スマホで宛先を開き、この文字を入れてください。あと {} 分 {} 秒、1 台だけ",
+                        left / 60,
+                        left % 60
+                    ))
+                    .color(MUTED),
+                );
+                ctx.request_repaint_after(Duration::from_secs(1));
+            }
+        }
+        let list = |k: &str| self.phone.state[k].as_array().cloned().unwrap_or_default();
+        let (shares, devices) = (list("shares"), list("devices"));
+        if self.phone.state.is_null() {
+            ui.label(RichText::new("預けているものは「一覧を読み直す」で見られます。").color(MUTED));
+        } else {
+            ui.strong("預けているレビュー");
+            let live: Vec<&Value> = shares.iter().filter(|s| s["state"] == "ready").collect();
+            if live.is_empty() {
+                ui.label(RichText::new("ありません").color(MUTED));
+            }
+            for s in live {
+                ui.horizontal(|ui| {
+                    ui.label(s["title"].as_str().unwrap_or(""));
+                    ui.label(RichText::new(format!("{} まで", s["expires_at"].as_str().unwrap_or(""))).color(MUTED).size(12.0));
+                    if ui.button("リンク").on_hover_text("リンクをコピー").clicked() {
+                        ctx.copy_text(s["url"].as_str().unwrap_or("").into());
+                    }
+                    if self.confirm(ui, "取り消す", s["share_id"].as_str().unwrap_or("")) {
+                        let id = s["share_id"].as_str().unwrap_or("").to_string();
+                        self.phone_task(&ctx, move |k| News::State(k.revoke_share(&id).and_then(|()| k.relay_state())));
+                    }
+                });
+            }
+            ui.strong("登録した端末");
+            if devices.is_empty() {
+                ui.label(RichText::new("ありません").color(MUTED));
+            }
+            for d in &devices {
+                ui.horizontal(|ui| {
+                    ui.label(d["name"].as_str().unwrap_or(""));
+                    ui.label(RichText::new(format!("登録 {}", d["registered_at"].as_str().unwrap_or(""))).color(MUTED).size(12.0));
+                    if self.confirm(ui, "外す", d["device_id"].as_str().unwrap_or("")) {
+                        let id = d["device_id"].as_str().unwrap_or("").to_string();
+                        self.phone_task(&ctx, move |k| News::State(k.remove_device(&id).and_then(|()| k.relay_state())));
+                    }
+                });
+            }
+        }
+        ui.separator();
+        if self.confirm(ui, "この PC の設定を消す", "settings") {
+            self.phone = Phone { show: true, opened: self.phone.opened.clone(), ..Default::default() };
+            self.phone_task(&ctx, |k| News::Settings(k.relay_forget().and_then(|()| k.relay_settings())));
+        }
+    }
+
+    /// 1 度目で聞き返し、2 度目で実行する。
+    fn confirm(&mut self, ui: &mut egui::Ui, label: &str, id: &str) -> bool {
+        let asked = self.phone.sure.as_deref() == Some(id);
+        let text = if asked { RichText::new(format!("本当に{label}")).color(BAD) } else { RichText::new(label) };
+        if !ui.add_enabled(!self.phone.busy, egui::Button::new(text)).clicked() {
+            return false;
+        }
+        self.phone.sure = (!asked).then(|| id.to_string());
+        asked
+    }
+}

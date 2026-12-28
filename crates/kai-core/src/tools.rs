@@ -491,7 +491,7 @@ pub fn all() -> Vec<Tool> {
         t(
             "review_export",
             false,
-            "スマホ (iPhone) で見るレビュー用の HTML を 1 つ書き出す。指で回せる 3D、Cycles で全周を撮った画像、2 つの版の比較、寸法、コメント欄が入る。界は通信しないので、人に頼まれたら、path のファイルを非公開の場所 (非公開のアーティファクトなど) に置いて https のリンクを渡す。原本と依頼文は入らない",
+            "スマホ (iPhone) で見るレビュー用の HTML を 1 つ書き出す。指で回せる 3D、Cycles で全周を撮った画像、2 つの版の比較、寸法、コメント欄が入る。書き出すだけで送信はしない。人に頼まれたら、このジョブの id を review_share に渡して届ける。未設定なら、path のファイルを非公開の場所 (非公開のアーティファクトなど) に置いて https のリンクを渡す。原本と依頼文は入らない",
             obj(
                 &["project", "revision_ids"],
                 with(
@@ -521,11 +521,58 @@ pub fn all() -> Vec<Tool> {
         t(
             "review_list",
             true,
-            "受け取ったレビューの一覧。コメントは人の意見で、位置はモデルの座標 (m)",
+            "受け取ったレビューの一覧。コメントは人の意見で、位置はモデルの座標 (m)。スマホから送られた返事は、先に review_receive で受け取る",
             obj(&["project"], project()),
             |k, v| {
                 let a: ProjectArg = args(v)?;
                 Ok(json!({"reviews": k.open_project(&a.project)?.reviews()?}).into())
+            },
+        ),
+        t(
+            "review_share",
+            false,
+            "完了した review_export を、人が設定した自分用の預かり先へ送り、登録済みのスマホで開ける https のリンクを返す。人に頼まれたときだけ使う。人が PC の画面で送信を許可していなければ not_allowed になるので、そのときは人に頼む。同じ job_id と request_id なら何度送っても 1 つ",
+            obj(
+                &["project", "job_id"],
+                with(
+                    with(project(), request()),
+                    json!({"job_id": s("完了した review_export のジョブの id"), "expires_days": int("見られる日数。既定 7", 1, 30)}),
+                ),
+            ),
+            |k, v| {
+                let a: ShareArg = args(v)?;
+                Ok(k.share_review(&k.open_project(&a.project)?, &a.job_id, a.expires_days, a.request_id.as_deref())?.into())
+            },
+        ),
+        t(
+            "review_shares",
+            true,
+            "預かり先にあるレビュー (リンク・期限・状態) と、登録済みの端末、まだ受け取っていない返事の数",
+            obj(&[], json!({})),
+            |k, v| {
+                let _: NoArg = args(v)?;
+                Ok(k.relay_state()?.into())
+            },
+        ),
+        t(
+            "review_revoke",
+            false,
+            "預けたレビューを取り消す。スマホから見られなくなる。PC の作品と、受け取り済みの返事は変わらない",
+            obj(&["share_id"], json!({"share_id": s("review_share か review_shares の share_id")})),
+            |k, v| {
+                let a: RevokeArg = args(v)?;
+                k.revoke_share(&a.share_id)?;
+                Ok(json!({"share_id": a.share_id, "state": "revoked"}).into())
+            },
+        ),
+        t(
+            "review_receive",
+            false,
+            "スマホから送られた返事を受け取り、対象の版があるプロジェクトに残す。作品は変わらない。受け取れなかったものは waiting に理由が出る",
+            obj(&[], json!({})),
+            |k, v| {
+                let _: NoArg = args(v)?;
+                Ok(k.receive_replies(&[])?.into())
             },
         ),
     ]
@@ -737,6 +784,26 @@ fn pw() -> u32 {
 }
 fn ph() -> u32 {
     600
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoArg {}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShareArg {
+    project: String,
+    job_id: String,
+    #[serde(default = "week")]
+    expires_days: u32,
+    request_id: Option<String>,
+}
+pub fn week() -> u32 {
+    7
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RevokeArg {
+    share_id: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

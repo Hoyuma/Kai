@@ -26,6 +26,7 @@ pub enum Msg {
     Import(PathBuf),
     OpenFolder(PathBuf),
     Done(Result<String, KaiError>),
+    Phone(crate::phone::News),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -74,6 +75,8 @@ pub struct App {
     pub part_form: Option<crate::panels::PartForm>,
     /// スマホの返事を貼る窓
     pub reply: Option<String>,
+    /// スマホへの受け渡しの窓
+    pub phone: crate::phone::Phone,
     pub tab: crate::panels::Tab,
     pub memory: (Instant, Option<u64>),
 }
@@ -95,10 +98,12 @@ impl App {
             show_open: None,
             part_form: None,
             reply: None,
+            phone: Default::default(),
             tab: crate::panels::Tab::Jobs,
             memory: (Instant::now(), None),
         };
         app.background(&cc.egui_ctx, |kai| Msg::Engines(kai.engines()));
+        crate::phone::watch(&app.kai, &app.tx, &cc.egui_ctx, app.phone.opened.clone());
         match project {
             Some(p) => app.open_folder(&cc.egui_ctx, p),
             None => app.show_open = Some(app.kai.list_projects().unwrap_or_default()),
@@ -134,6 +139,7 @@ impl App {
                 self.view.reset();
                 self.show_open = None;
                 self.new_name = None;
+                *self.phone.opened.lock().unwrap() = Some(store.clone());
                 self.open = Some(Open {
                     watch: watch::start(self.kai.clone(), store.clone(), ctx.clone()),
                     snap,
@@ -192,6 +198,7 @@ impl App {
                 Msg::Import(p) => self.import(ctx, p),
                 Msg::Done(Ok(s)) => self.say(s, GOOD),
                 Msg::Done(Err(e)) => self.say(e.message, BAD),
+                Msg::Phone(n) => self.phone_news(n),
             }
         }
         let Some(open) = &mut self.open else { return };
@@ -365,6 +372,7 @@ impl eframe::App for App {
         self.panels(ui);
         self.viewport(ui, frame);
         self.dialogs(&ctx);
+        self.phone_window(&ctx);
         self.toasts(&ctx);
     }
 

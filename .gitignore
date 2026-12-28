@@ -11,3 +11,5 @@
 /.mcp.json
 !/fixtures/**
 /.claude/launch.json
+/cloud/.wrangler/
+.dev.vars*
