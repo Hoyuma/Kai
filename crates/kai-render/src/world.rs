@@ -250,7 +250,7 @@ enum What {
     View,
     /// 影の地図だけ。向きでは省かない
     Maps { coarse: bool },
-    /// 地形と道路だけ。影はすべての物が落とす
+    /// 地形と道路と、置いた床だけ。影はすべての物が落とす
     Ground,
 }
 
@@ -950,6 +950,14 @@ fn material_of<'a>(b: &'a Batch, own: &'a Material) -> &'a Material {
     b.materials.iter().find(|m| m.name == own.name).unwrap_or(own)
 }
 
+/// 床のように平らか。高さが、広さの 2% に満たない。
+fn is_floor(own: Option<Bounds>, world: Mat4) -> bool {
+    let Some(own) = own else { return false };
+    let c = own.corners().map(|c| world.transform_point3(c));
+    let size = c.iter().copied().fold(Vec3::MIN, Vec3::max) - c.iter().copied().fold(Vec3::MAX, Vec3::min);
+    size.y < 0.02 * size.x.max(size.z)
+}
+
 /// 周りが映って見える材質か。粗さの画像があるときは、滑らかな所を含むかもしれないとみなす。
 fn glossy(m: &Material, t: Option<&PartTextures>) -> bool {
     m.roughness < 0.5 || m.clearcoat > 0.0 || t.is_some_and(|t| t.sets[1] & 2 != 0)
@@ -1639,7 +1647,8 @@ impl Renderer {
                     };
                     let seen = |i: u32| {
                         if *what == What::Ground {
-                            return b.owners.iter().all(String::is_empty);
+                            return b.owners.iter().all(String::is_empty)
+                                || (w.spheres[i as usize].w > near::LARGE && is_floor(g.bounds, b.worlds[(i - range.start) as usize]));
                         }
                         if matches!(what, What::Maps { .. }) || *hidden == Some(i) || (simple && coarse(i) != (level == 1)) {
                             return false;

@@ -347,7 +347,13 @@ fn open_at(clip: vec2f, depth: f32) -> vec4f {
   let favg = s.f0 + (1.0 - s.f0) / 21.0;
   let many = single * favg / (1.0 - (1.0 - ess) * favg) * (1.0 - ess);
   var irradiance = sh_at(n);
-  let open_light = open_at(v.clip.xy, depth);
+  var open_light = open_at(v.clip.xy, depth);
+  if (v.probe > 0u && open_light.w > 0.0) {
+    // 写しを持つ物は、周りの本当の明るさを一番粗い段から取る
+    let k = v.probe - 1u;
+    let around_it = textureSampleLevel(near_map, env_sampler, ng, k, f32(textureNumLevels(near_map) - 1u)).rgb;
+    open_light = vec4f(mix(open_light.rgb, around_it, probes[k].w), 1.0);
+  }
   if (open_light.w > 0.0) {
     // 法線マップの凹凸は、遮りのない空での明るさの比で掛ける
     irradiance = open_light.rgb * clamp(irradiance / max(sh_at(ng), vec3f(1e-6)), vec3f(0.0), vec3f(4.0));
@@ -544,7 +550,8 @@ fn ground_at(at: vec2f, wide: f32) -> vec4f {
   let r = select(400.0, 60.0, k == 0);
   if (k == 1) { d = at - open.ground[1].xz; }
   let c = textureSampleLevel(ground_map, ground_sampler, d / r * 0.5 + 0.5, k, log2(max(wide / (2.0 * r / MAP), 1.0)));
-  return c / max(c.a, 1e-3);
+  // 地形の無い所は、空の画像の下半分の明るさとみなす
+  return vec4f(c.rgb + sh_at(vec3f(0.0, -1.0, 0.0)) * (1.0 - c.a), 1.0);
 }
 fn ground_height(at: vec2f) -> f32 {
   var d = at - open.ground[0].xz;
