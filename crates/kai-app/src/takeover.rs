@@ -2,7 +2,7 @@
 
 use crate::app::{App, BAD, GOOD, MUTED, Msg, WARN};
 use eframe::egui::{self, RichText};
-use kai_core::relocate::{Carried, Outcome};
+use kai_core::relocate::{Carried, Outcome, short};
 use kai_core::{Kai, KaiError};
 use std::path::PathBuf;
 
@@ -15,15 +15,18 @@ pub enum News {
 #[derive(Default)]
 pub struct Takeover {
     /// 作品が残っている、前の置き場
-    from: Option<PathBuf>,
+    pub from: Option<PathBuf>,
+    /// 一緒に入れた kai-cli
+    pub cli: Option<PathBuf>,
     /// 動いている間の、今の作品
     now: Option<String>,
-    result: Option<Result<Vec<Carried>, KaiError>>,
+    pub result: Option<Result<Vec<Carried>, KaiError>>,
 }
 
 impl Takeover {
     pub fn new(kai: &Kai) -> Self {
-        Self { from: kai.takeover_source(), ..Default::default() }
+        let cli = std::env::current_exe().ok().map(|p| p.with_file_name("kai-cli.exe")).filter(|p| p.is_file());
+        Self { from: kai.takeover_source(), cli, ..Default::default() }
     }
 }
 
@@ -63,7 +66,7 @@ impl App {
     pub fn takeover_ui(&mut self, ui: &mut egui::Ui) {
         let Some(from) = self.takeover.from.clone() else { return };
         ui.separator();
-        ui.label(format!("前の置き場に作品があります: {}", from.display()));
+        ui.label(format!("前の置き場に作品があります: {}", short(&from)));
         ui.label(RichText::new("複製して、全ファイルを照合してから開けるようにします。元の作品は変えません。").color(MUTED));
         if let Some(name) = &self.takeover.now {
             ui.horizontal(|ui| {
@@ -94,31 +97,43 @@ impl App {
         }
     }
 
-    /// AI アプリに貼る設定。ファイルは書き換えない。
+    /// 界の版・保存先と、AI アプリに貼る設定。ファイルは書き換えない。
     pub fn connect_info(&mut self, ui: &mut egui::Ui) {
-        let exe = std::env::current_exe().ok().map(|p| p.with_file_name("kai-cli.exe")).filter(|p| p.is_file());
-        let Some(exe) = exe else {
-            ui.colored_label(WARN, "kai.exe と同じフォルダに kai-cli.exe がないため、AI の接続設定を出せません");
-            return;
-        };
-        ui.label(RichText::new(format!("AI の接続先: {}", exe.display())).color(MUTED));
-        ui.horizontal(|ui| {
-            for (client, label, place) in [
-                ("claude", "Claude Code の設定をコピー", "作業フォルダの .mcp.json の kai を、これに置き換えます"),
-                ("codex", "Codex の設定をコピー", "<ユーザー>\\.codex\\config.toml の [mcp_servers.kai] を、これに置き換えます"),
-            ] {
-                if ui.button(label).on_hover_text(place).clicked() {
-                    match kai_core::connect::config(client, &exe, &self.kai.workspace) {
-                        Ok(text) => {
-                            ui.ctx().copy_text(text);
-                            self.say(format!("コピーしました。{place}。その後、AI アプリを開き直してください"), GOOD);
+        ui.label(format!("界の版: {}", kai_core::version()));
+        match self.takeover.cli.clone() {
+            Some(exe) => {
+                ui.horizontal(|ui| {
+                    for (client, label, place) in [
+                        ("claude", "Claude Code の設定をコピー", "作業フォルダの .mcp.json の kai を、これに置き換えます"),
+                        ("codex", "Codex の設定をコピー", "<ユーザー>\\.codex\\config.toml の [mcp_servers.kai] を、これに置き換えます"),
+                    ] {
+                        if ui.button(label).on_hover_text(place).clicked() {
+                            match kai_core::connect::config(client, &exe, &self.kai.workspace) {
+                                Ok(text) => {
+                                    ui.ctx().copy_text(text);
+                                    self.say(format!("コピーしました。{place}。その後、AI アプリを開き直してください"), GOOD);
+                                }
+                                Err(e) => self.say(e.message, BAD),
+                            }
                         }
-                        Err(e) => self.say(e.message, BAD),
                     }
-                }
+                });
+                ui.label(
+                    RichText::new(format!("AI の接続先: {}。界は AI アプリの設定ファイルを書き換えません。", short(&exe))).color(MUTED),
+                );
+            }
+            None => {
+                ui.colored_label(WARN, "kai.exe と同じフォルダに kai-cli.exe がないため、AI の接続設定を出せません");
+            }
+        }
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("AI が見られるのは、この保存先だけです: {}", short(&self.kai.workspace))).color(MUTED));
+            if ui.button("保存先を開く").clicked()
+                && let Err(e) = self.kai.show_workspace()
+            {
+                self.say(e.message, BAD);
             }
         });
-        ui.label(RichText::new("界は AI アプリの設定ファイルを書き換えません。").color(MUTED));
     }
 }
 

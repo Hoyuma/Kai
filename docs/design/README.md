@@ -2,11 +2,12 @@
 
 - モック (構成の正本): [mock.html](mock.html)
 - 実装の画面: [試作車](screens/main.png)・[2 つの版の比較](screens/compare.png)・[部品を作る窓](screens/part-dialog.png)・[スマホの窓](screens/phone-window.png)・[決定版と棚](screens/phone-shelf-window.png)・スマホの[棚](screens/phone-shelf.png) (402 × 874。中身は仮)・スマホの [3D](screens/phone-3d.jpg) と [レンダリング](screens/phone-turn.jpg) (402 × 780 で撮影)
+- 置き場と接続: [前の置き場からの引き継ぎ](screens/takeover.png)・[AI の設定](screens/ai-connect.png)
 - 世界と撮影: [世界](screens/world.png)・[空と太陽](screens/world-sky.png)・[撮影](screens/cinema.png)、モックは [mock-world.html](mock-world.html)
 - 画面は E2E テストが試作車 (`fixtures/screens/car.json`) を作って撮る。画面を変えたら撮り直す:
 
 ```powershell
-$env:KAI_UI_SHOTS="$PWD\docs\design\screens"; cargo test -p kai-app -- --ignored compares phone golden_world
+$env:KAI_UI_SHOTS="$PWD\docs\design\screens"; cargo test -p kai-app -- --ignored compares phone golden_world takes_works
 ```
 
 ## 方針
@@ -34,5 +35,5 @@ $env:KAI_UI_SHOTS="$PWD\docs\design\screens"; cargo test -p kai-app -- --ignored
 
 ## モックとの差
 
-- 「開く」の窓の「引き継ぐ」は、既定の置き場を使っていて、前の置き場に作品があるときだけ出る ([ADR 0018](../adr/0018-installer-and-workspace.md))。「エンジン」の欄には、界の版、AI の設定をコピーするボタン、「保存先を開く」がある。どちらもスクリーンショットはまだ無い。
+- 「開く」の窓の「引き継ぐ」は、既定の置き場を使っていて、前の置き場に作品があるときだけ出る ([ADR 0018](../adr/0018-installer-and-workspace.md))。「エンジン」の欄には、界の版、AI の設定をコピーするボタン、「保存先を開く」がある。
 - 部品の寸法は「この寸法で新しい版を作る」を押して確定する。動かすたびに版が増えるのを避けるため。

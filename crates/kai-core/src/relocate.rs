@@ -38,6 +38,18 @@ pub fn is_standard(p: &Path) -> bool {
     p.to_string_lossy().to_lowercase() == standard_workspace().to_string_lossy().to_lowercase()
 }
 
+/// 画面に出す場所。利用者の名前を含む所は、変数の名前に置き換える。
+pub fn short(p: &Path) -> String {
+    let text = p.to_string_lossy().into_owned();
+    for var in ["LOCALAPPDATA", "USERPROFILE"] {
+        let Some(root) = std::env::var(var).ok().filter(|r| !r.is_empty()) else { continue };
+        if let Ok(rest) = p.strip_prefix(&root) {
+            return format!("%{var}%\\{}", rest.display());
+        }
+    }
+    text
+}
+
 /// AI アプリの中だけに見える写しか。外の界からは、そこに書いた作品が見えない。
 fn is_private_copy(real: &Path) -> bool {
     let p = real.to_string_lossy().to_lowercase().replace('/', "\\");
@@ -428,6 +440,17 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn places_are_shown_without_the_name_of_the_user() {
+        if std::env::var_os("LOCALAPPDATA").is_some() {
+            assert_eq!(short(&standard_workspace()), r"%LOCALAPPDATA%\Kai\Works");
+        }
+        if std::env::var_os("USERPROFILE").is_some() {
+            assert_eq!(short(&previous_workspace()), r"%USERPROFILE%\KaiProjects");
+        }
+        assert_eq!(short(Path::new(r"D:\作品")), r"D:\作品");
+    }
 
     // Integrity: INV-016
     #[test]

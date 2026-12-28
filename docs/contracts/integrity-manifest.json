@@ -820,6 +820,11 @@
         {
           "file": "crates/xtask/src/installer.rs",
           "test": "the_script_never_deletes_works_or_stops_programs"
+        },
+        {
+          "file": "crates/kai-app/src/ui_test.rs",
+          "test": "e2e_ui_takes_works_over_and_copies_the_settings_for_ai",
+          "layer": "e2e"
         }
       ]
     }
