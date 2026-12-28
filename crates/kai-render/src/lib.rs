@@ -2,10 +2,11 @@
 
 mod camera;
 mod headless;
+mod near;
 mod world;
 
 pub use camera::Camera;
-pub use headless::{Headless, shared_gpu};
+pub use headless::{Headless, WorldTimes, shared_gpu};
 pub use wgpu;
 pub use world::WorldScene;
 
@@ -122,6 +123,13 @@ pub struct Stats {
     pub instances: u32,
     /// 影などを含む、全部のパスで描いた三角形
     pub submitted: u64,
+    /// 近くを映している物の数と、この 1 枚のために撮り直した写しの数
+    pub reflections: u32,
+    pub reflections_made: u32,
+    /// まだ撮っていないか、古くなった写し。残っていれば、続けて描くと新しくなる
+    pub reflections_waiting: u32,
+    /// 写しに使っている GPU メモリ (バイト)
+    pub reflection_bytes: u64,
 }
 
 pub struct Renderer {
@@ -148,6 +156,8 @@ pub struct Renderer {
     world: Option<world::World>,
     /// 形状に使ってよい GPU メモリ (バイト)
     pub budget: u64,
+    /// 1 枚ごとに撮り直してよい写しの数。静止画では全部。画面では、手が止まらないよう減らす
+    pub reflections_per_frame: usize,
     pub stats: Stats,
 }
 
@@ -312,6 +322,7 @@ impl Renderer {
             frame: 0,
             world: None,
             budget: GEOMETRY_BUDGET,
+            reflections_per_frame: usize::MAX,
             stats: Stats::default(),
         }
     }

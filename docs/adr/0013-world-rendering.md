@@ -1,6 +1,6 @@
 # ADR 0013: 世界の光は `kai-geom` が 1 回だけ計算し、界と Cycles の両方に渡す
 
-- 状態: 採用 (2026-12-28)
+- 状態: 採用 (2026-12-28)。反射の決定 (2 の後半) に、[ADR 0022](0022-near-reflections.md) が近くの映り込みを足した
 - 調べたこと: [研究記録: 光・材質・空](../research/light-and-material.md)。約束は [契約 §11](../contracts/CONTRACTS.md)
 
 ## 決定

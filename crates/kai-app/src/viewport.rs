@@ -35,8 +35,11 @@ pub struct Viewport {
 impl Viewport {
     pub fn new(rs: &egui_wgpu::RenderState) -> Self {
         let i = rs.adapter.get_info();
+        let mut renderer = Renderer::new(rs.device.clone(), rs.queue.clone());
+        // 映り込みの撮り直しで、操作の手が止まらないようにする
+        renderer.reflections_per_frame = 1;
         Self {
-            renderer: Renderer::new(rs.device.clone(), rs.queue.clone()),
+            renderer,
             texture: None,
             gpu: format!("{} / {:?}", i.name, i.backend),
             camera: Camera::default(),
