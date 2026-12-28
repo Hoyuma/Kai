@@ -761,6 +761,16 @@ impl Kai {
         store.load_world(&store.load()?.project, id)
     }
 
+    // 復旧時の generation は編集の競合を避けるための値。撮影する内容の世代としては使えない。
+    fn shot_world(store: &Store, id: &str) -> Result<(WorldRef, WorldState)> {
+        let snap = store.load()?;
+        let (at, state, warnings) = store.load_world(&snap.project, id)?;
+        if !snap.warnings.is_empty() || !warnings.is_empty() {
+            return Err(KaiError::corrupt("復旧した版です。作品と世界の内容を確認し、保存し直してから撮影してください"));
+        }
+        Ok((at, state))
+    }
+
     /// 操作の列をまとめて適用する。1 つでも失敗すれば、何も変わらない。
     pub fn edit_world(&self, store: &Store, edit: &Edit, id: &str, ops: &[WorldOp]) -> Result<Edited> {
         if ops.is_empty() || ops.len() > MAX_OPS {
@@ -1222,6 +1232,17 @@ impl Kai {
 
     /// 描くものを集める。画面・静止画・Cycles のすべてが、ここから始まる (INV-009)。
     pub fn frame(&self, store: &Store, s: &WorldState, time: Option<f32>) -> Result<Frame> {
+        self.collect_frame(store, s, time, false)
+    }
+
+    fn collect_frame(&self, store: &Store, s: &WorldState, time: Option<f32>, strict: bool) -> Result<Frame> {
+        let load = |rev: &str, asset: Option<&str>| {
+            let r = store.revision(rev)?;
+            if strict && (r.id != rev || Some(r.asset_id.as_str()) != asset) {
+                return Err(KaiError::corrupt("撮影する配置のモデルと版が一致しません"));
+            }
+            Ok((self.model(store, &r)?, self.far(&r)?))
+        };
         let land = self.land(store, s)?;
         let mut batches: Vec<Batch> = Vec::new();
         let mut warnings = Vec::new();
@@ -1238,6 +1259,9 @@ impl Kai {
         }
         let (places, shown) = (world_matrices(&s.nodes, time), visible_nodes(&s.nodes));
         for n in s.nodes.iter().filter(|n| shown.contains(n.id.as_str())) {
+            if strict && n.asset.is_some() != n.revision.is_some() {
+                return Err(KaiError::corrupt("撮影する配置のモデルまたは版がありません"));
+            }
             let Some(rev) = &n.revision else { continue };
             let world = places[n.id.as_str()];
             if let Some(b) = batches.iter_mut().find(|b| b.key == *rev && b.materials == n.materials) {
@@ -1245,7 +1269,7 @@ impl Kai {
                 b.owners.push(n.id.clone());
                 continue;
             }
-            match store.revision(rev).and_then(|r| Ok((self.model(store, &r)?, self.far(&r)?))) {
+            match load(rev, n.asset.as_deref()) {
                 Ok((model, far)) => batches.push(Batch {
                     key: rev.clone(),
                     name: n.name.clone(),
@@ -1255,6 +1279,7 @@ impl Kai {
                     materials: n.materials.clone(),
                     far,
                 }),
+                Err(e) if strict => return Err(e),
                 Err(e) => warnings.push(format!("「{}」を表示できません: {}", n.name, e.message)),
             }
         }
@@ -1264,7 +1289,7 @@ impl Kai {
                 warnings.push(format!("散布「{}」: 条件に合う場所がありません", i.name));
                 continue;
             }
-            match store.revision(&i.revision_id).and_then(|r| Ok((self.model(store, &r)?, self.far(&r)?))) {
+            match load(&i.revision_id, Some(&i.asset_id)) {
                 Ok((model, far)) => batches.push(Batch {
                     key: i.revision_id.clone(),
                     name: i.name.clone(),
@@ -1274,6 +1299,7 @@ impl Kai {
                     materials: vec![],
                     far,
                 }),
+                Err(e) if strict => return Err(e),
                 Err(e) => warnings.push(format!("散布「{}」を表示できません: {}", i.name, e.message)),
             }
         }
@@ -1378,7 +1404,7 @@ impl Kai {
         if p.time.is_some_and(|t| !(0.0..=86_400.0).contains(&t)) {
             return Err(KaiError::invalid("時刻が不正です"));
         }
-        let (at, s, _) = self.world(store, &p.world_id)?;
+        let (at, s) = Self::shot_world(store, &p.world_id)?;
         if p.base_generation.is_some_and(|g| g != at.generation) {
             return Err(KaiError::conflict("撮影前に世界が変わりました。構図を確認し直してください"));
         }
@@ -1416,6 +1442,7 @@ impl Kai {
         cameras: &[ExportCamera],
         mut name: impl FnMut(&Batch, usize) -> String,
     ) -> Result<(Vec<u8>, Vec<String>)> {
+        check_glb_budget(&frame.batches, glb::MAX_BYTES)?;
         let models: Vec<Arc<Model>> = frame.batches.iter().map(|b| resolved(&b.model, &b.materials)).collect();
         let mut nodes = Vec::new();
         for (b, m) in frame.batches.iter().zip(&models) {
@@ -1536,7 +1563,7 @@ impl Kai {
         if let Some(job) = opt.request_id.as_deref().map(|id| self.replayed_render(store, id, &p)).transpose()?.flatten() {
             return Ok(job);
         }
-        let (r, s, _) = self.world(store, &p.world_id)?;
+        let (r, s) = Self::shot_world(store, &p.world_id)?;
         check_world_base(p.base_generation, r.generation)?;
         let camera = s.camera(p.camera_id.as_deref())?;
         p.check_lens(camera, store.root(), 0)?;
@@ -1590,8 +1617,14 @@ impl Kai {
         let s = store.world_version(&p.world_id, p.head.as_ref().ok_or_else(|| KaiError::corrupt("描く版の記録がありません"))?)?;
         let camera = s.camera(p.camera_id.as_deref())?;
         p.check_lens(camera, dir, 0)?;
+        let mut frame = if p.lens.is_some() {
+            // 完成画は表示キャッシュを使わない。待機中に壊れた原本も再試行ごとに照合する。
+            Kai::new(self.workspace.clone(), self.origin).collect_frame(store, &s, p.time, true)?
+        } else {
+            self.frame(store, &s, p.time)?
+        };
         // Cycles の霞は体積の計算になり、同じ条件にできないので、両方で切る
-        let mut frame = Frame { haze: None, ..self.frame(store, &s, p.time)? };
+        frame.haze = None;
         // 遠くの木も、Cycles に渡すのと同じ元の形で描いて比べる
         frame.batches.iter_mut().for_each(|b| b.far = None);
         let view = camera.view(p.time, s.environment.exposure_ev);
@@ -1787,6 +1820,39 @@ fn upsert<T>(
     }
 }
 
+/// resolved と glb::write_with で実際に別々の配列を持つ分だけ、複製に入る前に数える。
+fn check_glb_budget(batches: &[Batch], mut remaining: usize) -> Result<()> {
+    use std::collections::HashSet;
+    use std::mem::size_of_val;
+    let mut models = HashSet::new();
+    let mut images = HashSet::new();
+    let mut charge = |bytes| {
+        remaining = remaining.checked_sub(bytes).ok_or_else(|| {
+            KaiError::new("limit_exceeded", "GLB の形状と画像が 512 MiB を超えます。世界を分けるか材質を共有してください")
+        })?;
+        Ok::<_, KaiError>(())
+    };
+    for b in batches {
+        if b.materials.is_empty() && !models.insert(Arc::as_ptr(&b.model)) {
+            continue;
+        }
+        for part in &b.model.parts {
+            let m = &part.mesh;
+            charge(size_of_val(m.positions.as_slice()))?;
+            charge(size_of_val(m.normals.as_slice()))?;
+            charge(size_of_val(m.uvs.as_slice()))?;
+            charge(size_of_val(m.uvs1.as_slice()))?;
+            charge(size_of_val(m.indices.as_slice()))?;
+            for t in part.textures.all().into_iter().flatten() {
+                if images.insert(Arc::as_ptr(&t.image)) {
+                    charge(t.image.encoded.as_ref().map_or(t.image.rgba.len(), |(_, bytes)| bytes.len()))?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// 材質の差し替えを反映したモデル。差し替えが無ければ同じものを返す。
 fn resolved(m: &Arc<Model>, materials: &[Material]) -> Arc<Model> {
     if materials.is_empty() {
@@ -1833,5 +1899,32 @@ impl Frame {
             })
         })
         .fold(None, |a, b| Some(Bounds::union(a, b)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kai_geom::{Image, Primitive, Texture};
+
+    #[test]
+    fn glb_budget_counts_material_copies_but_shares_meshes_and_images() {
+        let mut parts = Primitive::Plane { size: [1.; 2] }.parts(&Material::default()).unwrap();
+        parts[0].textures.base_color = Some(Texture::new(Arc::new(Image::new(1, 1, vec![255; 4]))));
+        let shared = Batch {
+            key: "plane".into(),
+            name: "壁".into(),
+            model: Arc::new(Model { parts, warnings: vec![] }),
+            worlds: vec![Mat4::IDENTITY; 10],
+            owners: vec![String::new(); 10],
+            materials: vec![],
+            far: None,
+        };
+        let mesh = 4 * (12 + 12 + 8) + 6 * 4;
+        let mut batches = [shared.clone(), shared];
+        check_glb_budget(&batches, mesh + 4).unwrap();
+        batches[0].materials.push(Material::default());
+        assert_eq!(check_glb_budget(&batches, mesh * 2 + 3).unwrap_err().code, "limit_exceeded");
+        check_glb_budget(&batches, mesh * 2 + 4).unwrap();
     }
 }

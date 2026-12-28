@@ -671,6 +671,65 @@ fn still_quality_preserves_camera_time_and_refuses_stale_world() {
     assert_eq!(seen.0.lock().unwrap().len(), 4);
 }
 
+// Integrity: INV-024
+#[test]
+fn new_shots_reject_recovered_worlds_in_both_renderers() {
+    let b = bench();
+    let seen = Arc::new(Recorder::default());
+    let kai = b.kai.clone().with_renderer(seen.clone());
+    let w = new_world(&kai);
+    edit(&kai, &w, 1, json!([{"op":"set_camera","name":"元のカメラ","location":[1,3,8]}])).unwrap();
+    edit(&kai, &w, 2, json!([{"op":"rename","name":"最新版"}])).unwrap();
+    let (at, _, _) = kai.world(&b.store, &w).unwrap();
+    std::fs::write(b.store.root().join(format!("worlds/{w}/{:06}.json", at.head.seq)), b"{}").unwrap();
+    let opened = look(&kai, &w);
+    assert_eq!(opened["generation"], 3);
+    assert_eq!(opened["name"], "峠");
+    let mut p = json!({"project":"試作","world_id":w,"base_generation":3});
+    assert_eq!(call(&kai, "world_capture", p.clone()).unwrap_err().code, "corrupt");
+    p["lens"] = json!({"focus_distance_m":3, "f_stop":2});
+    assert_eq!(call(&kai, "world_render", p).unwrap_err().code, "corrupt");
+    assert!(seen.0.lock().unwrap().is_empty());
+    assert!(b.store.jobs().unwrap().is_empty());
+}
+
+// Integrity: INV-008
+#[test]
+fn cine_frame_rechecks_cached_geometry_before_publishing() {
+    let b = bench();
+    let w = new_world(&b.kai);
+    let wall = cube(&b.kai, "壁");
+    let stone = call(
+        &b.kai,
+        "mesh_detail",
+        json!({"project":"試作","name":"石","revision_id":wall["revision_id"],
+        "rule":{"kind":"stone","spacing_m":0.4}}),
+    )
+    .unwrap();
+    edit(
+        &b.kai,
+        &w,
+        1,
+        json!([{"op":"place","asset_id":wall["asset_id"]},{"op":"place","asset_id":stone["asset_id"]},
+        {"op":"set_camera","name":"望遠","location":[0,1,6]}]),
+    )
+    .unwrap();
+    let (_, state, _) = b.kai.world(&b.store, &w).unwrap();
+    assert_eq!(b.kai.frame(&b.store, &state, None).unwrap().instances, 2);
+    let rev = b.store.revision(stone["revision_id"].as_str().unwrap()).unwrap();
+    let file = b.store.revision_file(&rev, kai_core::model::FileRole::Display).unwrap();
+    std::fs::write(file, b"broken").unwrap();
+    let p = serde_json::from_value(json!({"world_id":w,"base_generation":2,"width":128,"height":64,
+        "lens":{"focus_distance_m":6,"f_stop":2}}))
+    .unwrap();
+    let j = b.kai.render_world(&b.store, p, JobOptions::default()).unwrap();
+    let done = b.kai.wait_job(&b.store, &j.id, Duration::from_secs(20)).unwrap();
+    assert_eq!(done.status, kai_core::job::JobStatus::Failed);
+    assert_eq!(done.error.unwrap().code, "corrupt");
+    assert!(done.result.is_none());
+    assert!(std::fs::read_dir(b.store.root().join("exports")).unwrap().next().is_none());
+}
+
 // Integrity: INV-003, INV-004
 #[test]
 fn cine_frame_pins_the_world_and_replays_only_the_same_shot() {

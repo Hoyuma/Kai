@@ -452,10 +452,15 @@ pub fn write_with(nodes: &[ExportNode], cameras: &[ExportCamera]) -> Result<Vec<
     }
     let mut text = serde_json::to_vec(&doc).expect("json");
     text.resize(text.len().next_multiple_of(4), b' ');
-    let total = 12 + 8 + text.len() + 8 + bin.len();
-    let mut out = Vec::with_capacity(total);
+    let total = text
+        .len()
+        .checked_add(bin.len())
+        .and_then(|n| n.checked_add(28))
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(|| limit("GLB の全体の長さを 32 ビットで表せません。分けて書き出してください"))?;
+    let mut out = Vec::with_capacity(total as usize);
     out.extend(b"glTF");
-    for v in [2u32, total as u32, text.len() as u32, 0x4E4F_534A] {
+    for v in [2u32, total, text.len() as u32, 0x4E4F_534A] {
         out.extend(v.to_le_bytes());
     }
     out.extend(text);
