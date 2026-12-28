@@ -1,6 +1,7 @@
 use crate::{Camera, Item, Renderer, Scene, WorldScene};
 use kai_core::geom::{Bounds, measure::model_bounds};
-use kai_core::world::{WorldImage, WorldRequest};
+use kai_core::window::{Panorama, PanoramaRequest, faces};
+use kai_core::world::{Quality, View, WorldImage, WorldRequest};
 use kai_core::{KaiError, PreviewRenderer, PreviewRequest, Result};
 use std::sync::Mutex;
 
@@ -252,6 +253,16 @@ fn png(width: u32, height: u32, px: Vec<u8>) -> Result<Vec<u8>> {
     Ok(out.into_inner())
 }
 
+/// 縁を `cut` 画素ずつ落として JPEG にする。
+fn jpeg(width: u32, height: u32, px: Vec<u8>, cut: u32) -> Result<Vec<u8>> {
+    let img = image::RgbaImage::from_raw(width, height, px).ok_or_else(|| gpu_error("画像の大きさが合いません"))?;
+    let img = image::imageops::crop_imm(&img, cut, cut, width - 2 * cut, height - 2 * cut).to_image();
+    let mut out = Vec::new();
+    let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 86);
+    image::DynamicImage::ImageRgba8(img).to_rgb8().write_with_encoder(encoder).map_err(gpu_error)?;
+    Ok(out)
+}
+
 impl PreviewRenderer for Headless {
     fn shader(&self) -> &'static str {
         include_str!("shader.wgsl")
@@ -259,6 +270,33 @@ impl PreviewRenderer for Headless {
 
     fn render(&self, req: &PreviewRequest) -> Result<Vec<u8>> {
         png(req.width, req.height, self.pixels(req)?)
+    }
+
+    fn panorama(&self, req: &PanoramaRequest) -> Result<Vec<Panorama>> {
+        self.adapter()?;
+        let g = self.0.lock().unwrap();
+        let (device, queue, _) = g.as_ref().expect("set");
+        // 形とテクスチャを送るのは 1 度だけにする
+        let mut r = Renderer::new(device.clone(), queue.clone());
+        let mut draw = |view: View, size: [u32; 2], cut: u32| {
+            r.resize(size);
+            match r.render_world(&WorldScene { frame: req.frame, view, quality: Quality::High }).into_iter().next() {
+                Some(p) => Err(KaiError::new("limit_exceeded", p)),
+                None => jpeg(size[0], size[1], read(device, queue, r.output_texture(), size, 4)?, cut),
+            }
+        };
+        // 画面の中だけで決まる陰が、面の境目でずれないよう、外側も描いてから切り落とす
+        let cut = req.size / 16;
+        let wide = req.size + 2 * cut;
+        let yfov = 2.0 * (wide as f32 / req.size as f32).atan();
+        req.views
+            .iter()
+            .map(|v| {
+                let flat = draw(*v, [1280, 960], 0)?;
+                let faces = faces(v.pose).into_iter().map(|pose| draw(View { pose, yfov, ..*v }, [wide, wide], cut));
+                Ok(Panorama { flat, faces: faces.collect::<Result<_>>()? })
+            })
+            .collect()
     }
 
     fn render_world(&self, req: &WorldRequest) -> Result<WorldImage> {

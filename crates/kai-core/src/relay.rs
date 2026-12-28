@@ -7,6 +7,7 @@ use crate::model::Revision;
 use crate::review;
 use crate::service::{PreviewItem, PreviewRequest, find_asset, pitch, yaw};
 use crate::store::{Store, sha256};
+use crate::window::{self, PanoramaRequest};
 use crate::{Kai, KaiError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -88,7 +89,7 @@ fn remote(status: u16, body: &[u8]) -> Result<Value> {
     })
 }
 
-struct Peer<'a> {
+pub(crate) struct Peer<'a> {
     link: &'a dyn Link,
     config: Config,
 }
@@ -102,7 +103,7 @@ impl Peer<'_> {
     fn json(&self, method: &'static str, path: &str, v: &Value) -> Result<Value> {
         self.call(method, path, "application/json", v.to_string().as_bytes())
     }
-    fn get(&self, path: &str) -> Result<Value> {
+    pub(crate) fn get(&self, path: &str) -> Result<Value> {
         self.call("GET", path, "", &[])
     }
     fn delete(&self, path: &str) -> Result<Value> {
@@ -249,6 +250,47 @@ impl Kai {
         )
     }
 
+    /// 世界を全周の画像にして、窓に出す。人が画面で見ていた世代だけを送れる (INV-018)。
+    pub fn send_world(&self, store: &Store, world_id: &str, seen: u64, request_id: Option<&str>) -> Result<Value> {
+        self.only_ui()?;
+        let p = self.peer()?;
+        let r = self.renderer.as_ref().ok_or_else(|| KaiError::new("unsupported", "この起動方法では、世界を描けません"))?;
+        let (at, s, _) = self.world(store, world_id)?;
+        if at.generation != seen {
+            return Err(KaiError::conflict("見ていた後に、この世界が変わりました。画面で確かめてから、もう一度出してください"));
+        }
+        // 使用中のカメラを、最初に立つ場所にする
+        let mut cameras: Vec<_> = s.cameras.iter().collect();
+        cameras.sort_by_key(|c| s.active_camera.as_ref() != Some(&c.id));
+        if cameras.is_empty() {
+            return Err(KaiError::invalid("立つ場所がありません。先に「撮影」で、撮影用カメラを置いてください"));
+        }
+        let left_out = cameras.len().saturating_sub(window::MAX_PLACES);
+        cameras.truncate(window::MAX_PLACES);
+        window::accepted(&p)?;
+
+        let frame = self.frame(store, &s, None)?;
+        // 欠けた世界を、完成したものとして届けない
+        if let Some(w) = frame.warnings.iter().find(|w| w.contains("を表示できません")) {
+            return Err(KaiError::new("incomplete", format!("描けないものがあるので、送りませんでした: {w}")));
+        }
+        let places: Vec<_> = cameras.iter().map(|c| (c.name.clone(), c.view(None, s.environment.exposure_ev))).collect();
+        let project = store.load()?.project;
+        let (page, flat) =
+            window::html(&project.name, &s.name, &places, |views, size| r.panorama(&PanoramaRequest { frame: &frame, views, size }))?;
+        let cover = if flat.len() <= CHUNK { flat } else { vec![] };
+
+        let item = shelf_item(&project.id, world_id);
+        let id = format!("shf_{}", &sha256(json!([item, request_id, p.config.key, at.generation]).to_string().as_bytes())[..32]);
+        let names: Vec<&String> = places.iter().map(|p| &p.0).collect();
+        let about = json!({"digest": sha256(page.as_bytes()), "size": page.len(), "cover": cover.len(), "seq": at.generation, "item": item,
+            "about": {"kind": "world", "project": project.name, "model": s.name, "places": names}});
+        upload(&p, &format!("shelf/{id}"), &about, &page, &cover, || Ok(()))?;
+        Ok(
+            json!({"shelf_id": id, "url": format!("{}/s/{id}", p.config.url), "title": s.name, "bytes": page.len(), "places": names, "left_out": left_out}),
+        )
+    }
+
     /// 棚の表紙。大きすぎるものは付けない。
     fn cover(&self, store: &Store, rev: &Revision) -> Result<Vec<u8>> {
         let r = self.renderer.as_ref().ok_or_else(|| KaiError::new("unsupported", "この起動方法では、表紙を描けません"))?;
@@ -309,7 +351,7 @@ impl Kai {
         let shelf: Option<Vec<Value>> = s["shelf"].as_array().map(|v| {
             v.iter()
                 .map(|x| {
-                    json!({"shelf_id": x["id"], "item": x["item"], "about": x["about"], "group": x["group"], "bytes": x["size"], "sent_at": at(&x["created"]),
+                    json!({"shelf_id": x["id"], "item": x["item"], "about": x["about"], "seq": x["seq"], "group": x["group"], "bytes": x["size"], "sent_at": at(&x["created"]),
                         "url": x["id"].as_str().map(|id| format!("{}/s/{id}", p.config.url))})
                 })
                 .collect()

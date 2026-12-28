@@ -42,8 +42,9 @@ textarea{width:100%;min-height:96px;font-size:16px;background:#1b1e21;border:1px
 .pass{color:var(--good)}.fail{color:var(--bad)}.unverified,.warn{color:var(--warn)}
 .note{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line)}
 .note div{flex:1;white-space:pre-wrap;overflow-wrap:anywhere}
-.note button{border:0;background:none;color:var(--bad);min-height:32px}
+.note button{border:0;background:none;color:var(--bad);min-height:44px;min-width:44px}
 [hidden]{display:none!important}
+@media (orientation:landscape) and (max-height:520px){#app{display:grid;grid-template:auto minmax(0,1fr)/minmax(0,1fr) minmax(240px,34%)}header{grid-column:1/-1;padding-left:max(env(safe-area-inset-left),16px);padding-right:max(env(safe-area-inset-right),16px)}footer{align-content:start;overflow-y:auto;border-top:0;border-left:1px solid var(--line);padding-right:max(env(safe-area-inset-right),14px)}#app footer{grid-template-columns:minmax(0,1fr)}.sheet{max-height:92dvh;padding-left:max(env(safe-area-inset-left),16px);padding-right:max(env(safe-area-inset-right),16px)}}
 @media (min-width:900px){footer{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.4fr)}}
 </style>
 </head>
