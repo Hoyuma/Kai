@@ -70,6 +70,10 @@ fn bad(m: impl Into<String>) -> GeomError {
     GeomError::new("invalid_argument", m)
 }
 
+fn too_many() -> GeomError {
+    GeomError::new("limit_exceeded", format!("曲面の三角形は、1 つの部品で {MAX_TRIANGLES} 枚までです。steps を減らしてください"))
+}
+
 /// 折り返した後の輪と、折れ目の強さ (断面ごと・点ごと)。
 struct Rings {
     points: Vec<Vec<DVec3>>,
@@ -82,10 +86,25 @@ struct Rings {
 impl Loft {
     /// 作る前に分かる三角形の数の上限。
     pub fn triangle_limit(&self) -> usize {
-        let around = self.sections.first().map_or(0, Vec::len) * if self.mirror.is_some() { 2 } else { 1 };
+        let flat = |s: &&Vec<[f32; 3]>| s.iter().all(|p| *p == s[0]);
+        let mut around = self.sections.first().map_or(0, Vec::len);
+        if let Some(axis) = self.mirror {
+            // 折り返す面の上の点は二重にならない
+            let on = self
+                .sections
+                .iter()
+                .find(|s| !flat(s))
+                .map_or(0, |s| [s.first(), s.last()].iter().flatten().filter(|p| p[axis as usize] == 0.0).count());
+            around = around.saturating_mul(2).saturating_sub(on);
+        }
         let [a, b] = self.steps.map(|v| v as usize);
-        let (rows, n) = (self.sections.len().saturating_mul(a), around.saturating_mul(b));
-        let one = rows.saturating_mul(n).saturating_mul(2).saturating_add(n * 2);
+        let spans = if self.closed { self.sections.len() } else { self.sections.len().saturating_sub(1) };
+        let n = around.saturating_mul(b);
+        // 帯は 1 周で 2n 枚、端のふたは n 枚まで。1 点に閉じる端は、ふたが無く、隣の帯も半分になる
+        let ends =
+            if self.closed { 0 } else { [self.sections.first(), self.sections.last()].iter().flatten().filter(|s| !flat(s)).count() };
+        let bands = spans.saturating_mul(a).saturating_mul(2);
+        let one = (if self.closed { bands } else { bands.saturating_add(ends).saturating_sub(2 - ends) }).saturating_mul(n);
         one.saturating_mul(self.repeat.as_ref().map_or(1, |r| r.count as usize))
     }
 
@@ -93,6 +112,10 @@ impl Loft {
         let (m, n) = (self.sections.len(), self.sections.first().map_or(0, Vec::len));
         if !(2..=128).contains(&m) || (self.closed && m < 3) {
             return Err(bad("断面は 2〜128 個 (closed では 3 個以上) で指定してください"));
+        }
+        // 折り返しは両端の点を見るので、その前に確かめる
+        if n < 2 {
+            return Err(bad("断面の点は 2 個以上 (折り返した後で 3 個以上) で指定してください"));
         }
         if let Some(i) = self.sections.iter().position(|s| s.len() != n) {
             return Err(bad(format!("断面 {i} の点の数が、断面 0 ({n} 点) と違います")));
@@ -151,6 +174,9 @@ impl Loft {
         if solid().any(|s| s[1..n.max(2) - 1].iter().any(|p| p[k] == 0.0)) {
             return Err(bad("mirror で折り返す面の上に置けるのは、断面の最初と最後の点だけです"));
         }
+        if points.iter().zip(apex).any(|(s, a)| *a && s[0][k] != 0.0) {
+            return Err(bad("mirror では、1 点に閉じる端を、折り返す面の上に置いてください"));
+        }
         let mut on = [false; 2];
         for (i, at) in [(0, 0), (1, n - 1)] {
             on[i] = solid().any(|s| s[at][k] == 0.0);
@@ -171,11 +197,9 @@ impl Loft {
 
     /// 面を作り、閉じていて、折り返しも自己交差も無いことを確かめる。
     pub fn build(&self) -> Result<Mesh, GeomError> {
-        if self.triangle_limit() > MAX_TRIANGLES + MAX_TRIANGLES / 8 {
-            return Err(GeomError::new(
-                "limit_exceeded",
-                format!("曲面の三角形は、1 つの部品で {MAX_TRIANGLES} 枚までです。steps を減らしてください"),
-            ));
+        // ふたの張り方で数枚だけ減ることがあるので、その分は通して、できた数で確かめる
+        if self.triangle_limit() > MAX_TRIANGLES + 4 * 64 {
+            return Err(too_many());
         }
         let r = self.rings()?;
         let [along, around] = self.steps.map(|v| v as usize);
@@ -237,6 +261,9 @@ impl Loft {
                     tri.extend(cap.into_iter().map(|[x, y, z]| if reverse { [x, z, y] } else { [x, y, z] }));
                 }
             }
+        }
+        if tri.len() * self.repeat.as_ref().map_or(1, |r| r.count as usize) > MAX_TRIANGLES {
+            return Err(too_many());
         }
         // 点の回る順によらず、外向きにそろえる
         let volume: f64 = tri.iter().map(|t| t.map(|i| at(&pos, i))).map(|[a, b, c]| a.dot(b.cross(c))).sum();
@@ -438,7 +465,10 @@ fn crossing(p: &[DVec3], tri: &[[u32; 3]]) -> Option<(usize, usize)> {
                 continue;
             }
             for &j in &order[node.range.0..node.range.1] {
-                if j > i && overlap(&boxes[i], &boxes[j]) && (pierce(p, &tri[i], &tri[j]) || pierce(p, &tri[j], &tri[i])) {
+                if j > i
+                    && overlap(&boxes[i], &boxes[j])
+                    && (pierce(p, &tri[i], &tri[j]) || pierce(p, &tri[j], &tri[i]) || flat_overlap(of(i), of(j)))
+                {
                     return Some((i, j));
                 }
             }
@@ -461,5 +491,27 @@ fn pierce(p: &[DVec3], a: &[u32; 3], b: &[u32; 3]) -> bool {
         }
         let v = [side(s, e, x, y), side(s, e, y, z), side(s, e, z, x)];
         v.iter().all(|v| *v >= 0.0) || v.iter().all(|v| *v <= 0.0)
+    })
+}
+
+/// 同じ平面にある 2 つの三角形が、面積を持って重なっているか。辺や点で触れるだけなら重なりとしない。
+fn flat_overlap(a: [DVec3; 3], b: [DVec3; 3]) -> bool {
+    let cross = |t: [DVec3; 3]| (t[1] - t[0]).cross(t[2] - t[0]);
+    // 大きい方の面で測る。小さい面の向きは、f32 の丸めで傾きやすい
+    let (a, b) = if cross(a).length_squared() < cross(b).length_squared() { (b, a) } else { (a, b) };
+    let normal = cross(a).normalize_or_zero();
+    // 点の位置は f32 に丸めてある
+    let error = a.iter().chain(&b).map(|p| p.abs().max_element()).fold(0.0, f64::max) * 4.0e-7;
+    if b.iter().any(|p| (*p - a[0]).dot(normal).abs() > error) {
+        return false;
+    }
+    // 間を分ける直線が、どの辺の向きにも無ければ重なっている
+    [a, b].iter().all(|t| {
+        (0..3).all(|i| {
+            let axis = (t[(i + 1) % 3] - t[i]).cross(normal).normalize_or_zero();
+            let span = |t: &[DVec3; 3]| t.iter().map(|p| p.dot(axis)).fold((f64::MAX, f64::MIN), |(l, h), v| (l.min(v), h.max(v)));
+            let ((l0, h0), (l1, h1)) = (span(&a), span(&b));
+            h0.min(h1) - l0.max(l1) > error * 4.0
+        })
     })
 }

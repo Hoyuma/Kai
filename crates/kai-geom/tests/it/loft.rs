@@ -123,6 +123,31 @@ fn a_curved_band_and_a_flat_top_are_capped_without_slivers() {
     assert_eq!(seen(&l).degenerate_triangles, 0);
 }
 
+/// 始める前に数えた三角形が、できた数と合う。多く数えると、作れる形まで断ってしまう。
+#[test]
+fn triangles_are_counted_exactly_before_building() {
+    let half = |x: f32, on: f32| vec![[x, 1.0, on], [x, 0.5, 1.0], [x, -0.5, 1.0], [x, -1.0, on]];
+    let mut open = bare(vec![ring(1.0, 0.2, 128, 1.0), ring(2.0, 0.2, 128, 1.0)]);
+    open.steps = [16, 16];
+    open.repeat = Some(Repeat { axis: Axis::X, count: 2 });
+    let mut torus = bare(
+        (0..5)
+            .map(|i| i as f32 / 5.0 * TAU)
+            .map(|a| ring(0.0, 0.2, 8, 1.0).iter().map(|p| [(1.0 + p[0]) * a.cos(), p[1], (1.0 + p[0]) * a.sin()]).collect())
+            .collect(),
+    );
+    torus.closed = true;
+    let mirrored = |on: f32| Loft { mirror: Some(Axis::Z), ..bare(vec![half(0.0, on), half(1.0, on)]) };
+    let mut tip = bare(vec![vec![[0.0; 3]; 8], ring(1.0, 0.5, 8, 1.0)]);
+    tip.steps = [1, 1];
+    let mut both = bare(vec![vec![[0.0; 3]; 8], ring(1.0, 0.5, 8, 1.0), vec![[0.0, 0.0, 2.0]; 8]]);
+    both.steps = [3, 2];
+    for (i, l) in [open, torus, mirrored(0.0), mirrored(0.2), tip, both].iter().enumerate() {
+        let made = l.build().unwrap().indices.len() / 3;
+        assert_eq!(l.triangle_limit(), made, "{i}");
+    }
+}
+
 // Integrity: INV-008
 #[test]
 fn shapes_that_cannot_be_solid_are_refused_with_a_reason() {
@@ -162,6 +187,38 @@ fn shapes_that_cannot_be_solid_are_refused_with_a_reason() {
         let got = with(change);
         assert!(!got.is_empty() && got.contains(want), "{i}: {got}");
     }
+    // 点の無い断面・1 点だけの断面は、折り返す前に断る
+    for section in [json!([]), json!([[0, 1, 0]])] {
+        for mirror in [json!("x"), Value::Null] {
+            let e = loft(json!({"sections": [section, section], "mirror": mirror})).build().unwrap_err();
+            assert!(e.code == "invalid_argument" && e.message.contains("2 個以上"), "{section} {mirror}: {e}");
+        }
+    }
+    // 上限を 1 割だけ超える形も断る
+    let mut l = bare((0..110).map(|i| ring(i as f32, 1.0, 100, 1.0)).collect());
+    l.steps = [10, 1];
+    assert!(l.triangle_limit() > kai_geom::loft::MAX_TRIANGLES);
+    assert_eq!(l.build().err().map(|e| e.code), Some("limit_exceeded"));
+    // 繰り返した後の合計で数える。1 つ分なら作れる
+    let mut l = bare((0..11).map(|i| ring(i as f32 * 0.1, 1.0, 100, 1.0).iter().map(|p| [p[0], p[1] + 5.0, p[2]]).collect()).collect());
+    l.steps = [10, 1];
+    assert!(l.build().is_ok());
+    l.repeat = Some(Repeat { axis: Axis::Z, count: 10 });
+    assert_eq!(l.build().err().map(|e| e.code), Some("limit_exceeded"));
+    // 同じ平面で重なる面: 両端のふたが同じ場所にある形と、ずれて重なる形
+    for last in [1.0, 0.7] {
+        let mut l = bare([(0.0, 1.0), (1.0, 2.0), (1.0, 1.5), (0.0, last)].map(|(z, r)| square(z, r)).to_vec());
+        l.creases = sharp(4);
+        l.steps = [1, 1];
+        let e = l.build().unwrap_err();
+        assert!(e.code == "invalid_argument" && e.message.contains("交わっています"), "{last}: {e}");
+    }
+    // 折り返す面から外れた 1 点には、左右対称に閉じられない
+    let tip =
+        |x: f32| loft(json!({"sections": [vec![[x, -1.0, 0.0]; 3], [[0, 0, 1], [1, 0, 0], [0, 0, -1]]], "mirror": "x", "steps": [1, 1]}));
+    let e = tip(0.5).build().unwrap_err();
+    assert!(e.code == "invalid_argument" && e.message.contains("折り返す面の上"), "{e}");
+    assert!(tip(0.0).build().is_ok());
     // 知らない項目は受け取らない
     assert!(serde_json::from_value::<Loft>(json!({"sections": [], "formula": "sin(x)"})).is_err());
 }
