@@ -8,7 +8,7 @@ use glam::{Mat4, Vec3};
 use kai_core::geom::terrain::{Relief, Road, Surface, Terrain};
 use kai_core::geom::{Bounds, Keyframe, Primitive, Transform, pick, scatter::Rules};
 use kai_core::model::{Node, Recipe, WorldRef};
-use kai_core::service::{About, JobOptions, visible, world_matrix};
+use kai_core::service::{About, JobOptions, world_matrices};
 use kai_core::world::*;
 use kai_core::{Edit, Kai, KaiError, Result, Store};
 use kai_render::{Camera, WorldScene};
@@ -91,8 +91,7 @@ impl Studio {
                 n.transform = *t;
                 n.keyframes.clear();
             }
-            let at: HashMap<String, Mat4> =
-                nodes.iter().filter(|n| visible(&nodes, n)).map(|n| (n.id.clone(), world_matrix(&nodes, &n.id, time))).collect();
+            let at: HashMap<String, Mat4> = world_matrices(&nodes, time).into_iter().map(|(id, m)| (id.to_string(), m)).collect();
             f.preview_move(&at);
         }
         Some(f)

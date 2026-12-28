@@ -2,7 +2,7 @@
 
 use crate::job::{Job, Owner};
 use crate::model::*;
-use crate::service::{Created, Incoming, JobOptions, Kai, RENDER_TIMEOUT, from_params, visible, world_matrix};
+use crate::service::{Created, Incoming, JobOptions, Kai, RENDER_TIMEOUT, from_params, visible_nodes, world_matrices, world_matrix};
 use crate::store::{Edit, Store, new_id, sha256};
 use crate::{KaiError, Result, blender};
 use glam::{Mat4, Quat, Vec3};
@@ -956,7 +956,22 @@ impl Kai {
                         reframe(n, at.matrix())?;
                     }
                 }
-                s.roads.retain(|n| n.id != id);
+                if let Some(i) = s.roads.iter().position(|r| r.id == id) {
+                    // 散布は道路を番号で指すので、消した分だけ詰める
+                    for x in &mut s.scatters {
+                        match &mut x.rules.along_road {
+                            Some(a) if a.road == i => {
+                                return Err(KaiError::new(
+                                    "unsupported",
+                                    format!("散布「{}」がこの道路に沿っています。先に散布を外すか、別の道路に替えてください", x.name),
+                                ));
+                            }
+                            Some(a) if a.road > i => a.road -= 1,
+                            _ => {}
+                        }
+                    }
+                    s.roads.remove(i);
+                }
                 s.scatters.retain(|n| n.id != id);
                 s.lights.retain(|n| n.id != id);
                 s.cameras.retain(|n| n.id != id);
@@ -1173,9 +1188,10 @@ impl Kai {
                 far: None,
             });
         }
-        for n in s.nodes.iter().filter(|n| visible(&s.nodes, n)) {
+        let (places, shown) = (world_matrices(&s.nodes, time), visible_nodes(&s.nodes));
+        for n in s.nodes.iter().filter(|n| shown.contains(n.id.as_str())) {
             let Some(rev) = &n.revision else { continue };
-            let world = world_matrix(&s.nodes, &n.id, time);
+            let world = places[n.id.as_str()];
             if let Some(b) = batches.iter_mut().find(|b| b.key == *rev && b.materials == n.materials) {
                 b.worlds.push(world);
                 b.owners.push(n.id.clone());
@@ -1233,8 +1249,9 @@ impl Kai {
         let land = self.land(store, &s)?;
         let current = |asset: &str| scene.assets.iter().find(|a| a.id == asset).map(|a| a.current.as_str());
         let mut nodes = Vec::new();
+        let places = world_matrices(&s.nodes, None);
         for n in &s.nodes {
-            let world = world_matrix(&s.nodes, &n.id, None);
+            let world = places[n.id.as_str()];
             let mut v = json!({"node_id": n.id, "name": n.name, "parent": n.parent, "asset_id": n.asset, "revision_id": n.revision, "visible": n.visible,
                 "location": n.transform.translation, "rotation_deg": n.transform.euler_deg(), "scale": n.transform.scale, "materials": n.materials, "keyframes": n.keyframes.len()});
             if let (Some(a), Some(rev)) = (&n.asset, &n.revision) {

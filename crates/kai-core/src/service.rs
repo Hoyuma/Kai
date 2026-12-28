@@ -1521,6 +1521,47 @@ pub fn world_matrix(nodes: &[Node], id: &str, time: Option<f32>) -> Mat4 {
     m
 }
 
+/// 親から子へ値を伝える。どのノードも 1 度だけ計算するので、数に比例した時間で終わる。
+/// 親が見つからなければ `root` から始め、循環していれば `cycle` を使う。
+fn inherit<T: Copy>(nodes: &[Node], root: T, cycle: T, f: impl Fn(T, &Node) -> T) -> HashMap<&str, T> {
+    let index: HashMap<&str, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
+    let mut done: Vec<Option<T>> = vec![None; nodes.len()];
+    let mut waiting = vec![false; nodes.len()];
+    for start in 0..nodes.len() {
+        let (mut stack, mut cur, mut value) = (Vec::new(), Some(start), root);
+        while let Some(i) = cur {
+            if let Some(v) = done[i] {
+                value = v;
+                break;
+            }
+            if waiting[i] {
+                value = cycle;
+                break;
+            }
+            waiting[i] = true;
+            stack.push(i);
+            cur = nodes[i].parent.as_deref().and_then(|p| index.get(p).copied());
+        }
+        for i in stack.into_iter().rev() {
+            value = f(value, &nodes[i]);
+            done[i] = Some(value);
+        }
+    }
+    nodes.iter().zip(done).map(|(n, v)| (n.id.as_str(), v.unwrap_or(cycle))).collect()
+}
+
+/// 全部のノードのワールド変換。
+pub fn world_matrices(nodes: &[Node], time: Option<f32>) -> HashMap<&str, Mat4> {
+    inherit(nodes, Mat4::IDENTITY, Mat4::IDENTITY, |parent, n| {
+        parent * time.and_then(|t| kai_geom::sample(&n.keyframes, t)).unwrap_or(n.transform).matrix()
+    })
+}
+
+/// 自分も親も表示になっているノード。
+pub fn visible_nodes(nodes: &[Node]) -> std::collections::HashSet<&str> {
+    inherit(nodes, true, false, |parent, n| parent && n.visible).into_iter().filter(|(_, v)| *v).map(|(id, _)| id).collect()
+}
+
 pub fn visible(nodes: &[Node], n: &Node) -> bool {
     let mut cur = Some(n);
     let mut left = nodes.len() + 1;

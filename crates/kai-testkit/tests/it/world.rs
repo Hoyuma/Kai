@@ -487,3 +487,58 @@ fn a_moving_group_is_not_dissolved_while_it_carries_something() {
     edit(&b.kai, &w, 3, json!([{"op": "remove", "id": ids[0]}, {"op": "remove", "id": ids[1]}])).unwrap();
     assert!(look(&b.kai, &w)["nodes"].as_array().unwrap().is_empty());
 }
+
+#[test]
+fn removing_a_road_does_not_move_what_follows_another_road() {
+    let b = bench();
+    let post = cube(&b.kai, "柱");
+    let w = new_world(&b.kai);
+    let road = |x: f64| json!({"op": "set_road", "name": format!("道 {x}"), "road": {"points": [[x, -100], [x, 100]]}});
+    let ids = edit(&b.kai, &w, 1, json!([road(-60.0), road(0.0), road(60.0),
+        {"op": "set_scatter", "name": "柱", "asset_id": post["asset_id"], "rules": {"size": [400, 400], "spacing_m": 20, "along_road": {"road": 1, "offset_m": 1, "side": "left"}}}]))
+    .unwrap()["ids"]
+        .clone();
+    let xs = || {
+        let s = b.kai.world(&b.store, &w).unwrap().1;
+        let f = b.kai.frame(&b.store, &s, None).unwrap();
+        let batch = f.batches.iter().find(|b| b.owners.iter().any(|o| *o == ids[3])).unwrap();
+        batch.worlds.iter().map(|m| m.w_axis.x).collect::<Vec<_>>()
+    };
+    let before = xs();
+    assert!(before.len() > 5 && before.iter().all(|x| x.abs() < 10.0));
+    edit(&b.kai, &w, 2, json!([{"op": "remove", "id": ids[0]}])).unwrap();
+    assert_eq!(xs(), before, "前にある道を消しても、同じ道に沿ったまま");
+    // 沿っている道そのものは、散布を残したまま消せない
+    assert_eq!(edit(&b.kai, &w, 3, json!([{"op": "remove", "id": ids[1]}])).unwrap_err().code, "unsupported");
+    edit(&b.kai, &w, 3, json!([{"op": "remove", "id": ids[2]}, {"op": "remove", "id": ids[3]}, {"op": "remove", "id": ids[1]}])).unwrap();
+}
+
+#[test]
+fn many_nodes_are_placed_in_linear_time() {
+    use kai_core::model::Node;
+    use kai_core::service::{world_matrices, world_matrix};
+    let node = |i: usize| Node {
+        id: format!("n{i}"),
+        name: String::new(),
+        // 100 個ずつの鎖
+        parent: (!i.is_multiple_of(100)).then(|| format!("n{}", i - 1)),
+        asset: None,
+        revision: None,
+        transform: kai_core::geom::Transform { translation: [1.0, 0.0, 0.0], ..Default::default() },
+        material: None,
+        materials: vec![],
+        visible: true,
+        keyframes: vec![],
+    };
+    let mut nodes: Vec<Node> = (0..5000).map(node).collect();
+    // 親が後ろに並んでいても、循環していても答えを返す
+    nodes.reverse();
+    let t = std::time::Instant::now();
+    let all = world_matrices(&nodes, None);
+    assert!(t.elapsed() < Duration::from_millis(200), "{:?}", t.elapsed());
+    for id in ["n0", "n99", "n4242"] {
+        assert_eq!(all[id], world_matrix(&nodes, id, None));
+    }
+    nodes[4999].parent = Some("n5".into());
+    assert_eq!(world_matrices(&nodes, None).len(), 5000);
+}

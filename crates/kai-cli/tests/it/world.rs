@@ -348,3 +348,29 @@ fn e2e_many_renderers_at_once_do_not_hang() {
         assert_eq!(rx.recv_timeout(Duration::from_secs(60)).expect("GPU が止まりました").unwrap(), 64 * 64 * 4);
     }
 }
+
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_world_prepares_many_transparent_objects_quickly() {
+    let s = Set::new();
+    let glass = s.make(
+        "ガラス玉",
+        json!({"shape": "sphere", "radius": 0.2, "segments": 8}),
+        json!({"base_color": [0.2, 0.5, 0.6, 0.4], "alpha_mode": "blend"}),
+    );
+    s.edit(
+        json!([{"op": "set_scatter", "name": "玉", "asset_id": glass, "rules": {"size": [260, 260], "spacing_m": 1.4, "max_count": 20000}},
+        {"op": "set_camera", "name": "c", "location": [0, 260, 1], "look_at": [0, 0, 0], "focal_length_mm": 15}]),
+    );
+    let store = s.kai.open_project("p").unwrap();
+    let (_, w, _) = s.kai.world(&store, &s.world).unwrap();
+    let frame = s.kai.frame(&store, &w, None).unwrap();
+    let view = w.camera(None).unwrap().view(None, 0.0);
+    let (stats, ms, _) = s
+        .gpu
+        .benchmark_world(&WorldRequest { frame: &frame, view, width: 1920, height: 1080, quality: Quality::Draft, linear: false }, 3)
+        .unwrap();
+    assert!(stats.visible > 15_000 || stats.draws > 15_000, "{stats:?}");
+    let cpu = ms.iter().map(|m| m[0]).fold(f64::MAX, f64::min);
+    assert!(cpu < 400.0, "命令を作るだけで {cpu:.0} ms かかりました");
+}

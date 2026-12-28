@@ -988,13 +988,13 @@ impl Renderer {
                 // 鏡像の配置では面の表裏が入れ替わるので、分けて描く
                 for mirrored in [false, true] {
                     let mine = |i: &u32| (b.worlds[(*i - range.start) as usize].determinant() < 0.0) == mirrored;
-                    let mut push = |list: &mut Vec<Draw>, see: &dyn Fn(u32) -> bool, blend: bool| -> (u32, u32) {
+                    let mut push = |list: &mut Vec<Draw>, see: &dyn Fn(u32) -> bool| -> (u32, u32) {
                         let from = visible.len() as u32;
                         visible.extend(range.clone().filter(mine).filter(|i| see(*i)));
                         let to = visible.len() as u32;
                         if to > from {
                             for (part, m) in resolved.iter().enumerate() {
-                                if (m.alpha_mode == AlphaMode::Blend) != blend {
+                                if m.alpha_mode == AlphaMode::Blend {
                                     continue;
                                 }
                                 let pipeline = if m.double_sided { 2 } else { usize::from(mirrored) };
@@ -1021,27 +1021,29 @@ impl Renderer {
                         // 1 画素の半分に満たない物は飛ばす
                         in_view(eye, &planes, s) && (d < s.w || s.w > d * pixel * 0.25)
                     };
-                    let (from, to) = push(&mut main, &seen, false);
+                    let (from, to) = push(&mut main, &seen);
                     self.stats.visible += to - from;
                     if shadows {
                         for (k, c) in casts.iter().enumerate() {
                             if simple && (k >= 2) != (level == 1) {
                                 continue;
                             }
-                            push(
-                                &mut shadow[k],
-                                &|i| c.sees(w.spheres[i as usize]) && can_shade(eye, forward, &planes, c, w.spheres[i as usize]),
-                                false,
-                            );
+                            push(&mut shadow[k], &|i| {
+                                c.sees(w.spheres[i as usize]) && can_shade(eye, forward, &planes, c, w.spheres[i as usize])
+                            });
                         }
                     }
                     if resolved.iter().any(|m| m.alpha_mode == AlphaMode::Blend) {
                         // 半透明は 1 つずつ、奥から描く
-                        let mut each = Vec::new();
                         for i in range.clone().filter(|i| mine(i) && seen(*i)) {
                             let d = (w.spheres[i as usize].truncate() - eye).length();
-                            push(&mut each, &|j| j == i, true);
-                            glass.extend(each.drain(..).map(|x| (d, x)));
+                            let from = visible.len() as u32;
+                            visible.push(i);
+                            glass.extend(resolved.iter().enumerate().filter(|(_, m)| m.alpha_mode == AlphaMode::Blend).map(|(part, m)| {
+                                let pipeline = if m.double_sided { 2 } else { usize::from(mirrored) };
+                                let material = start + part as u32;
+                                (d, Draw { key: bi, level, part, material, pipeline, alpha: m.alpha_mode, from, to: from + 1 })
+                            }));
                         }
                     }
                 }
