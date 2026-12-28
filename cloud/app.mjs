@@ -9,7 +9,7 @@ main{max-width:720px;margin:auto;padding:calc(env(safe-area-inset-top) + 22px) 1
 nav{position:fixed;inset:auto 0 0;display:grid;grid-template-columns:repeat(3,1fr);background:var(--bg);border-top:1px solid var(--line);padding:0 8px env(safe-area-inset-bottom)}
 nav button{color:var(--dim);font-size:19px;min-height:54px;border-radius:0}nav button[aria-current=true]{color:var(--ink);box-shadow:inset 0 3px var(--red)}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 4px}.chip{border:1px solid var(--line);background:var(--up)}.chip[aria-pressed=true]{background:var(--snow);color:#182036}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px 12px}.it{padding:0;border-radius:4px;text-align:left;line-height:1.4}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px 12px}.it{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;padding:0;border-radius:4px;text-align:left;line-height:1.4}
 .pic{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px;background:#2a2e31}.it strong,.it small{display:block;overflow-wrap:anywhere}.it strong{margin-top:7px}.it small{font-size:13px;color:var(--dim)}
 .li{display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid var(--line);min-height:52px;width:100%;text-align:left;border-radius:0;padding:8px 0;color:inherit;text-decoration:none}.li span{overflow-wrap:anywhere}.li span:last-child{color:var(--dim);font-size:14px;text-align:right}
 #back{position:fixed;inset:0;background:#0b101cb8;display:flex;align-items:flex-end;justify-content:center}#card{background:var(--up);width:100%;max-width:720px;max-height:90dvh;overflow-y:auto;border-radius:18px 18px 0 0;padding:18px 18px calc(env(safe-area-inset-bottom) + 22px)}
@@ -44,13 +44,17 @@ async function keep(x){
   catch(e){if(old?.id!==x.id)for(const p of ["","/cover"])await c.delete("/s/"+x.id+p);
     throw Error(e.name==="QuotaExceededError"?"端末の空きが足りません":"保存できませんでした。電波のある所でもう一度押してください")}}
 
+// 初めて開いたときは、部品 (sw) が動く前に読まれている。すぐ圏外になっても棚が開くよう、骨組みと一覧を残しておく
+async function first(r){const c=await caches.open("kai-shell");if(!await c.match("/api/shelf"))await c.put("/api/shelf",r);
+  if(!await c.match("/")){const h=await fetch("/");if(h.ok)await c.put("/",h)}}
+
 // ---- 通信 ----
 async function load(){
   try{
     const r=await fetch("/api/shelf");
-    if(r.status===401){if(can)await caches.delete(KEEP);location.reload();return}
+    if(r.status===401){if(can)await Promise.all([caches.delete(KEEP),caches.delete("kai-shell")]);location.reload();return}
     if(!r.ok)throw 0;
-    D=await r.json();saved=r.headers.has("x-kai-saved");trouble="";await readKept();if(!saved)await prune()}
+    const copy=r.clone();D=await r.json();saved=r.headers.has("x-kai-saved");if(can&&!saved)await first(copy).catch(()=>{});trouble="";await readKept();if(!saved)await prune()}
   catch{await readKept();saved=true;trouble=D?"":"一覧を読めませんでした。電波を確かめてください";D??={shelf:true,items:Object.values(kept),reviews:[]}}
   draw()}
 async function change(method,path,body){
@@ -58,7 +62,7 @@ async function change(method,path,body){
   if(!r.ok)throw Error((await r.json().catch(()=>null))?.error?.message||"変えられませんでした")}
 
 // ---- 画面 ----
-const pic=x=>{if(!x.cover)return el("span",null,"pic");const i=el("img",null,"pic");i.alt="";i.loading="lazy";i.src="/s/"+x.id+"/cover";return i};
+const pic=x=>{if(!x.cover)return el("span",null,"pic");const i=el("img",null,"pic");i.alt="";i.loading="lazy";i.onerror=()=>i.replaceWith(el("span",null,"pic"));i.src="/s/"+x.id+"/cover";return i};
 const review=r=>{const a=li(r.title,day(r.expires)+" まで");const l=el("a",null,"li",...a.childNodes);l.href="/r/"+r.id;return l};
 const label=x=>"決定版 r"+x.about.number;
 function draw(){
