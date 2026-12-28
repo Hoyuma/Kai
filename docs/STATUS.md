@@ -1,6 +1,6 @@
 # STATUS
 
-最終更新: 2026-12-28 / 版 0.2.0 (作成中) / PR [1](https://github.com/Hoyuma/Kai/pull/1) (初期版)・[2](https://github.com/Hoyuma/Kai/pull/2) (SolidCraft)・[4](https://github.com/Hoyuma/Kai/pull/4) (依存の更新)・[5](https://github.com/Hoyuma/Kai/pull/5) (スマホのレビュー) は `main` にマージ済み。[3](https://github.com/Hoyuma/Kai/pull/3) (wgpu 31) は egui と版が合わないため入れずに閉じた
+最終更新: 2026-12-28 / 版 0.3.0 / PR [1](https://github.com/Hoyuma/Kai/pull/1) (初期版)・[2](https://github.com/Hoyuma/Kai/pull/2) (SolidCraft)・[4](https://github.com/Hoyuma/Kai/pull/4) (依存の更新)・[5](https://github.com/Hoyuma/Kai/pull/5) (スマホのレビュー) は `main` にマージ済み。[3](https://github.com/Hoyuma/Kai/pull/3) (wgpu 31) は egui と版が合わないため入れずに閉じた
 
 ## いま動くもの
 
@@ -8,7 +8,7 @@
 - 独自レンダラー: metallic-roughness、影、4x MSAA、ソリッド / ワイヤー、透視 / 正投影、グリッド、画面なしのプレビュー
 - 世界: 1 つの作品に複数の世界。版を固定した配置、地形・道路・散布、空・太陽・霞・HDRI、点とスポット光、撮影用カメラ。世界ごとの履歴と Undo / Redo ([ADR 0012](adr/0012-world-model.md)〜[0014](adr/0014-terrain-and-placement.md))
 - 世界の描画: テクスチャ・法線マップ・クリアコート・半透明、4 段の影、環境光と反射、AO、露出。同じ条件で Cycles にも描かせて差を数値にする ([研究記録](research/README.md))
-- 画面: 造形 / 世界 / 撮影の 3 つのモード
+- 画面: ホーム (作品の表紙と状態、見本から始める)、造形 / 世界 / 撮影の 3 つのモード、メニュー、操作を探す (Ctrl+K)、設定の画面、1 行に縮む処理の欄 ([ADR 0020](adr/0020-desktop-ux.md))
 - 保存: 不変のリビジョン、Undo / Redo、版の切り替えと比較、改変の検出、1 つ前の保存からの復旧
 - 滑らかな曲面 (`shape: "loft"`): 断面の点から界が面を計算し、Blender の部品とくり抜きに使う。左右の折り返し、折れ目、輪、軸の周りの並び ([ADR 0011](adr/0011-loft-surface.md))
 - Blender: 部品の組み合わせ・くり抜き・角の丸め、原本を元にした修正版、.blend の取り込み、Cycles での描画、複製を開く
@@ -20,7 +20,7 @@
 - 空力の比較: 1 つの版のまわりの気流を GPU で解き、抵抗・上下の力・断面図を返す。車輪の回転を含む。形どうしの比較用で、実物の値ではない ([ADR 0015](adr/0015-aero.md))
 - MCP (45 ツール) と CLI、Claude Code・Codex 用の設定の表示
 - 作品の置き場 `%LOCALAPPDATA%\Kai\Works` と、前の置き場 `<ユーザー>\KaiProjects` からの引き継ぎ (複製 → 全ファイルと版の照合 → 公開。元は変えない)、AI の設定のコピー ([ADR 0018](adr/0018-installer-and-workspace.md))
-- 品質ゲート: Architecture Guard 9 ルール、不変条件 17 件、`fast` / `full` / `e2e` / `installer`、`cargo deny`。重い検査は PC 全体で 1 つずつ動き、時間の上限で止まる ([ADR 0019](adr/0019-shared-pc-turns.md))
+- 品質ゲート: Architecture Guard 9 ルール、不変条件 18 件、`fast` / `full` / `e2e` / `installer`、`cargo deny`。重い検査は PC 全体で 1 つずつ動き、時間の上限で止まる ([ADR 0019](adr/0019-shared-pc-turns.md))
 
 ## 確かめたこと (2026-12-28、i9-9900K / 32 GB / RTX 2070 SUPER / Windows 11)
 
@@ -82,6 +82,7 @@
 
 ## 確かめていないこと
 
+- 新しい画面 (ADR 0020): 人の手での初見の操作、Windows の表示倍率 (DPI) を変えた画面、日本語入力 (IME) でのパレット、窓にファイルを落とす・閉じる前に聞き返す・「場所を開く」の実際の動き。シナリオは、本物の画面のコードにキーとマウスのイベントを流す試験で通した
 - 窓 (ADR 0021): iPhone の実機すべて (傾きの許可と向き、2 本指の拡大、メモリー、携帯の回線で 10 MB を開く時間、圏外)。本物の Cloudflare と R2。新しい版への更新は、前の版の表を作った試験だけ
 - インストーラーと引き継ぎ ([ADR 0018](adr/0018-installer-and-workspace.md)、版 0.2.0): 上書き、界や `kai-cli` が動いているときの更新、古い版の拒否、アンインストール (初めてのインストールは 2026-12-28 に確かめた)。Claude アプリが起動した `kai-cli` で作った作品が、外の界から見えるか (置き場に置いたファイルが見えることだけ確かめた)
 - 世界: 窓に出したときの滑らかさ、人の手での操作、実物の HDRI と高さマップ、テクスチャ付きの大きな GLB
@@ -110,7 +111,7 @@
 - 空力の比較は AI と CLI だけ。格子より薄い部品は無いものとして扱われることがあり、床との隙間が格子 4 個分未満だと、床下の流れと前後の配分は決まらない (警告が付く)。
 - `--disable-autoexec` は Blender 自体の脆弱性を防がない。出所の分からない .blend は開かない。
 - Blender の修正版で寸法を変えると、くり抜いた部品の穴と丸めも伸び縮みする。警告は出る。
-- リビジョンは増え続ける。整理の機能はない。画面の時刻は UTC。
+- リビジョンは増え続ける。整理の機能はない。
 - SolidCraft で使えるのは部品の組み合わせだけ。スケッチ・拘束・ねじなどは、SolidCraft 自身の MCP で作って取り込む。通信を OS の側で止めてはいない。
 - Unreal は未実装。
 

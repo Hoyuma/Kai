@@ -841,6 +841,22 @@
       ]
     },
     {
+      "id": "INV-017",
+      "title": "眺めるだけの操作で、作品を変えない",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "file": "crates/kai-testkit/tests/it/library.rs",
+          "test": "looking_at_works_never_changes_them"
+        },
+        {
+          "file": "crates/kai-app/src/ui_test.rs",
+          "test": "e2e_ui_first_time_from_the_sample_to_reopening",
+          "layer": "e2e"
+        }
+      ]
+    },
+    {
       "id": "INV-018",
       "title": "世界をスマホへ出す・外すのは人だけで、送るのは見える画像と名前だけ",
       "status": "enforced",

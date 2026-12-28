@@ -63,7 +63,7 @@ fn rules() -> Value {
 
 fn operations() -> Value {
     let place = json!({"location": vec3("m。snap を使うなら y は地面からの高さ"), "rotation_deg": vec3("内在的 XYZ。度"), "scale": vec3("拡大率"),
-        "snap": {"enum": ["ground", "align"], "description": "ground = 一番低い所を地面に合わせる。align = さらに地面の傾きに合わせる"}, "parent": s("まとまりのノード ID")});
+        "snap": {"enum": ["ground", "align"], "description": "ground = 一番低い所を地面に合わせる。align = さらに地面の傾きに合わせる"}, "parent": s("まとまりの配置 ID")});
     let key = |extra: Value| json!({"type": "array", "maxItems": 10000, "items": obj(&["time", "location"], with(json!({"time": {"type": "number", "description": "秒"}, "location": vec3("m"), "rotation_deg": vec3("度")}), extra))});
     let mut environment = json!({
         "sun_elevation_deg": num("太陽の高度", -10.0, 90.0), "sun_azimuth_deg": num("0 が +Z (南)、90 が +X (東)", -360.0, 360.0),
@@ -84,7 +84,7 @@ fn operations() -> Value {
         op("update", &["node_id"], with(place, json!({"node_id": s(""), "name": s(""), "visible": {"type": "boolean"}, "clear_parent": {"type": "boolean"}, "revision_id": s("置いたモデルの版を替える"),
             "materials": {"type": "array", "maxItems": 256, "items": material(), "description": "名前の合う材質だけを差し替える。全体を置き換え、空なら元に戻す"}, "keyframes": key(json!({"scale": vec3("拡大率")}))}))),
         op("duplicate", &["node_id"], json!({"node_id": s(""), "offset": vec3("m")})),
-        op("remove", &["id"], json!({"id": s("ノード・道路・散布・ライト・カメラの ID。モデルと履歴は消えない")})),
+        op("remove", &["id"], json!({"id": s("配置・道路・散布・ライト・カメラの ID。モデルと履歴は消えない")})),
         op("set_terrain", &["terrain"], json!({"terrain": terrain()})),
         op("clear_terrain", &[], json!({})),
         op("set_road", &["name", "road"], json!({"id": s("直すときだけ"), "name": s(""), "road": obj(&["points"], json!({"points": {"type": "array", "minItems": 2, "maxItems": 200, "items": pair("[x, z] m"), "description": "中心線が通る点"},
@@ -211,7 +211,7 @@ pub(crate) fn all() -> Vec<Tool> {
         t(
             "world_render",
             false,
-            "同じ世界を Blender の Cycles で描き、界の描画と数値で比べるジョブ。形・材質・空・太陽・カメラ・露出を揃え、揃えられないものは結果に書く。2 枚の画像は derived/ に置く",
+            "同じ世界を Blender の Cycles で描き、界の描画と数値で比べる処理。形・材質・空・太陽・カメラ・露出を揃え、揃えられないものは結果に書く。2 枚の画像は derived/ に置く",
             obj(
                 &["project", "world_id"],
                 with(
@@ -253,12 +253,12 @@ pub(crate) fn all() -> Vec<Tool> {
         t(
             "asset_copy",
             false,
-            "同じ保存先にある別のプロジェクトから、モデルの 1 つの版を原本ごと複製する。元のプロジェクトは変わらない。由来と SHA-256 が残る",
+            "同じ保存先にある別の作品から、モデルの 1 つの版を原本ごと複製する。元の作品は変わらない。由来と SHA-256 が残る",
             obj(
                 &["project", "from_project", "asset_id"],
                 with(
                     with(project(), request()),
-                    json!({"from_project": s("複製元のプロジェクト"), "asset_id": s("複製元のモデル"), "revision_id": s("省くと、複製元でいま使っている版")}),
+                    json!({"from_project": s("複製元の作品"), "asset_id": s("複製元のモデル"), "revision_id": s("省くと、複製元でいま使っている版")}),
                 ),
             ),
             |k, v| {

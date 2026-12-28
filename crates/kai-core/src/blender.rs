@@ -384,7 +384,7 @@ pub fn run_worker(
             "engine_failed",
             report
                 .and_then(|r| r.error)
-                .unwrap_or_else(|| format!("Blender が異常終了しました (終了コード {c})。ジョブのログを確認してください")),
+                .unwrap_or_else(|| format!("Blender が異常終了しました (終了コード {c})。処理のログを確認してください")),
         )),
     }
 }

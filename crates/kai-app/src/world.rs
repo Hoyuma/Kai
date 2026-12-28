@@ -77,6 +77,10 @@ pub struct Studio {
 }
 
 impl Studio {
+    pub fn new(quality: Quality) -> Self {
+        Self { quality, ..Default::default() }
+    }
+
     /// いま画面に見せているもの。途中の値・再生時刻・掴んで動かしている分を含む。描く・選ぶ・枠を出す所のすべてで使う。
     fn shown(&self) -> Option<Frame> {
         let (l, s) = (self.loaded.as_ref()?, self.state()?);
@@ -124,7 +128,7 @@ impl Studio {
         }
     }
 
-    fn state(&self) -> Option<&WorldState> {
+    pub fn state(&self) -> Option<&WorldState> {
         self.draft.as_ref().or(self.loaded.as_ref().map(|l| &l.state))
     }
 }
@@ -501,11 +505,7 @@ impl App {
             let name = format!("カメラ {}", s.cameras.len() + 1);
             self.world_ops("カメラを置く", vec![camera_op(None, &name, v.pose, 35.0, None)]);
         }
-        let id = match &self.studio.pick {
-            Pick::Camera(id) if s.cameras.iter().any(|c| c.id == *id) => Some(id.clone()),
-            _ => s.active_camera.clone(),
-        };
-        let Some(id) = id else {
+        let Some(id) = self.shot() else {
             self.window_ui(ui, &s);
             return;
         };
@@ -516,19 +516,15 @@ impl App {
         }
         ui.horizontal_wrapped(|ui| {
             let world_id = self.studio.id.clone().unwrap_or_default();
-            if ui.button("静止画を撮る").on_hover_text("界のレンダラーで 1920 × 1080 を derived/ に保存する").clicked()
+            if ui.button("静止画を撮る").on_hover_text("界のレンダラーで 1920 × 1080 を、作品の derived フォルダに保存する").clicked()
             {
-                let p = self.studio.still(&world_id, &id);
-                let store = self.open.as_ref().expect("open").store.clone();
-                self.background(ui.ctx(), move |k| {
-                    Msg::Done(k.capture_world(&store, &p).map(|(v, _)| format!("{} に保存しました", v["path"].as_str().unwrap_or(""))))
-                });
+                self.take_still(&ui.ctx().clone());
             }
             if ui.button("Cycles で描いて比べる").on_hover_text("同じ空・太陽・カメラ・露出で Blender にも描かせ、差を数値にする").clicked()
             {
                 let p = self.studio.compared(&world_id, &id);
                 if self.act("Cycles で描く", |k, s, _| k.render_world(s, p, JobOptions::default())).is_some() {
-                    self.tab = crate::panels::Tab::Jobs;
+                    self.show_jobs();
                 }
             }
         });
@@ -537,12 +533,36 @@ impl App {
         ui.label(RichText::new("被写界深度、モーションブラー、動画の書き出し、カット編集は未実装です。").color(MUTED).size(12.0));
     }
 
+    /// 撮るときに使うカメラ。
+    pub fn shot(&self) -> Option<String> {
+        let s = self.studio.state()?;
+        match &self.studio.pick {
+            Pick::Camera(id) if s.cameras.iter().any(|c| c.id == *id) => Some(id.clone()),
+            _ => s.active_camera.clone(),
+        }
+    }
+
+    pub fn take_still(&mut self, ctx: &egui::Context) {
+        let (Some(id), Some(world), Some(o)) = (self.shot(), self.studio.id.clone(), &self.open) else { return };
+        let (p, store) = (self.studio.still(&world, &id), o.store.clone());
+        self.background(ctx, move |k| {
+            Msg::Done(
+                k.capture_world(&store, &p)
+                    .map(|(v, _)| format!("静止画を、作品のフォルダの {} に保存しました", v["path"].as_str().unwrap_or(""))),
+            )
+        });
+    }
+
+    pub fn world_duration(&self) -> f32 {
+        self.studio.loaded.as_ref().map_or(0.0, |l| l.state.duration())
+    }
+
     /// 世界をスマホで見回せるようにする。出すのは人だけ (INV-018)。
-    fn window_ui(&mut self, ui: &mut egui::Ui, s: &WorldState) {
+    pub fn window_ui(&mut self, ui: &mut egui::Ui, s: &WorldState) {
         section(ui, "スマホの窓");
         let (Some(id), Some(seen)) = (self.studio.id.clone(), self.studio.loaded.as_ref().map(|l| l.at.generation)) else { return };
         let why = if !self.phone.on {
-            Some("先に、上の「スマホ」で宛先を設定してください")
+            Some("先に、上の「スマホへ送る」で宛先を設定してください")
         } else if s.cameras.is_empty() {
             Some("先に、立つ場所へ撮影用カメラを置いてください")
         } else if self.phone.busy || self.studio.busy || self.studio.draft.is_some() {
@@ -568,7 +588,7 @@ impl App {
 
     pub fn world_inspector(&mut self, ui: &mut egui::Ui) {
         let Some(s) = self.studio.state().cloned() else {
-            section(ui, "インスペクター");
+            section(ui, "選んだもの");
             ui.label(RichText::new("世界を開くと、選んだものの設定がここに出ます。").color(MUTED));
             return;
         };
@@ -900,10 +920,13 @@ impl App {
     }
 
     fn remove_button(&mut self, ui: &mut egui::Ui, id: &str) {
-        if ui.button(RichText::new("世界から外す").color(BAD)).on_hover_text("モデルと履歴は残ります。「元に戻す」で戻せます").clicked()
+        if ui
+            .button(RichText::new("世界から外す").color(BAD))
+            .on_hover_text("モデルと版は残ります。「元に戻す」で戻せます (Delete)")
+            .clicked()
+            && self.picked().as_deref() == Some(id)
         {
-            self.world_ops("世界から外す", vec![WorldOp::Remove { id: id.into() }]);
-            self.studio.pick = Pick::Sky;
+            self.run(&ui.ctx().clone(), crate::commands::Cmd::Remove);
         }
     }
 
