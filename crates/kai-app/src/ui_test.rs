@@ -357,3 +357,11 @@ fn e2e_ui_phone_window_sets_up_and_asks_before_removing() {
     click(&mut h, "本当にこの PC の設定を消す");
     assert!(link.config.lock().unwrap().is_none());
 }
+
+/// UI テストは本物の窓を使わないので、コピーと貼り付けが Windows につながっているかを見られない。
+/// 機能が外れると、ボタンは押せるのに何も起きなくなる。
+#[test]
+fn the_window_is_built_with_the_system_clipboard() {
+    let line = include_str!("../../../Cargo.toml").lines().find(|l| l.starts_with("eframe = ")).unwrap();
+    assert!(line.contains("\"clipboard\""), "{line}");
+}
