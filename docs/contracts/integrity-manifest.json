@@ -101,6 +101,10 @@
         {
           "file": "crates/kai-testkit/tests/it/review.rs",
           "test": "a_reply_is_kept_once_and_never_changes_the_project"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/review.rs",
+          "test": "unsent_comments_are_kept_per_revision"
         }
       ]
     },
@@ -136,6 +140,10 @@
         {
           "file": "crates/kai-testkit/tests/it/tools.rs",
           "test": "a_resent_request_gets_its_first_answer_even_after_the_target_is_gone"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/review.rs",
+          "test": "resending_an_export_without_pictures_returns_the_same_file"
         }
       ]
     },

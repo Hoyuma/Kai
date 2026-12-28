@@ -186,12 +186,6 @@ fn turn_pitch() -> f32 {
     18.0
 }
 
-/// すぐ終わった結果か、裏で動くジョブ。
-pub enum Exported {
-    Done(Value),
-    Job(Box<Job>),
-}
-
 fn w() -> u32 {
     960
 }
@@ -946,9 +940,9 @@ impl Kai {
     }
 
     /// スマホで見る HTML を書き出す。通信はしない。
-    pub fn export_review(&self, store: &Store, p: ReviewParams, opt: JobOptions) -> Result<Exported> {
+    pub fn export_review(&self, store: &Store, p: ReviewParams, opt: JobOptions) -> Result<Job> {
         if let Some(job) = store.replay_job("blender", "review", &serde_json::to_value(&p).expect("json"), opt.request_id.as_deref())? {
-            return Ok(Exported::Job(Box::new(job)));
+            return Ok(job);
         }
         if self.renderer.is_none() {
             return Err(KaiError::new("unsupported", "この起動方法では書き出せません"));
@@ -971,10 +965,9 @@ impl Kai {
         for id in &p.revision_ids {
             store.revision(id)?;
         }
-        if p.frames == 0 {
-            return Ok(Exported::Done(self.write_review(store, &p, vec![vec![]; p.revision_ids.len()])?));
-        }
-        self.start_job(store, "blender", "review", serde_json::to_value(&p).expect("json"), None, opt).map(|j| Exported::Job(Box::new(j)))
+        // 撮影が無ければ Blender は要らない。再送と失敗の扱いを揃えるため、これもジョブとして記録する
+        let engine = if p.frames == 0 { "kai" } else { "blender" };
+        self.start_job(store, engine, "review", serde_json::to_value(&p).expect("json"), None, opt)
     }
 
     fn write_review(&self, store: &Store, p: &ReviewParams, frames: Vec<Vec<Vec<u8>>>) -> Result<Value> {
@@ -1040,7 +1033,11 @@ impl Kai {
     fn start_job(&self, store: &Store, engine: &str, kind: &str, params: Value, asset: Option<String>, opt: JobOptions) -> Result<Job> {
         let base_revision = asset.map(|id| Ok::<_, KaiError>(find_asset(&store.load()?.state, &id)?.current.clone())).transpose()?;
         // 記録を作る前に、エンジンが無いことをはっきり返す。界の作品には何も起きない (INV-007)
-        let install = if engine == "solidcraft" { self.solidcraft()? } else { self.blender()? };
+        let install = match engine {
+            "solidcraft" => self.solidcraft()?,
+            "kai" => Install { exe: PathBuf::new(), version: env!("CARGO_PKG_VERSION").into() },
+            _ => self.blender()?,
+        };
         let (job, owner) = store.create_job(Job {
             id: String::new(),
             kind: kind.into(),
@@ -1064,6 +1061,15 @@ impl Kai {
             warnings: vec![],
         })?;
         if let Some(mut owner) = owner {
+            if engine == "kai" {
+                // 外部プロセスを使わないので、順番を待たずにその場で終える
+                owner.set(JobStatus::Running)?;
+                let done = from_params::<ReviewParams>(&owner.job.params)
+                    .and_then(|p| self.write_review(store, &p, vec![vec![]; p.revision_ids.len()]));
+                owner.finish(done);
+                drop(owner);
+                return store.job(&job.id);
+            }
             let (kai, store) = (self.clone(), store.clone());
             let t = std::thread::spawn(move || {
                 let r = kai.run_job(&store, &install, &mut owner);

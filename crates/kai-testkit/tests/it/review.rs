@@ -1,7 +1,7 @@
 use crate::{Bench, bench};
 use kai_core::geom::{Material, Primitive, Transform};
 use kai_core::model::Recipe;
-use kai_core::service::{About, Created, Exported, JobOptions, ReviewParams};
+use kai_core::service::{About, Created, JobOptions, ReviewParams};
 use kai_core::{Edit, PreviewRenderer, PreviewRequest, Result};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -27,7 +27,7 @@ fn setup() -> (Bench, Created) {
 
 fn page(b: &Bench, c: &Created) -> (Value, String) {
     let p: ReviewParams = serde_json::from_value(json!({"revision_ids": [c.revision_id], "frames": 0})).unwrap();
-    let Exported::Done(v) = b.kai.export_review(&b.store, p, JobOptions::default()).unwrap() else { panic!() };
+    let v = b.kai.export_review(&b.store, p, JobOptions::default()).unwrap().result.unwrap();
     let text = std::fs::read_to_string(b.store.root().join(v["path"].as_str().unwrap())).unwrap();
     (v, text)
 }
@@ -93,4 +93,32 @@ fn a_reply_is_kept_once_and_never_changes_the_project() {
     assert_eq!(change("comments", json!([{"text": "あ".repeat(2001)}])), "invalid_argument");
     assert_eq!(b.kai.import_review(&b.store, "ただの文").unwrap_err().code, "invalid_argument");
     assert_eq!(b.store.reviews().unwrap().len(), 1);
+}
+
+// Integrity: INV-004
+#[test]
+fn resending_an_export_without_pictures_returns_the_same_file() {
+    let (b, c) = setup();
+    let go = |frames: u32, pitch: f32| {
+        let p: ReviewParams =
+            serde_json::from_value(json!({"revision_ids": [c.revision_id], "frames": frames, "pitch_deg": pitch})).unwrap();
+        b.kai.export_review(&b.store, p, JobOptions { request_id: Some("r".into()), retry_of: None })
+    };
+    let first = go(0, 18.0).unwrap();
+    assert_eq!(first.status, kai_core::job::JobStatus::Succeeded, "{first:?}");
+    assert_eq!(go(0, 18.0).unwrap().result, first.result);
+    assert_eq!(std::fs::read_dir(b.store.root().join("exports")).unwrap().count(), 1);
+    // 同じ依頼 ID の内容違いは、撮影ありに変えた場合も断る
+    for (frames, pitch) in [(0, 20.0), (4, 18.0)] {
+        assert_eq!(go(frames, pitch).unwrap_err().code, "idempotency_mismatch");
+    }
+}
+
+// Integrity: INV-003
+#[test]
+fn unsent_comments_are_kept_per_revision() {
+    // 形が同じでも別の版なら、下書きの保存先が違う
+    let html = include_str!("../../../kai-core/assets/review.html");
+    let key = html.lines().find(|l| l.starts_with("const key=")).unwrap();
+    assert!(key.contains("r.id") && key.contains("r.fingerprint"), "{key}");
 }

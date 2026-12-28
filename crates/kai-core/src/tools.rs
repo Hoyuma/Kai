@@ -504,10 +504,8 @@ pub fn all() -> Vec<Tool> {
             |k, mut v| {
                 let (wait, request_id) = take_job(&mut v)?;
                 let store = take_project(k, &mut v)?;
-                match k.export_review(&store, args(v)?, JobOptions { request_id, retry_of: None })? {
-                    Exported::Done(v) => Ok(v.into()),
-                    Exported::Job(j) => Ok(json!(k.wait_job(&store, &j.id, wait)?).into()),
-                }
+                let j = k.export_review(&store, args(v)?, JobOptions { request_id, retry_of: None })?;
+                Ok(json!(k.wait_job(&store, &j.id, wait)?).into())
             },
         ),
         t(

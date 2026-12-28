@@ -230,7 +230,7 @@ function reply(){const r=R(),out=[el("h2",`r${r.number} への返事`)];
     try{await navigator.clipboard.writeText(text);c.textContent="コピーしました。AI との会話か、界の画面に貼ってください"}
     catch{const a=el("textarea");a.readOnly=true;a.value=text;c.replaceWith(el("p","下の文字を長押しして、すべてコピーしてください"),a);a.select()}});
   c.disabled=!r.verdict;c.id="send";out.push(row(c));open(...out)}
-const key="kai-review:"+D.revisions.map(r=>r.fingerprint.slice(0,16)).join();
+const key="kai-review:"+D.revisions.map(r=>r.id+"."+r.fingerprint.slice(0,16)).join();
 const save=()=>{try{localStorage.setItem(key,JSON.stringify(D.revisions.map(r=>({n:r.notes,v:r.verdict}))))}catch{}};
 try{JSON.parse(localStorage.getItem(key)||"[]").forEach((s,i)=>{const r=D.revisions[i];if(r&&Array.isArray(s.n)){r.notes=s.n;r.verdict=s.v}})}catch{}
 
