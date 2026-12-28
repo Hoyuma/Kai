@@ -1,6 +1,6 @@
 # STATUS
 
-最終更新: 2026-12-28 / 版 0.1.0 / [PR 1](https://github.com/Hoyuma/Kai/pull/1) (初期版) と、その上に積んだ SolidCraft アダプターの PR
+最終更新: 2026-12-28 / 版 0.1.0 / PR [1](https://github.com/Hoyuma/Kai/pull/1) (初期版)・[2](https://github.com/Hoyuma/Kai/pull/2) (SolidCraft)・[4](https://github.com/Hoyuma/Kai/pull/4) (依存の更新)・[5](https://github.com/Hoyuma/Kai/pull/5) (スマホのレビュー) は `main` にマージ済み。[3](https://github.com/Hoyuma/Kai/pull/3) (wgpu 31) は egui と版が合わないため入れずに閉じた
 
 ## いま動くもの
 
@@ -28,6 +28,8 @@
 | SolidCraft 0.75.0 | 回転・くり抜き・丸めを含む左右非対称の部品 5 種を、同じ指定で Blender と両方で作る | 寸法 2 mm 以内・体積 0.2% 以内で一致 ([ADR 0008](adr/0008-solidcraft.md)) |
 | Codex のレビュー | 繰り返し受け、指摘ごとに回帰テストを付けて修正 | 未解決なし |
 | スマホの画面 | PC の Chromium (WebGPU) で、回転・切り替え・線表示・場所へのコメント・返事のコピー → 界で受け取り | 成功 |
+| iPhone の実機 | 利用者が非公開のページを開き、3D の表示と操作、場所へのコメント、返事のコピー → 界で受け取り | 成功 (利用者が確認。「試作車」の小型車 r1) |
+| 版の説明が長いときのスマホの画面 | 402 × 780 のブラウザで「試作車」の r1 と r3 を開く | 操作欄が右へはみ出す不具合を修正し、収まることを確認。**実機では未確認** |
 
 ### 性能 (`kai-cli bench`、release)
 
@@ -45,7 +47,6 @@
 
 ## 確かめていないこと
 
-- **iPhone の実機**での表示と操作 (PC のブラウザを 402 × 780 にして確認)。2 本指の操作は PC では試せていない
 - ほかの GPU・PC、GPU メモリが実際に足りなくなったときの動き
 - 実物の巨大な GLB、リギングや凝った材質を持つ .blend
 - 電源断。途中の失敗は障害注入で、プロセスの消失は記録を作って確かめた
@@ -64,7 +65,7 @@
 
 ## 次の一手
 
-1. iPhone 18 Pro で使ってみて、返事の貼り付けが手間なら Cloudflare 経由を検討する ([PHONE-REVIEW.md](spec/PHONE-REVIEW.md))。
+1. iPhone での返事の貼り付けが手間なら Cloudflare 経由を検討する ([PHONE-REVIEW.md](spec/PHONE-REVIEW.md))。
 2. 修正版の部品ごとの照合、テクスチャの表示。
 3. 界・Blender・SolidCraft の比較を数値で並べる仕組み。
 
