@@ -1,0 +1,339 @@
+//! 世界を作り、直し、見るためのツール。
+
+use crate::KaiError;
+use crate::service::JobOptions;
+use crate::tools::*;
+use crate::world::{CaptureParams, WorldOp, WorldRenderParams};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+fn num(d: &str, lo: f64, hi: f64) -> Value {
+    json!({"type": "number", "minimum": lo, "maximum": hi, "description": d})
+}
+fn flag(d: &str) -> Value {
+    json!({"type": "boolean", "description": d})
+}
+fn pair(d: &str) -> Value {
+    json!({"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": d})
+}
+fn color(d: &str) -> Value {
+    json!({"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1}, "minItems": 3, "maxItems": 3, "description": d})
+}
+fn world() -> Value {
+    json!({"world_id": s("世界の ID (world_list で確認)")})
+}
+fn world_base() -> Value {
+    json!({"base_generation": {"type": "integer", "minimum": 0, "description": "world_inspect で見た、この世界の generation (造形の generation とは別)。違えば conflict になる"}})
+}
+fn op(name: &str, need: &[&str], props: Value) -> Value {
+    let mut all = vec!["op"];
+    all.extend(need);
+    obj(&all, with(json!({"op": {"const": name}}), props))
+}
+
+fn terrain() -> Value {
+    let unit = |d: &str| num(d, 0.0, 1.0);
+    obj(
+        &["size_m", "relief"],
+        json!({
+            "generator": int("計算の版。省くと最新", 1, 1), "seed": {"type": "integer", "minimum": 0}, "size_m": num("1 辺 m。中心は原点", 10.0, 20000.0),
+            "cells": int("1 辺の区切り。偶数。既定 512", 16, 1024), "focus": num("中心の細かさ。1 で等間隔、小さいほど中心に集める。既定 0.15", 0.05, 1.0),
+            "relief": {"oneOf": [
+                obj(&["kind"], json!({"kind": {"const": "flat"}})),
+                obj(&["kind", "grade_percent", "direction_deg"], json!({"kind": {"const": "slope"}, "grade_percent": num("勾配 %", -200.0, 200.0), "direction_deg": num("登る向き。0 が +Z、90 が +X", -360.0, 360.0)})),
+                obj(&["kind", "height_m", "feature_m", "valley_m", "rolling_m"], json!({"kind": {"const": "mountains"}, "height_m": num("山の高さの目安", 0.0, 6000.0), "feature_m": num("山 1 つの広さ", 10.0, 20000.0), "valley_m": num("道から山の裾まで", 0.0, 10000.0), "rolling_m": num("谷の中のなだらかな起伏", 0.0, 200.0)})),
+                obj(&["kind", "resource", "low_m", "high_m"], json!({"kind": {"const": "height_map"}, "resource": s("world_resource_import が返した名前"), "low_m": {"type": "number"}, "high_m": {"type": "number"}})),
+            ]},
+            "surface": obj(&[], json!({"snow": unit("雪の量"), "snow_line_m": {"type": "number", "description": "これより高いと雪が増える"}, "rock_slope_deg": num("岩が出始める傾き", 0.0, 90.0), "soil": color("線形 RGB"), "rock": color("線形 RGB"), "snow_color": color("線形 RGB")})),
+        }),
+    )
+}
+
+fn rules() -> Value {
+    obj(
+        &["size", "spacing_m"],
+        json!({
+            "seed": {"type": "integer", "minimum": 0}, "center": pair("[x, z] m"), "size": pair("[x, z] の広さ m"), "spacing_m": num("隣との最短の間隔", 0.05, 1000.0),
+            "max_count": int("既定 5000", 1, 20000), "slope_deg": pair("置く傾きの範囲。既定 [0, 35]"), "height_m": pair("置く標高の範囲"), "road_distance_m": pair("舗装の端からの距離の範囲。既定 [3, 100000]"),
+            "clump": num("0 で一様、1 で群れになる", 0.0, 1.0), "scale": pair("拡大率の範囲。既定 [0.8, 1.2]"), "align": num("0 で真上、1 で斜面に垂直", 0.0, 1.0), "sink_m": num("埋める深さ", -100.0, 100.0),
+            "along_road": obj(&["offset_m", "side"], json!({"road": int("道路の番号 (0 から)", 0, 15), "offset_m": num("舗装の端から外へ", -100.0, 100.0), "side": {"enum": ["left", "right", "both"]}})),
+        }),
+    )
+}
+
+fn operations() -> Value {
+    let place = json!({"location": vec3("m。snap を使うなら y は地面からの高さ"), "rotation_deg": vec3("内在的 XYZ。度"), "scale": vec3("拡大率"),
+        "snap": {"enum": ["ground", "align"], "description": "ground = 一番低い所を地面に合わせる。align = さらに地面の傾きに合わせる"}, "parent": s("まとまりのノード ID")});
+    let key = |extra: Value| json!({"type": "array", "maxItems": 10000, "items": obj(&["time", "location"], with(json!({"time": {"type": "number", "description": "秒"}, "location": vec3("m"), "rotation_deg": vec3("度")}), extra))});
+    let mut environment = json!({
+        "sun_elevation_deg": num("太陽の高度", -10.0, 90.0), "sun_azimuth_deg": num("0 が +Z (南)、90 が +X (東)", -360.0, 360.0),
+        "time": obj(&["latitude_deg", "day_of_year", "hour"], json!({"latitude_deg": num("", -90.0, 90.0), "day_of_year": int("", 1, 366), "hour": num("太陽時。12 が南中", 0.0, 24.0)})),
+        "sun_intensity": num("実際の太陽を 1 とする倍率", 0.0, 1000.0), "sky_intensity": num("空の倍率", 0.0, 1000.0), "aerosol": num("塵の量。1 が澄んだ大気", 0.0, 20.0), "altitude_m": num("標高", 0.0, 8000.0),
+        "ground_albedo": color("地平線の下の地面の反射率"),
+        "hdri": obj(&["resource", "mode"], json!({"resource": s("world_resource_import が返した名前"), "mode": {"enum": ["lighting", "backdrop"], "description": "lighting = 照明と反射に使う。backdrop = 背景に見えるだけ"}, "rotation_deg": {"type": "number"}, "intensity": num("", 0.0, 1000.0)})),
+        "haze": obj(&["visibility_km"], json!({"visibility_km": num("見通せる距離", 0.05, 1000.0), "height_m": num("霞の高さ", 1.0, 20000.0)})),
+        "exposure_ev": num("2 の累乗の露出。昼の空の下で 1 前後", -16.0, 24.0),
+    });
+    for k in ["time", "hdri", "haze"] {
+        environment[k] = json!({"anyOf": [environment[k], {"type": "null"}], "description": "null で外す"});
+    }
+    json!({"type": "array", "minItems": 1, "maxItems": 200, "description": "上から順に適用する。1 つでも失敗すれば、何も変わらない", "items": {"oneOf": [
+        op("rename", &["name"], json!({"name": s("世界の名前")})),
+        op("place", &["asset_id"], with(place.clone(), json!({"asset_id": s("置くモデル"), "revision_id": s("固定する版。省くと、造形でいま使っている版"), "name": s("")}))),
+        op("group", &["name"], json!({"name": s(""), "location": vec3("m"), "children": {"type": "array", "items": {"type": "string"}}})),
+        op("update", &["node_id"], with(place, json!({"node_id": s(""), "name": s(""), "visible": {"type": "boolean"}, "clear_parent": {"type": "boolean"}, "revision_id": s("置いたモデルの版を替える"),
+            "materials": {"type": "array", "maxItems": 256, "items": material(), "description": "名前の合う材質だけを差し替える。全体を置き換え、空なら元に戻す"}, "keyframes": key(json!({"scale": vec3("拡大率")}))}))),
+        op("duplicate", &["node_id"], json!({"node_id": s(""), "offset": vec3("m")})),
+        op("remove", &["id"], json!({"id": s("ノード・道路・散布・ライト・カメラの ID。モデルと履歴は消えない")})),
+        op("set_terrain", &["terrain"], json!({"terrain": terrain()})),
+        op("clear_terrain", &[], json!({})),
+        op("set_road", &["name", "road"], json!({"id": s("直すときだけ"), "name": s(""), "road": obj(&["points"], json!({"points": {"type": "array", "minItems": 2, "maxItems": 200, "items": pair("[x, z] m"), "description": "中心線が通る点"},
+            "width_m": num("既定 7", 1.0, 60.0), "shoulder_m": num("元の地形に戻るまで。既定 12", 0.5, 200.0), "snow": num("残る雪", 0.0, 1.0), "markings": flag("白線")}))})),
+        op("set_scatter", &["name", "asset_id", "rules"], json!({"id": s("直すときだけ"), "name": s(""), "asset_id": s(""), "revision_id": s("省くと、新しい散布ではいまの版、直すときは固定済みの版"), "visible": {"type": "boolean"}, "rules": rules()})),
+        op("set_environment", &["environment"], json!({"environment": obj(&[], environment)})),
+        op("set_light", &["light"], json!({"light": obj(&["name", "kind", "location", "power_w"], json!({"id": s("直すときだけ"), "name": s(""), "kind": {"enum": ["point", "spot"]}, "location": vec3("m"), "direction": vec3("スポットの向き"),
+            "color": color("線形 RGB"), "power_w": num("放射束 W (Blender と同じ)。影は落とさない", 0.0, 1.0e9), "cone_deg": num("スポットの全角", 1.0, 179.0), "visible": {"type": "boolean"}}))})),
+        op("set_camera", &["name", "location"], json!({"id": s("直すときだけ"), "name": s(""), "location": vec3("m"), "rotation_deg": vec3("度。向きは look_at でも指定できる"), "look_at": vec3("見る点 m"),
+            "focal_length_mm": num("既定 35", 1.0, 2000.0), "sensor_height_mm": num("既定 24", 1.0, 200.0), "near_m": num("既定 0.1", 0.001, 100.0), "exposure_ev": num("省くと環境の露出", -16.0, 24.0), "keyframes": key(json!({"look_at": vec3("見る点 m")}))})),
+        op("use_camera", &["camera_id"], json!({"camera_id": s("")})),
+    ]}})
+}
+
+pub(crate) fn all() -> Vec<Tool> {
+    let t = |name, read_only, description, schema, run| Tool { name, description, read_only, schema, run };
+    let size = json!({"width": int("px", 64, 4096), "height": int("px", 64, 4096), "time": num("動きの時刻 (秒)", 0.0, 86400.0)});
+    vec![
+        t(
+            "world_create",
+            false,
+            "作品の中に、新しい世界 (モデルを並べ、地形・空・光・カメラを持つシーン) を作る。造形のモデルと履歴は変わらない",
+            obj(&["project", "name"], with(with(project(), request()), json!({"name": s("世界の名前")}))),
+            |k, v| {
+                let payload = v.to_string();
+                let a: CreateWorld = args(v)?;
+                let store = k.open_project(&a.project)?;
+                let edit = k.edit_with(&format!("世界「{}」を作成", a.name), None, a.request_id, payload);
+                let made = k.create_world(&store, &edit, &a.name)?;
+                Ok(k.inspect_world(&store, &made.world_id)?.into())
+            },
+        ),
+        t("world_list", true, "作品の中の世界の一覧", obj(&["project"], project()), |k, v| {
+            let a: ProjectOnly = args(v)?;
+            Ok(json!({"worlds": k.list_worlds(&k.open_project(&a.project)?)?}).into())
+        }),
+        t(
+            "world_inspect",
+            true,
+            "世界の配置・固定している版・地面との隙間・地形・道路・散布・光・カメラと、編集に必要な generation",
+            obj(&["project", "world_id"], with(project(), world())),
+            |k, v| {
+                let a: WorldArg = args(v)?;
+                Ok(k.inspect_world(&k.open_project(&a.project)?, &a.world_id)?.into())
+            },
+        ),
+        t(
+            "world_edit",
+            false,
+            "世界を直す。操作の列をまとめて適用し、1 つでも失敗すれば何も変わらない。列全体が 1 回の取り消しで戻る。結果の ids は、操作ごとの対象の ID",
+            obj(
+                &["project", "world_id", "base_generation", "operations"],
+                with(
+                    with(project(), world()),
+                    with(with(request(), world_base()), json!({"label": s("履歴に残す説明"), "operations": operations()})),
+                ),
+            ),
+            |k, v| {
+                let payload = v.to_string();
+                let a: EditWorld = args(v)?;
+                let store = k.open_project(&a.project)?;
+                let label = a.label.unwrap_or_else(|| format!("世界を編集 ({} 件)", a.operations.len()));
+                let edit = k.edit_with(&label, Some(a.base_generation), a.request_id, payload);
+                Ok(json!(k.edit_world(&store, &edit, &a.world_id, &a.operations)?).into())
+            },
+        ),
+        t(
+            "world_undo",
+            false,
+            "この世界の直前の編集を取り消す。ほかの世界と造形は変わらない",
+            obj(&["project", "world_id", "base_generation"], with(with(project(), world()), world_base())),
+            |k, v| {
+                let a: StepWorld = args(v)?;
+                Ok(json!({"generation": k.step_world(&k.open_project(&a.project)?, &a.world_id, Some(a.base_generation), false)?}).into())
+            },
+        ),
+        t(
+            "world_redo",
+            false,
+            "取り消したこの世界の編集をやり直す",
+            obj(&["project", "world_id", "base_generation"], with(with(project(), world()), world_base())),
+            |k, v| {
+                let a: StepWorld = args(v)?;
+                Ok(json!({"generation": k.step_world(&k.open_project(&a.project)?, &a.world_id, Some(a.base_generation), true)?}).into())
+            },
+        ),
+        t(
+            "world_probe",
+            true,
+            "地面の高さ・傾き・法線・乗っている道路を、指定した点で調べる",
+            obj(
+                &["project", "world_id", "points"],
+                with(
+                    with(project(), world()),
+                    json!({"points": {"type": "array", "minItems": 1, "maxItems": 1000, "items": pair("[x, z] m")}}),
+                ),
+            ),
+            |k, v| {
+                let a: ProbeWorld = args(v)?;
+                Ok(k.probe_world(&k.open_project(&a.project)?, &a.world_id, &a.points)?.into())
+            },
+        ),
+        t(
+            "world_capture",
+            true,
+            "界のレンダラーで世界を描いた画像を返す。camera_id が無ければ使用中のカメラ。eye と look_at で、カメラを置かずに見ることもできる",
+            obj(
+                &["project", "world_id"],
+                with(
+                    with(project(), world()),
+                    with(
+                        size.clone(),
+                        json!({"camera_id": s(""), "eye": vec3("見る位置 m"), "look_at": vec3("見る点 m"), "quality": {"enum": ["draft", "standard", "high"]}}),
+                    ),
+                ),
+            ),
+            |k, mut v| {
+                let store = take_project(k, &mut v)?;
+                let p: CaptureParams = args(v)?;
+                let (value, png) = k.capture_world(&store, &p)?;
+                Ok(Output { value, png: Some(png) })
+            },
+        ),
+        t(
+            "world_render",
+            false,
+            "同じ世界を Blender の Cycles で描き、界の描画と数値で比べるジョブ。形・材質・空・太陽・カメラ・露出を揃え、揃えられないものは結果に書く。2 枚の画像は derived/ に置く",
+            obj(
+                &["project", "world_id"],
+                with(
+                    with(with(project(), world()), with(request(), wait())),
+                    with(size, json!({"camera_id": s(""), "samples": int("既定 128", 1, 4096)})),
+                ),
+            ),
+            |k, mut v| {
+                let (wait, request_id) = take_job(&mut v)?;
+                let store = take_project(k, &mut v)?;
+                let p: WorldRenderParams = args(v)?;
+                if p.head.is_some() {
+                    return Err(KaiError::invalid("head は指定できません"));
+                }
+                let j = k.render_world(&store, p, JobOptions { request_id, retry_of: None })?;
+                Ok(job_view(k.wait_job(&store, &j.id, wait)?).into())
+            },
+        ),
+        t(
+            "world_export",
+            false,
+            "世界の形・材質・テクスチャ・カメラを 1 つの GLB にして exports/ へ書く。空と光は入らない。同じ名前があれば上書きせず失敗する",
+            obj(&["project", "world_id", "file"], with(with(project(), world()), json!({"file": s("例: world.glb")}))),
+            |k, v| {
+                let a: ExportWorld = args(v)?;
+                Ok(k.export_world(&k.open_project(&a.project)?, &a.world_id, &a.file)?.into())
+            },
+        ),
+        t(
+            "world_resource_import",
+            false,
+            "imports/ に置いた HDRI (.hdr、横縦 2:1) か高さマップ (.png) を、世界で使えるように登録する。返った resource を world_edit に渡す",
+            obj(&["project", "path"], with(project(), json!({"path": s("例: imports/sky.hdr")}))),
+            |k, v| {
+                let a: ImportResource = args(v)?;
+                Ok(k.import_resource(&k.open_project(&a.project)?, &a.path)?.into())
+            },
+        ),
+        t(
+            "asset_copy",
+            false,
+            "同じ保存先にある別のプロジェクトから、モデルの 1 つの版を原本ごと複製する。元のプロジェクトは変わらない。由来と SHA-256 が残る",
+            obj(
+                &["project", "from_project", "asset_id"],
+                with(
+                    with(project(), request()),
+                    json!({"from_project": s("複製元のプロジェクト"), "asset_id": s("複製元のモデル"), "revision_id": s("省くと、複製元でいま使っている版")}),
+                ),
+            ),
+            |k, v| {
+                let payload = v.to_string();
+                let a: CopyAsset = args(v)?;
+                let (store, from) = (k.open_project(&a.project)?, k.open_project(&a.from_project)?);
+                let edit = k.edit_with(&format!("「{}」から複製", a.from_project), None, a.request_id, payload);
+                let made = k.copy_asset(&store, &edit, &from, &a.asset_id, a.revision_id.as_deref())?;
+                created(&store, made)
+            },
+        ),
+    ]
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectOnly {
+    project: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateWorld {
+    project: String,
+    name: String,
+    request_id: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorldArg {
+    project: String,
+    world_id: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditWorld {
+    project: String,
+    world_id: String,
+    base_generation: u64,
+    request_id: Option<String>,
+    label: Option<String>,
+    operations: Vec<WorldOp>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StepWorld {
+    project: String,
+    world_id: String,
+    base_generation: u64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProbeWorld {
+    project: String,
+    world_id: String,
+    points: Vec<[f32; 2]>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportWorld {
+    project: String,
+    world_id: String,
+    file: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportResource {
+    project: String,
+    path: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CopyAsset {
+    project: String,
+    from_project: String,
+    asset_id: String,
+    revision_id: Option<String>,
+    request_id: Option<String>,
+}

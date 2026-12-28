@@ -134,8 +134,10 @@ fn e2e_gpu_draws_the_right_shape_and_colour() {
     use kai_core::service::{PreviewItem, PreviewRequest};
     let mesh = Primitive::Box { size: [2.0, 1.0, 1.0] }.build().unwrap();
     let material = Material { base_color: [0.8, 0.02, 0.02, 1.0], ..Default::default() };
-    let model =
-        std::sync::Arc::new(Model { parts: vec![Part { name: "b".into(), parent: None, object: None, mesh, material }], warnings: vec![] });
+    let model = std::sync::Arc::new(Model {
+        parts: vec![Part { name: "b".into(), parent: None, object: None, mesh, material, textures: Default::default() }],
+        warnings: vec![],
+    });
     let draw = |wireframe| {
         let items = vec![PreviewItem { model: model.clone(), world: glam::Mat4::IDENTITY, material: None }];
         kai_render::Headless::default()
@@ -215,7 +217,7 @@ fn e2e_gpu_mirrored_objects_show_their_outside() {
     let gpu = kai_render::Headless::default();
     let draw = |p: Primitive, double_sided: bool, world: Mat4| {
         let material = Material { base_color: [0.8, 0.02, 0.02, 1.0], double_sided, ..Default::default() };
-        let part = Part { name: "m".into(), parent: None, object: None, mesh: p.build().unwrap(), material };
+        let part = Part { name: "m".into(), parent: None, object: None, mesh: p.build().unwrap(), material, textures: Default::default() };
         let items = vec![PreviewItem { model: std::sync::Arc::new(Model { parts: vec![part], warnings: vec![] }), world, material: None }];
         gpu.pixels(&PreviewRequest { items, width: 300, height: 300, yaw_deg: 35.0, pitch_deg: 30.0, wireframe: false }).unwrap()
     };
@@ -237,8 +239,17 @@ fn e2e_gpu_wireframe_stays_within_the_memory_budget() {
     use kai_core::geom::{Material, Model, Part, Primitive, measure::model_bounds};
     use kai_render::{Camera, Item, Scene};
     let mesh = Primitive::Sphere { radius: 1.0, segments: 64 }.build().unwrap();
-    let model =
-        Model { parts: vec![Part { name: "s".into(), parent: None, object: None, mesh, material: Material::default() }], warnings: vec![] };
+    let model = Model {
+        parts: vec![Part {
+            name: "s".into(),
+            parent: None,
+            object: None,
+            mesh,
+            material: Material::default(),
+            textures: Default::default(),
+        }],
+        warnings: vec![],
+    };
     let mut r = kai_render::Headless::default().renderer().unwrap();
     r.resize([64, 64]);
     let scene = |wireframe| Scene {
@@ -280,6 +291,43 @@ fn e2e_rounded_cone_is_not_reported_as_wrong() {
         // 縁を丸めた分、直径は小さくなっている
         assert!(j["result"]["measurement"]["size"][0].as_f64().unwrap() < 0.395, "{j}");
     }
+}
+
+// Integrity: INV-005, INV-008
+#[test]
+#[ignore = "e2e: 実物の Blender が要る"]
+fn e2e_smooth_surfaces_are_cut_without_losing_their_shape() {
+    use kai_core::geom::glb;
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Client::start(d.path());
+    c.ok("project_create", json!({"project": "e2e"}));
+    // 半径 1・長さ 4 の円柱を、曲面で作る。法線の正解が分かる
+    let ring = |x: f32, r: f32| -> Value {
+        (0..16).map(|i| (i as f32 / 16.0 * std::f32::consts::TAU).sin_cos()).map(|(s, c)| json!([x, r * c, r * s])).collect()
+    };
+    let hole = json!({"sections": [[[-0.3, -2, -0.2], [0.3, -2, -0.2], [0.3, -2, 0.2], [-0.3, -2, 0.2]], [[-0.3, 2, -0.2], [0.3, 2, -0.2], [0.3, 2, 0.2], [-0.3, 2, 0.2]]]});
+    let j = c.ok("blender_generate", json!({"project": "e2e", "name": "曲面", "wait_seconds": 50, "parts": [
+        {"name": "胴", "shape": "loft", "location": [0, 1, 0], "loft": {"sections": [ring(-2.0, 1.0), ring(0.0, 1.0), ring(2.0, 1.0)], "steps": [8, 4]},
+         "cuts": [{"shape": "loft", "loft": hole}, {"shape": "cylinder", "size": [0.5, 3, 0.5], "location": [1.2, 0, 0], "segments": 64}]},
+        {"name": "羽根", "shape": "loft", "location": [0, 5, 0], "rotation_deg": [0, 30, 0],
+         "loft": {"sections": [ring(1.0, 0.1), ring(2.0, 0.2)], "repeat": {"axis": "z", "count": 5}}}
+    ]}));
+    assert_eq!((&j["status"], &j["result"]["verification"]), (&json!("succeeded"), &json!("pass")), "{j}");
+    assert!(j["result"]["measurement"]["volume"].is_number(), "閉じている");
+    let file = d.path().join("e2e/revisions").join(j["result"]["revision_id"].as_str().unwrap()).join("display.glb");
+    let model = glb::read(&std::fs::read(file).unwrap()).unwrap();
+    let body = model.parts.iter().find(|p| p.object_name() == "胴").unwrap();
+    // 側面に残った点の法線は、くり抜いた後も軸から外を向く
+    let mut seen = 0;
+    for (p, n) in body.mesh.positions.iter().zip(&body.mesh.normals) {
+        let r = glam::Vec3::new(0.0, p[1] - 1.0, p[2]);
+        let n = glam::Vec3::from(*n);
+        if (r.length() - 1.0).abs() < 0.01 && p[0].abs() < 1.99 && n.dot(r) > 0.8 {
+            seen += 1;
+            assert!(n.dot(r.normalize()) > 0.998, "{p:?} {n:?}");
+        }
+    }
+    assert!(seen > 500, "{seen}");
 }
 
 // Integrity: INV-001

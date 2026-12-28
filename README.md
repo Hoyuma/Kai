@@ -5,6 +5,8 @@ AI と人が一緒に 3D を作り、**なぜ現実的なのかを測って確�
 
 ![スマホで回して確かめる](docs/design/screens/phone-3d.jpg) ![レンダリングを回す](docs/design/screens/phone-turn.jpg)
 
+![世界: 地形・道路・森・空の中に車を置く](docs/design/screens/world.png)
+
 ![試作車の 2 つの版を並べて比べる](docs/design/screens/compare.png)
 
 ## 必要なもの
@@ -44,9 +46,11 @@ cargo build --release
 | Blender で直す | 「Blender で開く」で複製を直し、保存して「取り込み」 |
 | 外で作ったものを入れる | 「取り込み」(.glb / .blend)、または `kai-cli import <作品> <ファイル>` |
 | スマホで見る | AI に「スマホで見せて」と頼む。または右の「スマホ用に書き出す」。返事は「返事を貼る」 |
+| 世界を作る | 上の「世界」→「新しい世界」。左の「モデルの棚」から「置く」「散らす」、右で空・地形・道路・ライト |
+| 撮る | 上の「撮影」→「いまの視点にカメラを置く」→「静止画を撮る」。「Cycles で描いて比べる」で差を数値にする |
 | 動きを付ける | 下の「動き」で時刻を選び、姿勢を記録して再生 |
 
-GLB で読めるもの・読めないものは [契約 §2](docs/contracts/CONTRACTS.md)。テクスチャは 0.1 では表示しない。
+GLB で読めるもの・読めないものは [契約 §2](docs/contracts/CONTRACTS.md)。テクスチャは「世界」で表示し、「造形」では表示しない。
 
 ## AI から使う (MCP)
 

@@ -1508,6 +1508,7 @@ name = "kai-cli"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "image",
  "kai-core",
  "kai-geom",
  "kai-net",
@@ -1536,6 +1537,7 @@ version = "0.1.0"
 dependencies = [
  "glam",
  "gltf",
+ "image",
  "serde",
  "serde_json",
 ]
@@ -1559,6 +1561,7 @@ dependencies = [
  "kai-core",
  "kai-geom",
  "pollster",
+ "serde_json",
  "wgpu",
 ]
 

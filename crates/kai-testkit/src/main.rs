@@ -1,6 +1,6 @@
 //! 偽の Blender。本物のワーカーと同じ約束 (request.json → report.json・display.glb・source.blend) を守る。
 //! 依頼の最初の部品の名前で、失敗のしかたを選ぶ。
-use kai_core::geom::{Material, Model, Part, Primitive, Transform, glb, measure};
+use kai_core::geom::{Material, Mesh, Model, Part, Primitive, Transform, glb, measure};
 use serde_json::{Value, json};
 use std::{fs, process::exit, thread::sleep, time::Duration};
 
@@ -24,6 +24,15 @@ fn main() {
     println!("KAI_PROGRESS {}", json!({"progress": 0.5, "message": "偽のエンジンで作成中"}));
     if req["mode"] == "render" {
         fs::write("render.png", b"\x89PNG fake").unwrap();
+        fs::write("report.json", json!({"ok": true, "device": "fake"}).to_string()).unwrap();
+        return;
+    }
+    if req["mode"] == "world" {
+        assert!(req["sun"]["irradiance"][0].as_f64().unwrap() > 0.0 && req["camera"]["yfov"].as_f64().unwrap() > 0.0);
+        glb::read(&fs::read("base.glb").unwrap()).unwrap();
+        // 渡された空を、そのまま結果の画像として返す
+        fs::write("render.png", b"\x89PNG fake").unwrap();
+        fs::copy("sky.hdr", "linear.hdr").unwrap();
         fs::write("report.json", json!({"ok": true, "device": "fake"}).to_string()).unwrap();
         return;
     }
@@ -54,6 +63,17 @@ fn main() {
     }
     let mut size: [f32; 3] = serde_json::from_value(part["size"].clone()).unwrap_or([1.0; 3]);
     let asked = size;
+    let given = part["mesh"].is_object().then(|| {
+        let triangles: Vec<[u32; 3]> = serde_json::from_value(part["mesh"]["triangles"].clone()).unwrap();
+        let mut m = Mesh { positions: serde_json::from_value(part["mesh"]["positions"].clone()).unwrap(), ..Default::default() };
+        // 縁を閉じ損ねたエンジンのふりをする
+        let skip = usize::from(part["name"] == "torn");
+        m.indices = triangles.into_iter().skip(skip).flatten().collect();
+        m.compute_normals();
+        m.uvs = vec![[0.0; 2]; m.positions.len()];
+        size = measure::bounds_of(&m, Default::default()).unwrap().size();
+        m
+    });
     if part["name"] == "wrong-size" {
         size[0] *= 1.5;
     }
@@ -62,8 +82,9 @@ fn main() {
             name: "p".into(),
             parent: None,
             object: None,
-            mesh: Primitive::Box { size }.build().unwrap(),
+            mesh: given.unwrap_or_else(|| Primitive::Box { size }.build().unwrap()),
             material: serde_json::from_value(part["material"].clone()).unwrap_or(Material::default()),
+            textures: Default::default(),
         }],
         warnings: vec![],
     };
@@ -107,6 +128,7 @@ fn solid() {
             object: None,
             mesh: Primitive::Box { size }.build().unwrap(),
             material: Material::default(),
+            textures: Default::default(),
         }],
         warnings: vec![],
     };

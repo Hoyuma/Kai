@@ -1,5 +1,7 @@
 //! AI と CLI に見せるツールの一覧。名前・スキーマ・処理をここ 1 か所に置く (ADR 0005)。
 
+use crate::blender::outline;
+use crate::job::Job;
 use crate::model::{FileRole, Recipe};
 use crate::service::*;
 use crate::{KaiError, Result};
@@ -28,78 +30,124 @@ pub struct Tool {
     pub description: &'static str,
     pub read_only: bool,
     pub schema: Value,
-    run: Handler,
+    pub(crate) run: Handler,
 }
 
-fn args<T: DeserializeOwned>(v: Value) -> Result<T> {
+pub(crate) fn args<T: DeserializeOwned>(v: Value) -> Result<T> {
     serde_json::from_value(v).map_err(|e| KaiError::invalid(format!("引数が正しくありません: {e}")))
 }
 
-fn obj(required: &[&str], props: Value) -> Value {
+pub(crate) fn job_view(mut j: Job) -> Value {
+    j.params = outline(j.params);
+    json!(j)
+}
+
+pub(crate) fn obj(required: &[&str], props: Value) -> Value {
     json!({"type": "object", "additionalProperties": false, "required": required, "properties": props})
 }
-fn with(mut a: Value, b: Value) -> Value {
+pub(crate) fn with(mut a: Value, b: Value) -> Value {
     for (k, v) in b.as_object().expect("object") {
         a[k] = v.clone();
     }
     a
 }
-fn s(d: &str) -> Value {
+pub(crate) fn s(d: &str) -> Value {
     json!({"type": "string", "description": d})
 }
-fn vec3(d: &str) -> Value {
+pub(crate) fn vec3(d: &str) -> Value {
     json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": d})
 }
-fn int(d: &str, lo: u32, hi: u32) -> Value {
+pub(crate) fn int(d: &str, lo: u32, hi: u32) -> Value {
     json!({"type": "integer", "minimum": lo, "maximum": hi, "description": d})
 }
-fn material() -> Value {
+pub(crate) fn material() -> Value {
     json!({"type": "object", "additionalProperties": false, "description": "metallic-roughness の材質。色は線形 RGBA 0〜1",
         "properties": {"name": {"type": "string"}, "base_color": {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1}, "minItems": 4, "maxItems": 4},
             "metallic": {"type": "number", "minimum": 0, "maximum": 1}, "roughness": {"type": "number", "minimum": 0, "maximum": 1},
-            "emissive": vec3("発光 (線形 RGB)"), "double_sided": {"type": "boolean"}}})
+            "emissive": vec3("発光 (線形 RGB)"), "double_sided": {"type": "boolean"},
+            "alpha_mode": {"enum": ["opaque", "mask", "blend"], "description": "base_color の 4 つ目の使い方。世界の表示だけに効く。blend は屈折しない"},
+            "clearcoat": {"type": "number", "minimum": 0, "maximum": 1, "description": "塗装の上の透明な層。世界の表示と Cycles に効く"}, "clearcoat_roughness": {"type": "number", "minimum": 0, "maximum": 1}}})
 }
 fn primitive() -> Value {
     json!({"description": "基本形状。原点は中心、単位は m", "oneOf": [
         obj(&["shape", "size"], json!({"shape": {"const": "box"}, "size": vec3("[x, y, z] m")})),
         obj(&["shape", "radius"], json!({"shape": {"const": "sphere"}, "radius": {"type": "number"}, "segments": int("4 の倍数", 4, 512)})),
         obj(&["shape", "radius", "height"], json!({"shape": {"const": "cylinder"}, "radius": {"type": "number"}, "height": {"type": "number", "description": "Y 方向"}, "segments": int("4 の倍数", 4, 512)})),
+        obj(&["shape", "height"], json!({"shape": {"const": "conifer"}, "height": {"type": "number", "description": "先端までの高さ m。原点は根元。材質は形と一緒に決まる"}, "seed": {"type": "integer", "minimum": 0}, "snow": {"type": "number", "minimum": 0, "maximum": 1}})),
+        obj(&["shape", "size"], json!({"shape": {"const": "rock"}, "size": vec3("およその大きさ [x, y, z] m"), "seed": {"type": "integer", "minimum": 0}, "snow": {"type": "number", "minimum": 0, "maximum": 1}})),
         obj(&["shape", "size"], json!({"shape": {"const": "plane"}, "size": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[x, z] m"}})),
     ]})
 }
-fn project() -> Value {
+pub(crate) fn project() -> Value {
     json!({"project": s("プロジェクト名 (project_list で確認)")})
 }
-fn request() -> Value {
+pub(crate) fn request() -> Value {
     json!({"request_id": s("再送しても二重に適用しないための依頼 ID。依頼ごとに新しい値を使い、再送のときだけ同じ値にする")})
 }
-fn base() -> Value {
+pub(crate) fn base() -> Value {
     json!({"base_generation": {"type": "integer", "minimum": 0, "description": "scene_inspect で見た generation。違えば conflict になる"}})
 }
-fn wait() -> Value {
+pub(crate) fn wait() -> Value {
     json!({"wait_seconds": int("完了を待つ秒数。過ぎたら途中の状態を返す", 0, MAX_WAIT as u32)})
 }
 
 pub fn all() -> Vec<Tool> {
+    let mut list = modeling();
+    list.extend(crate::world_tools::all());
+    list
+}
+
+fn modeling() -> Vec<Tool> {
     let t = |name, read_only, description, schema, run| Tool { name, description, read_only, schema, run };
     let part_common = json!({"size": vec3("界の軸での外形 [x, y, z] m。Y が上"), "location": vec3("中心の位置 m"), "rotation_deg": vec3("内在的 XYZ オイラー角。度"), "segments": int("丸い形の分割数。4 の倍数", 4, 256)});
-    let shape = json!({"shape": {"enum": ["box", "sphere", "cylinder", "cone", "torus"], "description": "cylinder と cone の軸は Y。torus は XZ 平面に寝て、太さは size の y"}});
     let bevel = json!({"bevel": obj(&["width"], json!({"width": {"type": "number", "description": "m"}, "segments": int("丸めの分割数。solidcraft_generate では使わない", 1, 16)}))});
-    let cut = obj(&["shape", "size"], with(shape.clone(), with(part_common.clone(), json!({"location": vec3("部品の中心からの位置 m")}))));
-    let part = obj(
-        &["name", "shape", "size"],
-        with(
-            with(shape, part_common),
-            with(
-                bevel.clone(),
-                json!({"name": s("部品の名前。重複不可"), "cuts": {"type": "array", "items": cut, "description": "くり抜く形"}, "material": material()}),
-            ),
-        ),
+    let axis = |d: &str| json!({"enum": ["x", "y", "z"], "description": d});
+    let strength = json!({"type": "number", "minimum": 0, "maximum": 1, "description": "0 で滑らか、1 で角"});
+    let loft = obj(
+        &["sections"],
+        json!({
+            "sections": {"type": "array", "minItems": 2, "maxItems": 128, "description": "断面の並び。面はすべての点を通る", "items": {"type": "array", "minItems": 2, "maxItems": 128, "items": vec3("location からの位置 m"), "description": "輪を回る順の点。数はすべての断面で同じ。両端の断面は、全部同じ点にすると 1 点に閉じる"}},
+            "mirror": axis("半分だけ書き、この軸の向きに折り返す。折り返す面の上に置けるのは最初と最後の点だけ"),
+            "closed": {"type": "boolean", "description": "最後の断面を最初につなぐ (輪・縁取り)"},
+            "creases": {"type": "array", "maxItems": 128, "description": "点の列に沿う折れ目", "items": obj(&["point", "strength"], json!({"point": int("断面の中の点の番号 (0 から)", 0, 127), "strength": strength.clone(), "first": int("効き始める断面。省くと最初から", 0, 127), "last": int("効き終わる断面。省くと最後まで", 0, 127)}))},
+            "section_creases": {"type": "array", "maxItems": 128, "description": "断面に沿う折れ目", "items": obj(&["section", "strength"], json!({"section": int("断面の番号 (0 から)", 0, 127), "strength": strength}))},
+            "steps": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 1, "maximum": 16}, "description": "[断面の間, 点の間] の分割。既定 [4, 4]"},
+            "repeat": obj(&["axis", "count"], json!({"axis": axis("部品の原点を通る軸"), "count": int("等間隔に並べる数", 2, 64)})),
+        }),
     );
+    // SolidCraft には曲面が無いので、loft を含まない形を見せる
+    let part = |curved: bool| {
+        let mut names = vec!["box", "sphere", "cylinder", "cone", "torus"];
+        let mut shape = json!({"shape": {"description": "cylinder と cone の軸は Y。torus は XZ 平面に寝て、太さは size の y"}});
+        let mut common = part_common.clone();
+        let mut need = vec!["shape", "size"];
+        if curved {
+            names.push("loft");
+            shape["shape"]["description"] = json!(
+                "cylinder と cone の軸は Y。torus は XZ 平面に寝て、太さは size の y。loft は断面をつないだ滑らかな曲面で、size の代わりに loft を渡す。bevel は付けられない"
+            );
+            shape["loft"] = loft.clone();
+            common["size"] = vec3("界の軸での外形 [x, y, z] m。Y が上。loft 以外では必須");
+            need.pop();
+        }
+        shape["shape"]["enum"] = json!(names);
+        let cut = obj(&need, with(shape.clone(), with(common.clone(), json!({"location": vec3("部品の中心 (loft は原点) からの位置 m")}))));
+        need.insert(0, "name");
+        obj(
+            &need,
+            with(
+                with(shape, common),
+                with(
+                    bevel.clone(),
+                    json!({"name": s("部品の名前。重複不可"), "cuts": {"type": "array", "items": cut, "description": "くり抜く形"}, "material": material()}),
+                ),
+            ),
+        )
+    };
     let edit = obj(
         &["object"],
         with(
-            bevel,
+            bevel.clone(),
             json!({"object": s("直す部品の名前 (revision_inspect の parts の object)"), "delete": {"type": "boolean"}, "size": vec3("新しい外形 m。くり抜いた部品では、穴と角の丸めも一緒に伸び縮みする (警告が付く)"), "location": vec3("新しい位置 m"), "rotation_deg": vec3("度"), "material": material()}),
         ),
     );
@@ -276,7 +324,7 @@ pub fn all() -> Vec<Tool> {
                 let edit = k.edit_with("取り込み", None, request_id.clone(), payload);
                 match k.import(&store, &edit, p, JobOptions { request_id, retry_of: None })? {
                     Imported::Done(c) => created(&store, c),
-                    Imported::Job(j) => Ok(json!(k.wait_job(&store, &j.id, wait)?).into()),
+                    Imported::Job(j) => Ok(job_view(k.wait_job(&store, &j.id, wait)?).into()),
                 }
             },
         ),
@@ -307,37 +355,37 @@ pub fn all() -> Vec<Tool> {
         t(
             "blender_generate",
             false,
-            "Blender を起動して部品を組み合わせたモデルを作り、原本 (.blend) と表示用 (GLB) を界に登録するジョブ。新しく作るときは name と parts、既存モデルの修正版は asset_id と edits (部品を足すなら parts も) を渡す。元の版は残る。新しいモデルは原点を基準に置かれるので、並べるときは node_update で動かす。wait_seconds で完了を待つか、job_status で確認する",
+            "Blender を起動して部品を組み合わせたモデルを作り (箱などの基本の形と、断面をつないだ滑らかな曲面 loft)、原本 (.blend) と表示用 (GLB) を界に登録するジョブ。新しく作るときは name と parts、既存モデルの修正版は asset_id と edits (部品を足すなら parts も) を渡す。元の版は残る。新しいモデルは原点を基準に置かれるので、並べるときは node_update で動かす。wait_seconds で完了を待つか、job_status で確認する",
             obj(
                 &["project"],
                 with(
                     with(project(), with(request(), wait())),
-                    json!({"name": s("新しいモデルの名前"), "asset_id": s("修正版を作るモデルの ID"), "parts": {"type": "array", "maxItems": 500, "items": part.clone()}, "edits": {"type": "array", "maxItems": 500, "items": edit}, "note": s("変更の説明"), "prompt": s("人の依頼文。履歴に残る")}),
+                    json!({"name": s("新しいモデルの名前"), "asset_id": s("修正版を作るモデルの ID"), "parts": {"type": "array", "maxItems": 500, "items": part(true)}, "edits": {"type": "array", "maxItems": 500, "items": edit}, "note": s("変更の説明"), "prompt": s("人の依頼文。履歴に残る")}),
                 ),
             ),
             |k, mut v| {
                 let (wait, request_id) = take_job(&mut v)?;
                 let store = take_project(k, &mut v)?;
                 let j = k.generate(&store, args(v)?, JobOptions { request_id, retry_of: None })?;
-                Ok(json!(k.wait_job(&store, &j.id, wait)?).into())
+                Ok(job_view(k.wait_job(&store, &j.id, wait)?).into())
             },
         ),
         t(
             "solidcraft_generate",
             false,
-            "SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッドを作り、原本 (.sc)・STEP・表示用 GLB を界に登録するジョブ。寸法精度の要る機械部品や、同じ形を Blender と比べたいときに使う。楕円の球・円柱と、球・ドーナツの角の丸めは作れない。segments (bevel の中も) は使わない。新しく作るときは name と parts を渡す。部品ごとの修正 (edits) はできないので、既存モデルを直すときは asset_id と、作り直す parts の全部を渡す",
+            "SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッドを作り、原本 (.sc)・STEP・表示用 GLB を界に登録するジョブ。寸法精度の要る機械部品や、同じ形を Blender と比べたいときに使う。楕円の球・円柱、球・ドーナツの角の丸め、滑らかな曲面 (loft) は作れない。segments (bevel の中も) は使わない。新しく作るときは name と parts を渡す。部品ごとの修正 (edits) はできないので、既存モデルを直すときは asset_id と、作り直す parts の全部を渡す",
             obj(
                 &["project", "parts"],
                 with(
                     with(project(), with(request(), wait())),
-                    json!({"name": s("新しいモデルの名前"), "asset_id": s("修正版を作るモデルの ID"), "parts": {"type": "array", "minItems": 1, "maxItems": 500, "items": part}, "note": s("変更の説明"), "prompt": s("人の依頼文。履歴に残る")}),
+                    json!({"name": s("新しいモデルの名前"), "asset_id": s("修正版を作るモデルの ID"), "parts": {"type": "array", "minItems": 1, "maxItems": 500, "items": part(false)}, "note": s("変更の説明"), "prompt": s("人の依頼文。履歴に残る")}),
                 ),
             ),
             |k, mut v| {
                 let (wait, request_id) = take_job(&mut v)?;
                 let store = take_project(k, &mut v)?;
                 let j = k.generate_solid(&store, args(v)?, JobOptions { request_id, retry_of: None })?;
-                Ok(json!(k.wait_job(&store, &j.id, wait)?).into())
+                Ok(job_view(k.wait_job(&store, &j.id, wait)?).into())
             },
         ),
         t(
@@ -355,7 +403,7 @@ pub fn all() -> Vec<Tool> {
                 let (wait, request_id) = take_job(&mut v)?;
                 let store = take_project(k, &mut v)?;
                 let j = k.render(&store, args(v)?, JobOptions { request_id, retry_of: None })?;
-                Ok(json!(k.wait_job(&store, &j.id, wait)?).into())
+                Ok(job_view(k.wait_job(&store, &j.id, wait)?).into())
             },
         ),
         t(
@@ -386,7 +434,7 @@ pub fn all() -> Vec<Tool> {
                     let jobs: Vec<Value> = store.jobs()?.into_iter().take(50).map(|j| json!({"job_id": j.id, "kind": j.kind, "engine": j.engine, "status": j.status, "progress": j.progress, "message": j.message, "created_at": j.created_at})).collect();
                     return Ok(json!({"jobs": jobs}).into());
                 };
-                let mut v = json!(k.wait_job(&store, &id, Duration::from_secs(a.wait_seconds.min(MAX_WAIT)))?);
+                let mut v = job_view(k.wait_job(&store, &id, Duration::from_secs(a.wait_seconds.min(MAX_WAIT)))?);
                 if a.include_log {
                     v["log"] = json!(store.job_log(&id, 8000)?);
                 }
@@ -403,7 +451,7 @@ pub fn all() -> Vec<Tool> {
                 let store = k.open_project(&a.project)?;
                 let id = a.job_id.ok_or_else(|| KaiError::invalid("job_id が必要です"))?;
                 store.request_cancel(&id)?;
-                Ok(json!(k.wait_job(&store, &id, Duration::from_secs(10))?).into())
+                Ok(job_view(k.wait_job(&store, &id, Duration::from_secs(10))?).into())
             },
         ),
         t(
@@ -416,7 +464,7 @@ pub fn all() -> Vec<Tool> {
                 let a: JobArg = args(v)?;
                 let store = k.open_project(&a.project)?;
                 let j = k.retry(&store, &a.job_id.ok_or_else(|| KaiError::invalid("job_id が必要です"))?, request_id)?;
-                Ok(json!(k.wait_job(&store, &j.id, wait)?).into())
+                Ok(job_view(k.wait_job(&store, &j.id, wait)?).into())
             },
         ),
         t(
@@ -505,7 +553,7 @@ pub fn all() -> Vec<Tool> {
                 let (wait, request_id) = take_job(&mut v)?;
                 let store = take_project(k, &mut v)?;
                 let j = k.export_review(&store, args(v)?, JobOptions { request_id, retry_of: None })?;
-                Ok(json!(k.wait_job(&store, &j.id, wait)?).into())
+                Ok(job_view(k.wait_job(&store, &j.id, wait)?).into())
             },
         ),
         t(
@@ -600,7 +648,7 @@ pub fn markdown() -> String {
     o
 }
 
-fn created(store: &crate::Store, c: Created) -> Result<Output> {
+pub(crate) fn created(store: &crate::Store, c: Created) -> Result<Output> {
     let rev = store.revision(&c.revision_id)?;
     let mut v = json!(c);
     v["revision"] = rev_summary(&rev);
@@ -622,7 +670,7 @@ fn patch_transform(mut t: Transform, loc: Option<[f32; 3]>, rot: Option<[f32; 3]
 }
 
 /// 待ち時間と依頼 ID は依頼の中身ではないので、内容の比較に入れない。
-fn take_job(v: &mut Value) -> Result<(Duration, Option<String>)> {
+pub(crate) fn take_job(v: &mut Value) -> Result<(Duration, Option<String>)> {
     let o = v.as_object_mut().ok_or_else(|| KaiError::invalid("引数はオブジェクトで渡してください"))?;
     let wait = match o.remove("wait_seconds") {
         None | Some(Value::Null) => 0,
@@ -636,7 +684,7 @@ fn take_job(v: &mut Value) -> Result<(Duration, Option<String>)> {
     Ok((Duration::from_secs(wait), id))
 }
 
-fn take_project(k: &Kai, v: &mut Value) -> Result<crate::Store> {
+pub(crate) fn take_project(k: &Kai, v: &mut Value) -> Result<crate::Store> {
     match v.as_object_mut().and_then(|o| o.remove("project")) {
         Some(Value::String(p)) => k.open_project(&p),
         _ => Err(KaiError::invalid("project が必要です")),

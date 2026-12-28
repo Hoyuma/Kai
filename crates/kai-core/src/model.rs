@@ -5,7 +5,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const FORMAT: &str = "kai.project";
-pub const FORMAT_VERSION: u32 = 1;
+/// 読める最も新しい形式。
+pub const FORMAT_VERSION: u32 = 2;
+/// 世界も自然物も無い作品の形式。古い界でも開けるように、必要になるまでこのまま書く。
+pub const BASE_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectFile {
@@ -16,13 +19,27 @@ pub struct ProjectFile {
     pub created_at: String,
     pub units: String,
     pub axes: String,
-    /// 書き込みのたびに必ず増える。Undo でも増える。
+    /// 造形を変えるたびに必ず増える。Undo でも増える。世界の編集では増えず、世界ごとの世代が増える。
     pub generation: u64,
     pub head: HeadRef,
     #[serde(default)]
     pub redo: Vec<HeadRef>,
     #[serde(default)]
     pub applied: Vec<Applied>,
+    /// 形式 2
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worlds: Vec<WorldRef>,
+}
+
+/// 世界の今の版を指すポインタ。造形のシーンとは別に進む。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorldRef {
+    pub id: String,
+    /// この世界への書き込みのたびに増える。Undo でも増える
+    pub generation: u64,
+    pub head: HeadRef,
+    #[serde(default)]
+    pub redo: Vec<HeadRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -66,9 +83,15 @@ pub struct Node {
     pub parent: Option<String>,
     /// None はまとめるためだけの空のノード
     pub asset: Option<String>,
+    /// 世界では必ず入り、版を固定する (INV-013)。造形では無く、モデルの今の版を追う
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
     pub transform: Transform,
     /// 置いた場所だけで材質を差し替える
     pub material: Option<Material>,
+    /// 同じ名前の材質だけを差し替える
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub materials: Vec<Material>,
     pub visible: bool,
     #[serde(default)]
     pub keyframes: Vec<Keyframe>,

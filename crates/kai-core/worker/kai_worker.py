@@ -7,8 +7,11 @@ import math
 import os
 import sys
 
+import bmesh
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Quaternion, Vector
+from mathutils.bvhtree import BVHTree
+from mathutils.interpolate import poly_3d_calc
 
 TO_BLENDER = Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
 TO_KAI = TO_BLENDER.inverted()
@@ -43,6 +46,8 @@ def apply_material(m, spec):
     b.inputs["Metallic"].default_value = spec["metallic"]
     b.inputs["Roughness"].default_value = spec["roughness"]
     b.inputs["Alpha"].default_value = spec["base_color"][3]
+    b.inputs["Coat Weight"].default_value = spec.get("clearcoat", 0)
+    b.inputs["Coat Roughness"].default_value = spec.get("clearcoat_roughness", 0)
     strength = max(spec["emissive"])
     if strength > 0:
         b.inputs["Emission Color"].default_value = [c / strength for c in spec["emissive"]] + [1.0]
@@ -52,6 +57,8 @@ def apply_material(m, spec):
 
 def add_shape(p):
     """原点に、界の軸で size = [x, y, z] の外形になる形を作る。"""
+    if p["shape"] == "loft":
+        return add_surface(p)
     x, y, z = p["size"]
     n = p["segments"]
     s = p["shape"]
@@ -84,6 +91,98 @@ def add_shape(p):
     return o
 
 
+SHARP = math.radians(30)
+
+
+def add_surface(p):
+    """界が計算した面を、そのまま物体にする。"""
+    me = bpy.data.meshes.new(p["name"])
+    me.from_pydata([(x, -z, y) for x, y, z in p["mesh"]["positions"]], [], p["mesh"]["triangles"])
+    me.polygons.foreach_set("use_smooth", [True] * len(me.polygons))
+    me.set_sharp_from_angle(angle=SHARP)
+    me.update()
+    o = bpy.data.objects.new(p["name"], me)
+    bpy.context.scene.collection.objects.link(o)
+    o.matrix_world = kai_matrix(p["location"], p["rotation_deg"])
+    return o
+
+
+def sliver(f):
+    """つぶれた三角形なら、いちばん長い辺を返す。"""
+    e = max(f.edges, key=lambda e: e.calc_length())
+    longest = e.calc_length()
+    return e if f.calc_area() * 2 < 1e-5 * longest * longest else None
+
+
+def tidy(o):
+    """くり抜きで残る、幅の無い三角形を無くす。長い辺の上に乗った点で隣の面を分けるので、形は変わらない。"""
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
+    bmesh.ops.triangulate(bm, faces=bm.faces)
+    own = bm.faces.layers.int["kai_own"]
+    for _ in range(20):
+        todo = [f for f in bm.faces if sliver(f)]
+        if not todo:
+            break
+        for f in todo:
+            e = sliver(f) if f.is_valid else None
+            if e is None or len(e.link_faces) != 2:
+                continue
+            other = next(g for g in e.link_faces if g != f)
+            keep = (other[own], other.smooth)
+            made = bmesh.utils.edge_rotate(e)
+            if made:
+                for g in made.link_faces:
+                    g[own], g.smooth = keep
+    bm.to_mesh(o.data)
+    bm.free()
+
+
+def keep_normals(o):
+    """くり抜く前の法線を覚える。返した関数を、くり抜いた後に呼ぶ。"""
+    me = o.data
+    me.calc_loop_triangles()
+    points = [v.co.copy() for v in me.vertices]
+    faces = [tuple(t.vertices) for t in me.loop_triangles]
+    normals = [[me.corner_normals[i].vector.copy() for i in t.loops] for t in me.loop_triangles]
+    tree = BVHTree.FromPolygons(points, faces, all_triangles=True)
+    # くり抜く形には無い印。くり抜いた後に、元の面だけを見分ける
+    mark = me.attributes.new("kai_own", "INT", "FACE")
+    mark.data.foreach_set("value", [1] * len(me.polygons))
+
+    def restore():
+        tidy(o)
+        me = o.data
+        own = [d.value == 1 for d in me.attributes["kai_own"].data]
+        me.attributes.remove(me.attributes["kai_own"])
+        me.set_sharp_from_angle(angle=SHARP)
+        # 切り口の縁は、浅い角度でも必ず角にする
+        side = {}
+        for f in me.polygons:
+            for k in f.edge_keys:
+                side.setdefault(k, set()).add(own[f.index])
+        for e in me.edges:
+            if len(side.get(e.key, ())) == 2:
+                e.use_edge_sharp = True
+        me.update()
+        out = [n.vector.copy() for n in me.corner_normals]
+        for f in me.polygons:
+            if not own[f.index] or not f.use_smooth:
+                continue
+            # 切った面は必ず、元の三角形 1 枚の中にある
+            hit = tree.find_nearest(f.center)[2]
+            corners = [points[i] for i in faces[hit]]
+            for i in f.loop_indices:
+                w = poly_3d_calc(corners, me.vertices[me.loops[i].vertex_index].co)
+                n = sum((normals[hit][k] * w[k] for k in range(3)), Vector())
+                if n.length > 1e-6:
+                    out[i] = n.normalized()
+        me.normals_split_custom_set(out)
+
+    return restore
+
+
 def apply_modifier(o, mod):
     with bpy.context.temp_override(object=o, active_object=o, selected_objects=[o]):
         bpy.ops.object.modifier_apply(modifier=mod.name)
@@ -96,6 +195,8 @@ def add_part(p, materials):
     if p["cuts"] and p.get("bevel"):
         # 先に丸めてからくり抜く。逆にすると、切り口に押されて丸めの幅が縮む
         apply_modifier(o, o.modifiers[0])
+    curved = p["cuts"] and any("mesh" in s for s in [p] + p["cuts"])
+    restore = keep_normals(o) if curved else None
     for i, c in enumerate(p["cuts"]):
         c = dict(c, name="%s_cut%d" % (p["name"], i))
         cutter = add_shape(c)
@@ -106,6 +207,8 @@ def add_part(p, materials):
         mod.operation, mod.solver, mod.object = "DIFFERENCE", "EXACT", cutter
         apply_modifier(o, mod)
         bpy.data.objects.remove(cutter, do_unlink=True)
+    if restore:
+        restore()
     o["kai_plain"] = not p["cuts"]
     key = json.dumps(p["material"], sort_keys=True)
     if key not in materials:
@@ -295,6 +398,89 @@ def use_gpu():
     return None
 
 
+def use_cycles(scene, samples):
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = samples
+    scene.cycles.use_denoising = True
+    device = use_gpu()
+    scene.cycles.device = "GPU" if device else "CPU"
+    if device:
+        # ノイズ除去を CPU で行うと、1 枚に数秒の固定費が掛かる
+        scene.cycles.denoising_use_gpu = True
+        if "OPTIX" in device:
+            scene.cycles.denoiser = "OPTIX"
+    return device
+
+
+def world(req):
+    """界の世界を、同じ空・太陽・カメラ・露出で描く。光の 1.0 は 1 kW/m²。"""
+    clear_scene()
+    progress(0.05, "世界を読み込み中")
+    bpy.ops.import_scene.gltf(filepath=os.path.abspath(req["base"]))
+    scene = bpy.context.scene
+
+    def add(name, data, matrix):
+        o = bpy.data.objects.new(name, data)
+        scene.collection.objects.link(o)
+        o.matrix_world = matrix
+        return o
+
+    c = req["camera"]
+    x, y, z, w = c["rotation"]
+    cam = add("camera", bpy.data.cameras.new("camera"), TO_BLENDER @ Matrix.LocRotScale(Vector(c["location"]), Quaternion((w, x, y, z)), None))
+    cam.data.sensor_fit, cam.data.angle = "VERTICAL", c["yfov"]
+    cam.data.clip_start, cam.data.clip_end = c["near"], 100000
+    scene.camera = cam
+
+    def towards(name, data, direction, location=(0, 0, 0)):
+        # ライトは自分の -Z へ光を出す
+        d = TO_BLENDER.to_3x3() @ Vector(direction)
+        return add(name, data, Matrix.Translation(TO_BLENDER @ Vector(location)) @ (-d).to_track_quat("-Z", "Y").to_matrix().to_4x4())
+
+    def tint(data, rgb, power):
+        top = max(rgb)
+        data.color = [v / top for v in rgb] if top > 0 else (1, 1, 1)
+        data.energy = power * top
+
+    sun = bpy.data.lights.new("sun", "SUN")
+    tint(sun, req["sun"]["irradiance"], 1.0)
+    sun.angle = req["sun"]["angle"]
+    towards("sun", sun, req["sun"]["direction"])
+    for light in req["lights"]:
+        data = bpy.data.lights.new(light["name"], "SPOT" if light["kind"] == "spot" else "POINT")
+        tint(data, light["color"], light["power_w"] / 1000)
+        data.shadow_soft_size = 0.02
+        if light["kind"] == "spot":
+            data.spot_size, data.spot_blend = math.radians(light["cone_deg"]), 0.15
+        towards(light["name"], data, [-v for v in light["direction"]], light["location"])
+
+    env = bpy.data.worlds.new("world")
+    env.use_nodes = True
+    nt = env.node_tree
+    nt.nodes.clear()
+    out, bg, tex = (nt.nodes.new("ShaderNode" + k) for k in ("OutputWorld", "Background", "TexEnvironment"))
+    tex.image = bpy.data.images.load(os.path.abspath(req["sky"]))
+    nt.links.new(tex.outputs["Color"], bg.inputs["Color"])
+    nt.links.new(bg.outputs[0], out.inputs[0])
+    scene.world = env
+
+    r = scene.render
+    r.resolution_x, r.resolution_y, r.resolution_percentage = req["width"], req["height"], 100
+    device = use_cycles(scene, req["samples"])
+    # 針葉の重なりで、切り抜きが黒くつぶれないようにする
+    scene.cycles.transparent_max_bounces = 32
+    view = scene.view_settings
+    view.view_transform, view.look, view.exposure, view.gamma = "Khronos PBR Neutral", "None", req["exposure_ev"], 1.0
+    progress(0.2, "レンダリング中 (%s)" % (device or "CPU"))
+    r.image_settings.file_format = "PNG"
+    r.filepath = os.path.abspath("render.png")
+    bpy.ops.render.render(write_still=True)
+    # 同じ結果を、露出と色の変換を通さない値でも書く
+    r.image_settings.file_format = "HDR"
+    bpy.data.images["Render Result"].save_render(os.path.abspath("linear.hdr"), scene=scene)
+    return {"blender": bpy.app.version_string, "device": device or "CPU", "warnings": []}
+
+
 def render(req):
     clear_scene()
     progress(0.05, "モデルを読み込み中")
@@ -338,16 +524,7 @@ def render(req):
     scene.world = world
     r = scene.render
     r.resolution_x, r.resolution_y, r.resolution_percentage = req["width"], req["height"], 100
-    r.engine = "CYCLES"
-    scene.cycles.samples = req["samples"]
-    scene.cycles.use_denoising = True
-    device = use_gpu()
-    scene.cycles.device = "GPU" if device else "CPU"
-    if device:
-        # ノイズ除去を CPU で行うと、1 枚に数秒の固定費が掛かる
-        scene.cycles.denoising_use_gpu = True
-        if "OPTIX" in device:
-            scene.cycles.denoiser = "OPTIX"
+    device = use_cycles(scene, req["samples"])
     frames = req.get("frames", 1)
     # 全周では形が変わらないので、GPU に載せたまま使い回す
     r.use_persistent_data = frames > 1
@@ -372,7 +549,7 @@ def main():
     with open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8") as f:
         req = json.load(f)
     try:
-        report = {"generate": generate, "convert": convert, "render": render}[req["mode"]](req)
+        report = {"generate": generate, "convert": convert, "render": render, "world": world}[req["mode"]](req)
         report["ok"] = True
     except Exception as e:  # 理由を界へ返してから失敗で終わる
         with open("report.json", "w", encoding="utf-8") as f:
