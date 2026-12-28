@@ -45,3 +45,40 @@ fn golden_project_v1_opens_with_the_same_content() {
     assert_eq!(kai.export_scene(&s, "g.glb").unwrap()["checks"][0]["status"], "pass");
     kai.undo(&s, None).unwrap();
 }
+
+/// 数は、数学ライブラリの最後の桁の違いを許して比べる。
+fn same(a: &Value, b: &Value, at: &str) {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => {
+            let (x, y) = (x.as_f64().unwrap(), y.as_f64().unwrap());
+            assert!((x - y).abs() <= 1.0e-4 * y.abs().max(1.0), "{at}: {x} {y}");
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            assert_eq!(x.len(), y.len(), "{at}");
+            x.iter().zip(y).enumerate().for_each(|(i, (x, y))| same(x, y, &format!("{at}[{i}]")));
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            assert_eq!(x.keys().collect::<Vec<_>>(), y.keys().collect::<Vec<_>>(), "{at}");
+            x.iter().for_each(|(k, v)| same(v, &y[k], &format!("{at}.{k}")));
+        }
+        _ => assert_eq!(a, b, "{at}"),
+    }
+}
+
+// Integrity: INV-002, INV-013, INV-014
+#[test]
+fn golden_project_v2_opens_the_same_world() {
+    let d = tempfile::tempdir().unwrap();
+    copy(&fixtures().join("project-v2"), &d.path().join("golden"));
+    let kai = Kai::new(d.path().into(), "cli");
+    let s = Store::open(&d.path().join("golden")).unwrap();
+    let want: Value = serde_json::from_slice(&std::fs::read(fixtures().join("project-v2.expected.json")).unwrap()).unwrap();
+    let id = want["world_id"].as_str().unwrap();
+    same(&kai.inspect_world(&s, id).unwrap(), &want, "world");
+    // 造形では新しい版を使っていて、世界は古い版のまま
+    assert!(want["nodes"][0]["newer_revision_id"].is_string() && want["scatters"][0]["placed"].as_u64().unwrap() > 20);
+    let g = kai.world(&s, id).unwrap().0.generation;
+    kai.step_world(&s, id, Some(g), false).unwrap();
+    kai.step_world(&s, id, None, true).unwrap();
+    assert!(kai.export_world(&s, id, "w.glb").unwrap()["instances"].as_u64().unwrap() > 20);
+}

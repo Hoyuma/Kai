@@ -8,6 +8,7 @@ mod phone;
 mod ui_test;
 mod viewport;
 mod watch;
+mod world;
 
 use eframe::egui;
 use kai_core::service::default_workspace;

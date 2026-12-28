@@ -9,7 +9,7 @@ import sys
 
 import bmesh
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Quaternion, Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.interpolate import poly_3d_calc
 
@@ -46,6 +46,8 @@ def apply_material(m, spec):
     b.inputs["Metallic"].default_value = spec["metallic"]
     b.inputs["Roughness"].default_value = spec["roughness"]
     b.inputs["Alpha"].default_value = spec["base_color"][3]
+    b.inputs["Coat Weight"].default_value = spec.get("clearcoat", 0)
+    b.inputs["Coat Roughness"].default_value = spec.get("clearcoat_roughness", 0)
     strength = max(spec["emissive"])
     if strength > 0:
         b.inputs["Emission Color"].default_value = [c / strength for c in spec["emissive"]] + [1.0]
@@ -396,6 +398,89 @@ def use_gpu():
     return None
 
 
+def use_cycles(scene, samples):
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = samples
+    scene.cycles.use_denoising = True
+    device = use_gpu()
+    scene.cycles.device = "GPU" if device else "CPU"
+    if device:
+        # ノイズ除去を CPU で行うと、1 枚に数秒の固定費が掛かる
+        scene.cycles.denoising_use_gpu = True
+        if "OPTIX" in device:
+            scene.cycles.denoiser = "OPTIX"
+    return device
+
+
+def world(req):
+    """界の世界を、同じ空・太陽・カメラ・露出で描く。光の 1.0 は 1 kW/m²。"""
+    clear_scene()
+    progress(0.05, "世界を読み込み中")
+    bpy.ops.import_scene.gltf(filepath=os.path.abspath(req["base"]))
+    scene = bpy.context.scene
+
+    def add(name, data, matrix):
+        o = bpy.data.objects.new(name, data)
+        scene.collection.objects.link(o)
+        o.matrix_world = matrix
+        return o
+
+    c = req["camera"]
+    x, y, z, w = c["rotation"]
+    cam = add("camera", bpy.data.cameras.new("camera"), TO_BLENDER @ Matrix.LocRotScale(Vector(c["location"]), Quaternion((w, x, y, z)), None))
+    cam.data.sensor_fit, cam.data.angle = "VERTICAL", c["yfov"]
+    cam.data.clip_start, cam.data.clip_end = c["near"], 100000
+    scene.camera = cam
+
+    def towards(name, data, direction, location=(0, 0, 0)):
+        # ライトは自分の -Z へ光を出す
+        d = TO_BLENDER.to_3x3() @ Vector(direction)
+        return add(name, data, Matrix.Translation(TO_BLENDER @ Vector(location)) @ (-d).to_track_quat("-Z", "Y").to_matrix().to_4x4())
+
+    def tint(data, rgb, power):
+        top = max(rgb)
+        data.color = [v / top for v in rgb] if top > 0 else (1, 1, 1)
+        data.energy = power * top
+
+    sun = bpy.data.lights.new("sun", "SUN")
+    tint(sun, req["sun"]["irradiance"], 1.0)
+    sun.angle = req["sun"]["angle"]
+    towards("sun", sun, req["sun"]["direction"])
+    for light in req["lights"]:
+        data = bpy.data.lights.new(light["name"], "SPOT" if light["kind"] == "spot" else "POINT")
+        tint(data, light["color"], light["power_w"] / 1000)
+        data.shadow_soft_size = 0.02
+        if light["kind"] == "spot":
+            data.spot_size, data.spot_blend = math.radians(light["cone_deg"]), 0.15
+        towards(light["name"], data, [-v for v in light["direction"]], light["location"])
+
+    env = bpy.data.worlds.new("world")
+    env.use_nodes = True
+    nt = env.node_tree
+    nt.nodes.clear()
+    out, bg, tex = (nt.nodes.new("ShaderNode" + k) for k in ("OutputWorld", "Background", "TexEnvironment"))
+    tex.image = bpy.data.images.load(os.path.abspath(req["sky"]))
+    nt.links.new(tex.outputs["Color"], bg.inputs["Color"])
+    nt.links.new(bg.outputs[0], out.inputs[0])
+    scene.world = env
+
+    r = scene.render
+    r.resolution_x, r.resolution_y, r.resolution_percentage = req["width"], req["height"], 100
+    device = use_cycles(scene, req["samples"])
+    # 針葉の重なりで、切り抜きが黒くつぶれないようにする
+    scene.cycles.transparent_max_bounces = 32
+    view = scene.view_settings
+    view.view_transform, view.look, view.exposure, view.gamma = "Khronos PBR Neutral", "None", req["exposure_ev"], 1.0
+    progress(0.2, "レンダリング中 (%s)" % (device or "CPU"))
+    r.image_settings.file_format = "PNG"
+    r.filepath = os.path.abspath("render.png")
+    bpy.ops.render.render(write_still=True)
+    # 同じ結果を、露出と色の変換を通さない値でも書く
+    r.image_settings.file_format = "HDR"
+    bpy.data.images["Render Result"].save_render(os.path.abspath("linear.hdr"), scene=scene)
+    return {"blender": bpy.app.version_string, "device": device or "CPU", "warnings": []}
+
+
 def render(req):
     clear_scene()
     progress(0.05, "モデルを読み込み中")
@@ -439,16 +524,7 @@ def render(req):
     scene.world = world
     r = scene.render
     r.resolution_x, r.resolution_y, r.resolution_percentage = req["width"], req["height"], 100
-    r.engine = "CYCLES"
-    scene.cycles.samples = req["samples"]
-    scene.cycles.use_denoising = True
-    device = use_gpu()
-    scene.cycles.device = "GPU" if device else "CPU"
-    if device:
-        # ノイズ除去を CPU で行うと、1 枚に数秒の固定費が掛かる
-        scene.cycles.denoising_use_gpu = True
-        if "OPTIX" in device:
-            scene.cycles.denoiser = "OPTIX"
+    device = use_cycles(scene, req["samples"])
     frames = req.get("frames", 1)
     # 全周では形が変わらないので、GPU に載せたまま使い回す
     r.use_persistent_data = frames > 1
@@ -473,7 +549,7 @@ def main():
     with open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8") as f:
         req = json.load(f)
     try:
-        report = {"generate": generate, "convert": convert, "render": render}[req["mode"]](req)
+        report = {"generate": generate, "convert": convert, "render": render, "world": world}[req["mode"]](req)
         report["ok"] = True
     except Exception as e:  # 理由を界へ返してから失敗で終わる
         with open("report.json", "w", encoding="utf-8") as f:

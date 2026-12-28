@@ -1,4 +1,5 @@
 use crate::app::{ACCENT, App, BAD, Compare, GOOD, MUTED, Msg, WARN, origin_name};
+use crate::world::Stage;
 use eframe::egui::{self, Color32, DragValue, RichText};
 use kai_core::blender::{Bevel, PartSpec, Shape, outline};
 use kai_core::geom::{CheckStatus, Keyframe, Material, Primitive, Transform, sample};
@@ -40,6 +41,7 @@ pub fn job_name(j: &Job) -> &'static str {
         "render" => "Blender レンダリング",
         "import" => "Blender ファイルの変換",
         "review" => "スマホ用の書き出し",
+        "world_render" => "Cycles との比較",
         _ => "ジョブ",
     }
 }
@@ -61,13 +63,13 @@ fn can_share(j: &kai_core::job::Job, revision: &str) -> bool {
         && j.result.as_ref().is_some_and(|r| r["sha256"].is_string())
 }
 
-fn section(ui: &mut egui::Ui, t: &str) {
+pub fn section(ui: &mut egui::Ui, t: &str) {
     ui.add_space(8.0);
     ui.label(RichText::new(t).color(MUTED).size(12.0));
 }
 
 /// 3 つの数値。(値が変わった, 編集を終えた) を返す。
-fn xyz(ui: &mut egui::Ui, name: &str, v: &mut [f32], speed: f64, suffix: &str) -> (bool, bool) {
+pub fn xyz(ui: &mut egui::Ui, name: &str, v: &mut [f32], speed: f64, suffix: &str) -> (bool, bool) {
     let (mut changed, mut done) = (false, false);
     ui.horizontal(|ui| {
         ui.set_height(24.0);
@@ -82,7 +84,7 @@ fn xyz(ui: &mut egui::Ui, name: &str, v: &mut [f32], speed: f64, suffix: &str) -
     (changed, done)
 }
 
-fn material_ui(ui: &mut egui::Ui, m: &mut Material) -> (bool, bool) {
+pub fn material_ui(ui: &mut egui::Ui, m: &mut Material) -> (bool, bool) {
     let (mut changed, mut done) = (false, false);
     ui.horizontal(|ui| {
         ui.label("色");
@@ -110,10 +112,17 @@ impl App {
         }
         egui::Panel::bottom("bottom").resizable(true).default_size(176.0).size_range(90.0..=420.0).show(ui, |ui| self.bottom(ui));
         egui::Panel::left("left").resizable(true).default_size(262.0).size_range(200.0..=420.0).show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.left(ui));
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match self.stage {
+                Stage::Modeling => self.left(ui),
+                Stage::World => self.world_left(ui),
+                Stage::Cinema => self.cinema_left(ui),
+            });
         });
         egui::Panel::right("right").resizable(true).default_size(306.0).size_range(270.0..=460.0).show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.inspector(ui));
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match self.stage {
+                Stage::Modeling => self.inspector(ui),
+                _ => self.world_inspector(ui),
+            });
         });
     }
 
@@ -125,6 +134,16 @@ impl App {
                 (o.snap.project.name.clone(), o.snap.state.parent.is_some(), !o.snap.project.redo.is_empty())
             });
             ui.label(RichText::new(title).size(15.0));
+            ui.separator();
+            for (s, name, tip) in [
+                (Stage::Modeling, "造形", "モデルを作り、測り、版を比べる"),
+                (Stage::World, "世界", "モデルを地形に並べ、空と光を決める"),
+                (Stage::Cinema, "撮影", "カメラを置いて撮る"),
+            ] {
+                if ui.add_enabled(self.open.is_some(), egui::Button::selectable(self.stage == s, name)).on_hover_text(tip).clicked() {
+                    self.stage = s;
+                }
+            }
             ui.separator();
             if ui.button("新規").clicked() {
                 self.new_name = Some(String::new());
@@ -157,13 +176,20 @@ impl App {
                 self.open_phone(&ctx);
             }
             ui.separator();
+            let (can_undo, can_redo) = if self.stage == Stage::Modeling { (can_undo, can_redo) } else { self.world_can_step() };
             let key = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, k)) && !ctx.egui_wants_keyboard_input();
             let (z, y) = (key(egui::Key::Z), key(egui::Key::Y));
             if ui.add_enabled(can_undo, egui::Button::new("元に戻す")).clicked() || (z && can_undo) {
-                self.act("元に戻す", |k, s, e| k.undo(s, e.base_generation));
+                match self.stage {
+                    Stage::Modeling => drop(self.act("元に戻す", |k, s, e| k.undo(s, e.base_generation))),
+                    _ => self.world_undo(),
+                }
             }
             if ui.add_enabled(can_redo, egui::Button::new("やり直す")).clicked() || (y && can_redo) {
-                self.act("やり直す", |k, s, e| k.redo(s, e.base_generation));
+                match self.stage {
+                    Stage::Modeling => drop(self.act("やり直す", |k, s, e| k.redo(s, e.base_generation))),
+                    _ => self.world_redo(),
+                }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 for e in self.engines.as_array().into_iter().flatten().rev() {
@@ -434,6 +460,16 @@ impl App {
                 num(ui, "X", &mut size[0]);
                 num(ui, "Z", &mut size[1]);
             }
+            Primitive::Conifer { height, seed, snow } => {
+                num(ui, "高さ", height);
+                ui.add(DragValue::new(seed).prefix("seed "));
+                ui.add(egui::Slider::new(snow, 0.0..=1.0).text("雪"));
+            }
+            Primitive::Rock { size, seed, snow } => {
+                xyz(ui, "大きさ", size, 0.01, "");
+                ui.add(DragValue::new(seed).prefix("seed "));
+                ui.add(egui::Slider::new(snow, 0.0..=1.0).text("雪"));
+            }
         }
         let changed = d != *recipe;
         o.draft_recipe = changed.then(|| (rev.to_string(), d.clone()));
@@ -676,6 +712,7 @@ impl App {
         ui.separator();
         egui::ScrollArea::vertical().id_salt("bottom").auto_shrink(false).show(ui, |ui| match self.tab {
             Tab::Jobs => self.jobs(ui),
+            Tab::Motion if self.stage != Stage::Modeling => self.world_motion(ui),
             Tab::Motion => self.motion(ui),
             Tab::Engines => self.engine_info(ui),
         });

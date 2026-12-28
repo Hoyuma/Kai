@@ -1,4 +1,4 @@
-use crate::{GeomError, Mesh};
+use crate::{GeomError, Material, Mesh, Part};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
 
@@ -24,6 +24,22 @@ pub enum Primitive {
     Plane {
         size: [f32; 2],
     },
+    /// 針葉樹。原点は根元。材質は形と一緒に決まる (形式 2)
+    Conifer {
+        height: f32,
+        #[serde(default)]
+        seed: u32,
+        #[serde(default)]
+        snow: f32,
+    },
+    /// 岩。原点は中心で、寸法はおよその値 (形式 2)
+    Rock {
+        size: [f32; 3],
+        #[serde(default)]
+        seed: u32,
+        #[serde(default)]
+        snow: f32,
+    },
 }
 
 fn seg() -> u32 {
@@ -37,12 +53,21 @@ impl Primitive {
             Self::Sphere { .. } => "球",
             Self::Cylinder { .. } => "円柱",
             Self::Plane { .. } => "平面",
+            Self::Conifer { .. } => "針葉樹",
+            Self::Rock { .. } => "岩",
         }
     }
 
-    /// 理論上の外形寸法。
+    /// 形が自然物で、外形が式から正確には決まらないもの。
+    pub fn is_natural(&self) -> bool {
+        matches!(self, Self::Conifer { .. } | Self::Rock { .. })
+    }
+
+    /// 理論上の外形寸法。自然物ではおよその値。
     pub fn nominal_size(&self) -> [f32; 3] {
         match *self {
+            Self::Conifer { height, .. } => [height * 0.45, height, height * 0.45],
+            Self::Rock { size, .. } => size,
             Self::Box { size } => size,
             Self::Sphere { radius, .. } => [radius * 2.0; 3],
             Self::Cylinder { radius, height, .. } => [radius * 2.0, height, radius * 2.0],
@@ -57,7 +82,14 @@ impl Primitive {
             Self::Sphere { radius, segments } => (vec![radius], segments),
             Self::Cylinder { radius, height, segments } => (vec![radius, height], segments),
             Self::Plane { size } => (size.to_vec(), 48),
+            Self::Conifer { height, .. } => (vec![height], 48),
+            Self::Rock { size, .. } => (size.to_vec(), 48),
         };
+        if let Self::Conifer { snow, .. } | Self::Rock { snow, .. } = self
+            && !(0.0..=1.0).contains(snow)
+        {
+            return Err(GeomError::new("invalid_argument", "雪の量は 0〜1 で指定してください"));
+        }
         if !dims.into_iter().all(len) {
             return Err(GeomError::new("invalid_argument", "寸法は 0.00001〜100000 m で指定してください"));
         }
@@ -68,9 +100,30 @@ impl Primitive {
         Ok(())
     }
 
+    /// 部品に分かれた形。自然物は自分の材質を持ち、ほかは `material` を使う。
+    pub fn parts(&self, material: &Material) -> Result<Vec<Part>, GeomError> {
+        self.check()?;
+        Ok(match *self {
+            Self::Conifer { height, seed, snow } => crate::nature::conifer(height, seed, snow),
+            Self::Rock { size, seed, snow } => crate::nature::rock(size, seed, snow),
+            _ => vec![Part {
+                name: self.label().into(),
+                parent: None,
+                object: None,
+                mesh: self.build()?,
+                material: material.clone(),
+                textures: Default::default(),
+            }],
+        })
+    }
+
+    /// 1 つの面でできた形。自然物は `parts` を使う。
     pub fn build(&self) -> Result<Mesh, GeomError> {
         self.check()?;
         Ok(match *self {
+            Self::Conifer { .. } | Self::Rock { .. } => {
+                return Err(GeomError::new("unsupported", "この形は、材質の違う部品に分かれます"));
+            }
             Self::Box { size } => cuboid(size),
             Self::Sphere { radius, segments } => sphere(radius, segments),
             Self::Cylinder { radius, height, segments } => cylinder(radius, height, segments),

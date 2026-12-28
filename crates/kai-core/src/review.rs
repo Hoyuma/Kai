@@ -36,7 +36,12 @@ fn pack(model: &Model) -> (Vec<u8>, Vec<Value>) {
         if m.indices.is_empty() {
             continue;
         }
-        parts.push(json!({"at": bytes.len(), "vertices": m.positions.len(), "indices": m.indices.len(), "material": p.material}));
+        let mut material = json!(p.material);
+        for k in ["alpha_mode", "clearcoat", "clearcoat_roughness"] {
+            // スマホの描画は使わない。前に書き出したレビューの指紋を変えないためにも省く
+            material.as_object_mut().expect("object").remove(k);
+        }
+        parts.push(json!({"at": bytes.len(), "vertices": m.positions.len(), "indices": m.indices.len(), "material": material}));
         for (v, n) in m.positions.iter().zip(&m.normals) {
             v.iter().for_each(|x| bytes.extend(x.to_le_bytes()));
             bytes.extend(n.map(|x| ((x.clamp(-1.0, 1.0) * 127.0).round() as i8) as u8));

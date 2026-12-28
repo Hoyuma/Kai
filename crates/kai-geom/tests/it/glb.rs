@@ -12,6 +12,7 @@ fn sample_model() -> Model {
             object: None,
             mesh: Primitive::Box { size: [4.0, 1.5, 2.0] }.build().unwrap(),
             material,
+            textures: Default::default(),
         }],
         warnings: vec![],
     }
@@ -107,7 +108,7 @@ fn ignored_features_are_reported() {
         write(&[ExportNode { name: "a".into(), parent: None, transform: Transform::default(), model: Some(&sample_model()) }]).unwrap();
     let (mut d, bin) = json_of(&good);
     d["cameras"] = serde_json::json!([{"type": "perspective", "perspective": {"yfov": 1.0, "znear": 0.1}}]);
-    d["extensionsUsed"] = serde_json::json!(["KHR_materials_clearcoat"]);
+    d["extensionsUsed"] = serde_json::json!(["KHR_materials_sheen"]);
     let w = read(&glb(d, &bin)).unwrap().warnings.join("\n");
-    assert!(w.contains("カメラ") && w.contains("KHR_materials_clearcoat"), "{w}");
+    assert!(w.contains("カメラ") && w.contains("KHR_materials_sheen"), "{w}");
 }
