@@ -1249,6 +1249,7 @@ fn e2e_ui_context_menu_shows_the_pinned_model_and_each_edit_history() {
     let p = h.state().view.rect.center();
     secondary(&mut h, p, p);
     shoot(&mut h, "model-context.png");
+    assert!(h.query_by_label("選んだ版を4方向から書き出す").is_some());
     assert!(h.state().open.as_ref().unwrap().node().is_some());
     assert!(h.query_by_label("選んだものを外す Delete").is_some());
     click(&mut h, "計測と検証を見る");

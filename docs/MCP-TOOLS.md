@@ -1,6 +1,6 @@
 # MCP ツール
 
-`cargo run -p kai-cli -- tools --markdown` が生成する。手で直さない。
+`cargo xtask cargo run -p kai-cli -- tools --markdown` が生成する。手で直さない。
 
 `kai-cli call <ツール> '<JSON>'` でも同じものを呼べる。
 
@@ -2293,6 +2293,40 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 }
 ```
 
+## preview_views
+
+保存した版を同じ縮尺で正投影し、左上から正面・右、上・斜めの 2 × 2 に並べた PNG と、寸法・検査状態を返す。作品内の derived に 1 枚保存
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "project": {
+      "description": "作品名 (project_list で確認)",
+      "type": "string"
+    },
+    "revision_id": {
+      "description": "保存した版の ID",
+      "type": "string"
+    },
+    "side": {
+      "description": "1 枠の辺 (px)。既定 512",
+      "maximum": 1024,
+      "minimum": 128,
+      "type": "integer"
+    },
+    "wireframe": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "project",
+    "revision_id"
+  ],
+  "type": "object"
+}
+```
+
 ## preview_capture
 
 界のエンジンでシーン、または 1 つの版を描いた画像を返す。path は作品のフォルダからの相対パス (読み取りのみ)
@@ -3695,7 +3729,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
                     "type": "string"
                   },
                   "power_w": {
-                    "description": "放射束 W (Blender と同じ)。影は落とさない",
+                    "description": "放射束 W (Blender と同じ)。表示中で光を出す先頭 8 灯が影を落とす",
                     "maximum": 1000000000.0,
                     "minimum": 0.0,
                     "type": "number"

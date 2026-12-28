@@ -63,6 +63,9 @@ impl App {
             ui.separator();
             if selected {
                 self.entry_button(ui, entry(Cmd::Measure));
+                if modeling {
+                    self.entry_button(ui, entry(Cmd::Views));
+                }
                 self.entry_button(ui, entry(Cmd::MoveTool));
             }
             self.entry_button(ui, entry(Cmd::Fit));

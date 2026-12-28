@@ -711,7 +711,7 @@ pub fn call(kai: &Kai, name: &str, arguments: Value) -> Result<Output> {
 
 pub fn markdown() -> String {
     let mut o = String::from(
-        "# MCP ツール\n\n`cargo run -p kai-cli -- tools --markdown` が生成する。手で直さない。\n\n`kai-cli call <ツール> '<JSON>'` でも同じものを呼べる。\n",
+        "# MCP ツール\n\n`cargo xtask cargo run -p kai-cli -- tools --markdown` が生成する。手で直さない。\n\n`kai-cli call <ツール> '<JSON>'` でも同じものを呼べる。\n",
     );
     for t in all() {
         o += &format!(
