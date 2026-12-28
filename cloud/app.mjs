@@ -3,12 +3,12 @@ export const style=`:root{color-scheme:dark;--bg:#141b2b;--up:#202a40;--line:#36
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 body{margin:0;min-height:100dvh;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif;-webkit-text-size-adjust:100%}
 h1,h2,nav button{font-family:"Hiragino Mincho ProN","Yu Mincho",serif}h1{font-size:30px;line-height:1.2;margin:0}h2{font-size:25px;line-height:1.3;margin:14px 0 2px;overflow-wrap:anywhere}h3{font-size:16px;margin:26px 0 8px;overflow-wrap:anywhere}p{margin:4px 0;overflow-wrap:anywhere}
-button,input{font:inherit;color:inherit}button{min-height:44px;border:0;background:none;padding:0 14px;border-radius:22px;touch-action:manipulation}button:disabled{opacity:.55}[hidden]{display:none!important}
+button,input{font:inherit;color:inherit}button{min-height:44px;border:0;background:none;padding:0 14px;border-radius:22px;touch-action:manipulation}button:disabled{opacity:.55}button.go:disabled{background:var(--up);color:var(--dim);opacity:1}[hidden]{display:none!important}
 :focus-visible{outline:2px solid var(--snow);outline-offset:2px}.dim{color:var(--dim);font-size:14px}.bad{color:#f0958b}
 main{max-width:760px;margin:auto;padding:calc(env(safe-area-inset-top) + 16px) var(--r) calc(env(safe-area-inset-bottom) + 90px) var(--l)}
 header{display:flex;align-items:center;justify-content:space-between;min-height:48px}header button{color:var(--dim);font-size:15px;margin-right:-14px;flex:none}
 nav{position:fixed;z-index:1;inset:auto 0 0;display:grid;grid-template-columns:repeat(3,1fr);background:var(--bg);border-top:1px solid var(--line);padding:0 var(--r) env(safe-area-inset-bottom) var(--l)}
-nav button{color:var(--dim);font-size:19px;min-height:56px;border-radius:0}nav button[aria-current=true]{color:var(--ink);box-shadow:inset 0 3px var(--red)}
+nav button{color:var(--dim);font-size:19px;min-height:56px;border-radius:0}nav button[aria-current=true]{color:var(--ink);box-shadow:inset 0 3px var(--red)}nav button.new::after{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--red);margin-left:7px;vertical-align:middle}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}.slide{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-left:calc(var(--l)*-1);margin-right:calc(var(--r)*-1);padding:3px var(--r) 3px var(--l)}.slide::-webkit-scrollbar{display:none}
 .chip{flex:none;border:1px solid var(--line);background:var(--up)}.chip[aria-pressed=true]{background:var(--snow);color:#182036}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:20px 12px}.it{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;padding:0;border-radius:8px;text-align:left;line-height:1.4}.wide{grid-column:1/-1}
@@ -22,6 +22,7 @@ nav button{color:var(--dim);font-size:19px;min-height:56px;border-radius:0}nav b
 .shut{position:sticky;bottom:0;margin:14px 0 0;background:var(--up);padding:8px 0 calc(env(safe-area-inset-bottom) + 12px)}.shut button{width:100%;background:var(--bg)}
 dl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}dt{font-size:13px;color:var(--dim)}dd{margin:0;font-size:19px;font-variant-numeric:tabular-nums}
 .go{display:grid;place-items:center;width:100%;min-height:50px;border-radius:25px;margin:14px 0;background:var(--red);color:#fff;font-weight:700;text-decoration:none}.go:not([href]){background:var(--bg);color:var(--dim)}
+.ask{border-top:1px solid var(--line);padding:14px 0}.ask p{margin:2px 0}.ask>.it{width:100%}.ask .pic.tall{aspect-ratio:4/5}.ask .row{margin:8px 0 0}#card .full{aspect-ratio:auto;height:min(62dvh,640px);background:var(--bg)}#card .full img{object-fit:contain}
 input{width:100%;min-height:48px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg)}input[type=search]{background:var(--up);margin-top:12px;-webkit-appearance:none}
 .wait{background:linear-gradient(100deg,#202a40 40%,#2c3853 50%,#202a40 60%) 0 0/300% 100%;animation:wait 1.4s linear infinite}@keyframes wait{from{background-position:100% 0}to{background-position:0 0}}
 @media (orientation:landscape) and (max-height:520px){:root{--nav:76px}nav{inset:0 auto 0 0;width:calc(var(--nav) + env(safe-area-inset-left));grid-template:repeat(3,1fr)/1fr;border:0;border-right:1px solid var(--line);padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left)}nav button[aria-current=true]{box-shadow:inset 3px 0 var(--red)}
@@ -29,7 +30,7 @@ main{max-width:none;margin:0;padding-left:calc(var(--nav) + env(safe-area-inset-
 @media (prefers-reduced-motion:reduce){.wait{animation:none}}`;
 
 export const script=String.raw`"use strict";
-const $=i=>document.getElementById(i),KEEP="kai-keep",SHELL="kai-shell",VERSION="2026-12-28";
+const $=i=>document.getElementById(i),KEEP="kai-keep",SHELL="kai-shell",VERSION="2026-12-28 依頼";
 const el=(t,text,cls,...kids)=>{const e=document.createElement(t);if(text!=null)e.textContent=text;if(cls)e.className=cls;e.append(...kids);return e};
 const btn=(text,cls,f)=>{const b=el("button",text,cls);b.onclick=f;return b};
 const li=(a,b,f)=>{const x=f?btn(null,"li",f):el("div",null,"li");x.append(el("span",a),el("span",b));return x};
@@ -74,7 +75,7 @@ async function load(){
     if(live){try{localStorage.setItem("kai-was","1")}catch{}if(can)await first(copy).catch(()=>{})}
     await readKept();if(live)await prune()}
   catch(e){why=e.message;live=false;await readKept().catch(()=>{});D??={shelf:true,items:Object.values(kept),reviews:[],lost:true}}
-  draw();if(now&&!$("card").querySelector("input"))detail(now)}
+  draw();if(now&&!$("card").querySelector("input"))detail(now);watch();jump()}
 async function change(method,path,body){
   let r;try{r=await fetch(path,{method,headers:{"content-type":"application/json"},body:JSON.stringify(body??{})})}catch{throw Error("つながりませんでした。電波のある所でもう一度押してください")}
   if(r.status===401){await wipe();location.reload();throw Error("登録が切れました")}
@@ -99,9 +100,10 @@ function link(){
     :say("圏外です",(read?day(read)+" に読んだ一覧です。":"最後に読んだ一覧です。")+(have?"「保存済み」のものは開けます。":"保存したものが無いので、今は開けません。"),again())]}
 
 // ---- 画面 ----
-const go=t=>{tab=t;draw();scrollTo(0,0)};
+const go=t=>{if(t==="irai")fresh=seen;tab=t;draw();scrollTo(0,0)};
 function draw(){
   for(const b of $("nav").children)b.setAttribute("aria-current",b.dataset.t===tab);
+  badge();
   const m=$("main");
   if(!D){m.replaceChildren(head({mado:"窓",tana:"棚",irai:"依頼",settei:"設定"}[tab]),el("p","読み込んでいます…","dim"),el("div",null,"grid",...[1,2,3,4].map(()=>el("span",null,"pic wait"))));return}
   m.replaceChildren(...{mado,tana,irai,settei}[tab]())}
@@ -133,7 +135,90 @@ function tana(){
     list.replaceChildren(...out)}
   fill();
   return [head("棚"),el("p","人が決めた決定版と、棚に出した世界。","dim"),...link(),...(D.shelf===false?[say("棚の置き場所がまだありません","PC の人が、預かり先に R2 を用意する必要があります。レビューは見られます。")]:[]),q,row,list]}
-const irai=()=>[head("依頼"),say("未実装です","ここから PC に静止画や動画を頼む機能は、まだありません。今は、モデルを開いて付けたコメントだけが PC に届きます。")];
+
+// ---- 依頼 ---- 選ぶだけで頼む。文章は送らない (CONTRACTS §19)
+const SHAPES={tall:"縦長",wide:"横長",square:"正方形"},QUALITIES={standard:"標準",high:"高品質"};
+const WHY={changed:"窓に出した後に、PC で世界が変わりました。PC の界で「スマホの窓に出す」をもう一度押すと、頼めます。",missing:"PC に、この窓を出した作品か、描いた絵が見つかりませんでした。",
+  incomplete:"描けないものがあったので、止めました。くわしい理由は、PC の界の「処理」にあります。",interrupted:"描いている途中で、PC の界が閉じました。",
+  full:"絵の置き場所がいっぱいか、使えません。棚の使わないものか、前の依頼を消してください。",failed:"PC で描けませんでした。くわしい理由は、PC の界の「処理」にあります。"};
+const stamp=()=>Number(note("kai-asks"))||0,open_=a=>a.state==="waiting"||a.state==="taken",told=a=>a.state==="done"||a.state==="failed";
+// seen: 見た中で一番新しい結果の時刻。fresh: 今回「依頼」を開く前の値
+let seen=stamp(),fresh=seen,timer=0,pics=new Map;
+const asks=()=>D?.asks||[],unseen=t=>asks().filter(a=>told(a)&&a.changed>t);
+function badge(){const b=[...$("nav").children].find(b=>b.dataset.t==="irai"),n=tab==="irai"?0:unseen(seen).length;b.classList.toggle("new",n>0);n?b.setAttribute("aria-label","依頼、新しい結果 "+n+" 件"):b.removeAttribute("aria-label")}
+// 終わっていない依頼があって、画面を見ている間だけ確かめる
+function watch(){clearTimeout(timer);if(asks().some(open_))timer=setTimeout(peek,live&&D.pc==="open"?5000:15000)}
+async function peek(){
+  if(document.hidden)return watch();
+  let r=null;try{r=await fetch("/api/shelf")}catch{}
+  const ok=r?.ok&&!r.headers.has("x-kai-saved");
+  // つながり方が変わったら、全部を読み直す
+  if(ok!==live||r?.status===401)return load();
+  if(ok){const v=await r.json(),same=JSON.stringify([v.asks,v.pc])===JSON.stringify([D.asks,D.pc]);D=v;
+    if(!same)if(tab==="irai")draw();else badge()}
+  watch()}
+// 絵は、受け取った中身の SHA-256 を PC の値と照らしてから出す
+function picture(a){
+  if(!pics.has(a.id)){
+    if(pics.size>=12){const [k,p]=pics.entries().next().value;pics.delete(k);p.then(x=>URL.revokeObjectURL(x.url)).catch(()=>{})}
+    const p=(async()=>{const r=await fetch("/api/asks/"+a.id+"/picture").catch(()=>null);if(!r?.ok)throw Error("絵を読み込めませんでした");
+      const b=await r.blob(),h=crypto.subtle&&[...new Uint8Array(await crypto.subtle.digest("SHA-256",await b.arrayBuffer()))].map(x=>x.toString(16).padStart(2,"0")).join("");
+      if(h&&h!==a.sha256)throw Error("届いた絵が、PC の絵と違います");return {url:URL.createObjectURL(b),blob:b,same:!!h}})();
+    pics.set(a.id,p);p.catch(()=>pics.delete(a.id))}
+  return pics.get(a.id)}
+const lazy="IntersectionObserver" in self?new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){lazy.unobserve(e.target);e.target.fill()}},{rootMargin:"300px"}):null;
+function frame(a,cls){
+  const p=el("span",null,"pic wait "+(cls||""));
+  p.fill=()=>picture(a).then(x=>{const i=el("img");i.alt=a.about.model+"、"+a.about.place;i.src=x.url;p.classList.remove("wait");p.prepend(i)}).catch(e=>{p.classList.remove("wait");p.append(el("i",e.message))});
+  if(cls==="full"||!lazy)p.fill();else lazy.observe(p);return p}
+const kinds=a=>SHAPES[a.shape]+" ・ "+QUALITIES[a.quality];
+function one(a){
+  const t=el("strong",a.about.place),sub=el("p",a.about.model+" ・ "+kinds(a)+" ・ "+day(a.created),"dim"),bad=el("p","","bad"),isNew=told(a)&&a.changed>fresh;
+  const act=(text,f)=>btn(text,"chip",async e=>{const b=e.currentTarget;b.disabled=true;bad.textContent="";try{await f()}catch(x){b.disabled=false;bad.textContent=x.message}});
+  const send=(m,tail)=>async()=>{try{await change(m,"/api/asks/"+a.id+tail)}finally{load()}},row=(...x)=>el("div",null,"row",...x);
+  if(a.state==="done"){const p=frame(a,a.shape==="tall"?"tall":"");if(isNew)p.append(el("i","できました","new"));const b=btn(null,"it",()=>result(a));b.append(p,t,el("small",sub.textContent));return el("div",null,"ask",b)}
+  if(a.state==="failed")return el("div",null,"ask",t,sub,el("p","描けませんでした。"+(WHY[a.reason]||WHY.failed),"bad"),bad,row(btn("やり直す","chip",()=>form({ask:a})),act("消す",send("DELETE",""))));
+  if(a.state==="cancelled")return el("div",null,"ask",t,sub,el("p","取り消しました。","dim"),bad,row(btn("やり直す","chip",()=>form({ask:a})),act("消す",send("DELETE",""))));
+  const say=a.state==="taken"?(D.pc==="closed"?"PC で描いています。PC の界が閉じたようです。開くと続きが分かります。":"PC で描いています…"):D.pc==="refusing"?"待っています。PC が受け取らない設定です。":D.pc==="closed"?"待っています。PC の界が開くと始まります。":"待っています…";
+  return el("div",null,"ask",t,sub,el("p",say),bad,row(act("取り消す",send("POST","/cancel"))))}
+const askable=()=>D.items.filter(x=>world(x)&&x.about.stills);
+function irai(){
+  const list=asks(),can_=askable(),b=btn("静止画を頼む","go",()=>form({})),off=!live?"つながると頼めます":D.pc==="refusing"?"PC が受け取らない設定です":!can_.length?"頼める世界がありません":"";
+  if(off){b.disabled=true;b.textContent=off}
+  const last=Math.max(seen,...list.filter(told).map(a=>a.changed));if(live&&last>seen){seen=last;try{localStorage.setItem("kai-asks",last)}catch{}}
+  return [head("依頼"),el("p","世界の場所を選ぶと、PC の界が静止画を描いて返します。","dim"),...link(),
+    ...(live&&D.pc==="refusing"?[say("PC が受け取らない設定です","PC の界の「スマホへ送る」で「スマホからの依頼を受け取る」を入れると、頼めます。")]
+      :live&&D.pc==="closed"?[say("いまは PC の界が閉じています","頼んでおくと、PC の界が開くと始まります。")]:[]),
+    ...(live&&!can_.length?[say("頼める世界がありません",D.items.some(world)?"棚の世界は、前の版の界で出したものです。PC の界でもう一度「スマホの窓に出す」と、頼めます。":"PC の界の「撮影」で「スマホの窓に出す」を押すと、その場所を頼めます。")]:[]),
+    b,...(list.length?[el("h3","頼んだもの"),...list.map(one),el("p","できた絵は、頼んでから 30 日でスマホから消えます。PC の作品のフォルダには残ります。","dim")]:live?[el("p","まだ何も頼んでいません。","dim")]:[])]}
+// 頼む画面。同じ内容の押し直しが 2 件にならないよう、選び直すまで同じ ID を使う
+function form({up,place,ask,item}){
+  now=null;
+  const all=askable(),want=ask?.item??item;let x=all.find(v=>v.id===up||v.item===want),gone=!!(up||want)&&!x;x??=all[0];
+  if(!x)return show(el("h2","頼める世界がありません"),el("p","この世界は、棚から外されたか、前の版の界で出したものです。PC の界でもう一度「スマホの窓に出す」と、頼めます。","dim"),shut("閉じる",close));
+  let at=ask&&!gone?x.about.places.indexOf(ask.about.place):place,shape=ask?.shape||"tall",quality=ask?.quality||"standard",id=null;
+  const lost=ask&&!gone&&at<0;if(gone||!(at>=0&&at<x.about.places.length))at=0;
+  const bad=el("p",gone?"選んでいた世界は、棚に無いか、前の版の界で出したものです。":lost?"前と同じ名前の場所はありません。選び直してください。":"","bad"),body=el("div"),send=btn("PC に頼む","go",submit);bad.setAttribute("role","alert");
+  const pick=(title,opts,cur,f)=>[el("h3",title),el("div",null,"row",...opts.map(([k,n])=>{const b=btn(n,"chip",()=>{f(k);id=null;bad.textContent="";fill();body.querySelector('[data-k="'+title+'"][aria-pressed=true]')?.focus()});b.dataset.k=title;b.setAttribute("aria-pressed",k===cur);return b}))];
+  function fill(){body.replaceChildren(...(all.length>1?pick("世界",all.map(v=>[v.item,v.about.model]),x.item,k=>{x=all.find(v=>v.item===k);at=0}):[el("p",x.about.model+" ・ "+x.about.project,"dim")]),
+    ...pick("場所",x.about.places.map((n,i)=>[i,n]),at,k=>at=k),...pick("縦横",Object.entries(SHAPES),shape,k=>shape=k),...pick("画質",Object.entries(QUALITIES),quality,k=>quality=k))}
+  async function submit(){
+    send.disabled=true;send.textContent="頼んでいます…";bad.textContent="";
+    id??="ask_"+[...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,"0")).join("");
+    try{await change("PUT","/api/asks/"+id,{up:x.id,place:at,shape,quality,...(ask?{retry:ask.id}:{})});close();go("irai");await load()}
+    catch(e){bad.textContent=e.message;send.disabled=false;send.textContent="PC に頼む"}}
+  fill();
+  show(el("h2",ask?"やり直す":"静止画を頼む"),body,el("p","PC で置いたカメラの向きで描きます。窓で見回した向きにはなりません。"+(D.pc==="closed"?" PC の界が開くと始まります。":""),"dim"),bad,send,shut("やめる",close))}
+function result(a){
+  now=null;const say=el("p","絵を確かめています…","dim"),bad=el("p","","bad"),keep=btn("保存・共有","go",async()=>{
+    const x=await picture(a),f=new File([x.blob],"kai-"+a.id.slice(4,12)+".png",{type:"image/png"});
+    if(navigator.canShare?.({files:[f]}))try{await navigator.share({files:[f]})}catch(e){if(e.name!=="AbortError")bad.textContent="共有できませんでした。絵を長く押すと保存できます"}
+    else{const l=el("a");l.href=x.url;l.download=f.name;l.click()}});
+  keep.disabled=true;picture(a).then(x=>{keep.disabled=false;say.textContent=(x.same?"PC の絵と同じ中身です":"絵を受け取りました")+" (SHA-256 "+a.sha256.slice(0,12)+"…)"}).catch(e=>say.textContent=e.message);
+  show(frame(a,"full"),el("h2",a.about.place),el("p",a.about.model+" ・ "+kinds(a)+" ・ "+day(a.changed)+" にできた ・ "+mb(a.size),"dim"),say,bad,keep,
+    twice("スマホから消す","PC の絵は残る","もう一度押すと消します",async()=>{await change("DELETE","/api/asks/"+a.id);close();await load()}),shut("閉じる",close))}
+// 窓の「この場所を頼む」から来たとき
+function jump(){const m=/^#irai\/(shf_[0-9a-f]{32})\/([0-7])$/.exec(location.hash);if(!m)return;history.replaceState(null,"","/");go("irai");if(live&&D.pc!=="refusing")form({up:m[1],place:Number(m[2])})}
 
 // ---- 設定 ----
 const gl=(()=>{let v;return()=>v??=!!document.createElement("canvas").getContext("webgl2")})();
@@ -146,13 +231,13 @@ function settei(){
   (navigator.storage?.estimate?.()??Promise.reject()).then(e=>room.lastChild.textContent="界が使えるのは、あと約 "+mb(Math.max(0,e.quota-e.usage))).catch(()=>room.lastChild.textContent="この端末では分かりません");
   return [head("設定"),
     el("h3","この端末"),mine,
-    el("h3","接続"),li("預かり先",location.host),li("状態",live?"つながっています":"つながっていません"),...(read?[li("一覧を読んだ時刻",day(read))]:[]),again(),
+    el("h3","接続"),li("預かり先",location.host),li("状態",live?"つながっています":"つながっていません"),li("PC の界",!live?"つながると分かります":{open:"開いています",closed:"閉じています",refusing:"依頼を受け取らない設定です"}[D.pc]||"分かりません"),...(read?[li("一覧を読んだ時刻",day(read))]:[]),again(),
     el("h3","圏外で見るための保存"),...(can?[li("保存したもの",all.length+" 個 ・ "+mb(used)),room,...all.map(x=>twice(x.about.model,mb(x.size)+" ・ 押すと消す","もう一度押すと、端末から消します",async()=>{await forget(x.item);draw()})),
       ...(all.length?[twice("全部消す","棚には残ります","もう一度押すと、"+all.length+" 個を消します",async()=>{for(const x of all)await forget(x.item);draw()})]:[el("p","棚のものを開いて「圏外でも見る」を押すと、ここに並びます。","dim")])]:[el("p","この端末では、圏外用の保存を使えません。","dim")]),
     el("h3","この端末でできること"),li("モデルを回す (WebGPU)",navigator.gpu?"使えます":"使えません。画像で見られます"),li("世界を見回す (WebGL2)",gl()?"使えます":"使えません。平らな画像で見られます"),li("傾きで見回す",window.DeviceOrientationEvent&&matchMedia("(pointer:coarse)").matches?"窓の中で押すと使えます":"使えません"),
     el("h3","このアプリについて"),li("画面の版",VERSION),
     el("p","作品の原本は PC にあり、ここにあるのは写しです。写しは、あなたの Cloudflare に置いた預かり先にあります。開けるのは登録した端末だけですが、中身は Cloudflare からは見える形で置かれます。","dim"),
-    el("p","傾きの値は、端末の外へ出しません。まだできないこと: PC への依頼、部屋に原寸で置くこと、動画。","dim")]}
+    el("p","傾きの値は、端末の外へ出しません。まだできないこと: 部屋に原寸で置くこと、動画。","dim")]}
 
 // ---- 詳細 ----
 const close=()=>{$("back").hidden=true;$("main").inert=$("nav").inert=false;now=null;draw()};
@@ -172,7 +257,8 @@ function detail(item,bad){
     ...(bad?[el("p",bad,"bad")]:[]),open,
     can?li("圏外でも見る",same?"保存済み。押すと端末から消す":k?"新しいほうを保存し直す ("+mb(x.size)+")":"保存する ("+mb(x.size)+")",act(()=>same?forget(item):keep(x))):li("圏外でも見る","この端末では使えません"),
     li("まとまり",x.group||"なし",()=>group(x)),
-    twice("スマホから外す","PC の原本は残る","もう一度押すと外します",async()=>{try{await change("DELETE","/api/shelf/"+x.id)}catch(e){await load();if(now===item)detail(item,e.message);return}D.items=D.items.filter(v=>v!==x);if(can)await forget(item);close()}),
+    ...(world(x)&&a.stills&&live&&D.pc!=="refusing"?[li("静止画を頼む","PC が描いて返す",()=>form({item:x.item}))]:[]),
+    twice("スマホから外す",world(x)?"頼んだ絵も消える。PC の原本は残る":"PC の原本は残る","もう一度押すと外します",async()=>{try{await change("DELETE","/api/shelf/"+x.id)}catch(e){await load();if(now===item)detail(item,e.message);return}D.items=D.items.filter(v=>v!==x);if(can)await forget(item);close()}),
     ...(mine.length?[el("h3","このモデルのレビュー"),...mine.map(review)]:[]),shut("閉じる",close))}
 function group(x){
   const i=el("input"),bad=el("p","","bad"),set=async g=>{try{await change("PUT","/api/shelf/"+x.id+"/group",{group:g});x.group=g.trim();detail(x.item)}catch(e){bad.textContent=e.message}};
@@ -182,6 +268,6 @@ function group(x){
 $("nav").onclick=e=>{const t=e.target.dataset.t;if(t)go(t)};
 $("back").onclick=e=>{if(e.target===$("back"))close()};
 addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("back").hidden)close()});
-addEventListener("online",load);addEventListener("offline",load);document.addEventListener("visibilitychange",()=>{if(!document.hidden&&$("back").hidden&&document.activeElement?.type!=="search")load()});
+addEventListener("hashchange",()=>{if(D)jump()});addEventListener("online",load);addEventListener("offline",load);document.addEventListener("visibilitychange",()=>{if(!document.hidden&&$("back").hidden&&document.activeElement?.type!=="search")load()});
 if(can)navigator.serviceWorker.register("/sw.js").catch(()=>{}).finally(load);else load();
 `;

@@ -18,7 +18,7 @@ h1{font:700 28px/1.2 "Hiragino Mincho ProN","Yu Mincho",serif;margin:0;overflow-
 .top,.low{position:fixed;left:0;right:0;padding-left:var(--l);padding-right:var(--r);pointer-events:none;transition:opacity .25s}
 .top{top:0;padding-top:calc(env(safe-area-inset-top) + 8px);padding-bottom:56px;background:linear-gradient(#141b2be0,#141b2b00)}
 .low{bottom:0;padding-top:64px;padding-bottom:calc(env(safe-area-inset-bottom) + 12px);background:linear-gradient(#141b2b00,#141b2be8 60%)}
-.top a,.low button{pointer-events:auto}.quiet .top,.quiet .low{opacity:0}.quiet .top a,.quiet .low button{pointer-events:none}
+.top div{display:flex;justify-content:space-between;gap:12px}#ask{border:1px solid var(--line);background:#141b2bb8;border-radius:22px;padding:0 16px}.top a,.low button{pointer-events:auto}.quiet .top,.quiet .low{opacity:0}.quiet .top a,.quiet .low button{pointer-events:none}
 a{display:inline-flex;align-items:center;min-height:44px;color:inherit;text-decoration:none;font-size:15px}
 button{font:inherit;color:inherit;min-height:44px;border:1px solid var(--line);background:#141b2bb8;border-radius:22px;padding:0 16px}
 button[aria-pressed=true]{background:var(--snow);color:#182036;border-color:var(--snow)}
@@ -31,7 +31,7 @@ button[aria-pressed=true]{background:var(--snow);color:#182036;border-color:var(
 </head>
 <body>
 <div id="view" tabindex="0" role="application" aria-label="世界を見回す。矢印キーで向き、プラスとマイナスで拡大"><img id="flat" alt="" draggable="false" hidden><canvas id="gl"></canvas></div>
-<div class="top"><a href="/">‹ 界へ戻る</a><h1 id="name">世界を読み込んでいます…</h1><p id="where"></p></div>
+<div class="top"><div><a href="/">‹ 界へ戻る</a><a id="ask" hidden>この場所を頼む</a></div><h1 id="name">世界を読み込んでいます…</h1><p id="where"></p></div>
 <div class="low"><p id="say" role="status"></p><div id="bar"><div class="row" id="places"></div><div class="row" id="acts"><button id="tilt" aria-pressed="false" hidden>傾きで見回す</button><button id="home">最初の向き</button></div></div></div>
 <script type="application/json" id="data">/*KAI_DATA*/</script>
 <script>
@@ -96,6 +96,8 @@ async function stand(n){
   place=n;ready=false;const p=D.places[n];cancelAnimationFrame(go);
   chips.forEach((b,i)=>b.setAttribute("aria-pressed",i===n));chips[n].scrollIntoView({inline:"center",block:"nearest"});
   $("where").textContent=p.name;$("flat").src=p.flat;$("flat").alt=D.world+"、"+p.name;$("flat").hidden=false;cv.classList.remove("on");
+  // 頼めるのは場所の番号だけ。見回した向きは送らない
+  const up=/^\/s\/(shf_[0-9a-f]{32})$/.exec(location.pathname);$("ask").hidden=!up;if(up)$("ask").href="/#irai/"+up[1]+"/"+n;
   if(!G)return plain("この端末では全周を描けません");
   say("見回す用意をしています…",true);
   try{if(!await load(n))return}
