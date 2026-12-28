@@ -1178,6 +1178,17 @@
           "layer": "e2e"
         }
       ]
+    },
+    {
+      "id": "INV-024",
+      "title": "静止画は指定した世界の世代を照合し、そのカメラと時刻を返す",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "still_quality_preserves_camera_time_and_refuses_stale_world"
+        }
+      ]
     }
   ]
 }

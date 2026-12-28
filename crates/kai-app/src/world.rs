@@ -118,6 +118,7 @@ impl Studio {
     /// 「静止画を撮る」の依頼。
     fn still(&self, world_id: &str, camera: &str) -> CaptureParams {
         CaptureParams {
+            base_generation: self.loaded.as_ref().map(|l| l.at.generation),
             world_id: world_id.into(),
             camera_id: Some(camera.into()),
             eye: None,

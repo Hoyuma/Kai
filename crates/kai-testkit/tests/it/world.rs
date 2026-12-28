@@ -637,3 +637,36 @@ fn history_bounds_and_checks_the_records_it_reads() {
     assert_eq!(k.edit_history(&b.store, Some(&w)).unwrap_err().code, "corrupt");
     assert_eq!(b.store.load().unwrap().project, before);
 }
+
+// Integrity: INV-024
+#[test]
+fn still_quality_preserves_camera_time_and_refuses_stale_world() {
+    let b = bench();
+    let seen = Arc::new(Recorder::default());
+    let kai = b.kai.clone().with_renderer(seen.clone());
+    let w = new_world(&kai);
+    let camera = json!({"op":"set_camera","name":"追従","location":[1,3,8],"look_at":[0,0,0]});
+    edit(&kai, &w, 1, json!([camera])).unwrap();
+    let c = look(&kai, &w)["cameras"][0]["id"].clone();
+    assert!(c.is_string());
+    let params = json!({"project":"試作","world_id":w,"base_generation":2,"time":0.0});
+    let capture = |quality: &str| {
+        let mut p = params.clone();
+        p["quality"] = json!(quality);
+        call(&kai, "world_capture", p)
+    };
+    for q in ["draft", "standard", "high"] {
+        let got = capture(q).unwrap();
+        assert_eq!(got["camera_id"], c);
+        assert_eq!(got["generation"], 2);
+        assert_eq!(got["time"], 0.0);
+        assert_eq!(got["quality"], q);
+    }
+    let mut eye = params.clone();
+    eye["eye"] = json!([0, 3, 8]);
+    eye["look_at"] = json!([0, 0, 0]);
+    assert!(call(&kai, "world_capture", eye).unwrap()["camera_id"].is_null());
+    edit(&kai, &w, 2, json!([{"op":"set_camera","name":"別の構図","location":[2,3,5],"look_at":[0,0,0]}])).unwrap();
+    assert_eq!(capture("high").unwrap_err().code, "conflict");
+    assert_eq!(seen.0.lock().unwrap().len(), 4);
+}

@@ -216,7 +216,7 @@ pub(crate) fn all() -> Vec<Tool> {
                 with(
                     with(project(), world()),
                     with(
-                        size.clone(),
+                        with(size.clone(), world_base()),
                         json!({"camera_id": s(""), "eye": vec3("見る位置 m"), "look_at": vec3("見る点 m"), "quality": {"enum": ["draft", "standard", "high"]}}),
                     ),
                 ),

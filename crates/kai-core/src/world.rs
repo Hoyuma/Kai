@@ -467,6 +467,9 @@ pub struct WorldImage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CaptureParams {
+    /// 読んだ世界自体と照合する。前のクライアントは省略できる。
+    #[serde(default)]
+    pub base_generation: Option<u64>,
     pub world_id: String,
     /// 省くと、使用中のカメラ
     pub camera_id: Option<String>,
@@ -1366,15 +1369,18 @@ impl Kai {
             return Err(KaiError::invalid("時刻が不正です"));
         }
         let (at, s, _) = self.world(store, &p.world_id)?;
+        if p.base_generation.is_some_and(|g| g != at.generation) {
+            return Err(KaiError::conflict("撮影前に世界が変わりました。構図を確認し直してください"));
+        }
         let frame = self.frame(store, &s, p.time)?;
-        let (view, name) = match p.eye {
+        let (view, name, camera) = match p.eye {
             Some(eye) => {
                 let t = aim(eye, None, Some(p.look_at.ok_or_else(|| KaiError::invalid("eye には look_at が必要です"))?))?;
-                (View { pose: t.matrix(), yfov: 40f32.to_radians(), near: 0.1, exposure_ev: s.environment.exposure_ev }, None)
+                (View { pose: t.matrix(), yfov: 40f32.to_radians(), near: 0.1, exposure_ev: s.environment.exposure_ev }, None, None)
             }
             None => {
                 let c = s.camera(p.camera_id.as_deref())?;
-                (c.view(p.time, s.environment.exposure_ev), Some(c.name.clone()))
+                (c.view(p.time, s.environment.exposure_ev), Some(&c.name), Some(&c.id))
             }
         };
         let img =
@@ -1382,7 +1388,7 @@ impl Kai {
         let path = self.write_new(store, "derived", &format!("world-{}.png", uuid::Uuid::new_v4().simple()), &img.png)?;
         let warnings: Vec<String> = frame.warnings.into_iter().chain(img.problems).collect();
         Ok((
-            json!({"path": path, "width": p.width, "height": p.height, "renderer": "kai", "quality": p.quality, "world_id": p.world_id, "generation": at.generation, "camera": name, "stats": img.stats, "warnings": warnings}),
+            json!({"path": path, "width": p.width, "height": p.height, "renderer": "kai", "quality": p.quality, "world_id": p.world_id, "generation": at.generation, "camera": name, "camera_id":camera, "time":p.time, "stats": img.stats, "warnings": warnings}),
             img.png,
         ))
     }
