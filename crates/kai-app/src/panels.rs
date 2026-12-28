@@ -162,7 +162,12 @@ impl App {
         let ctx = ui.ctx().clone();
         let working = self.open.is_some() && !self.home;
         egui::Panel::top("menu").exact_size(32.0).show(ui, |ui| {
-            egui::MenuBar::new().ui(ui, |ui| {
+            let roomy = |s: &mut egui::Style| {
+                egui::containers::menu::menu_style(s);
+                s.spacing.button_padding = egui::vec2(8.0, 4.0);
+            };
+            ui.add_space(3.0);
+            egui::MenuBar::new().style(roomy).ui(ui, |ui| {
                 if ui
                     .add(egui::Button::selectable(self.home && self.page.is_none(), "ホーム"))
                     .on_hover_text("作品の一覧に戻る (Ctrl+H)")
@@ -1115,7 +1120,7 @@ impl App {
         if self.notes.is_empty() {
             return;
         }
-        egui::Area::new(egui::Id::unique("toasts")).anchor(egui::Align2::CENTER_TOP, [0.0, 100.0]).interactable(false).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("toasts")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -56.0]).interactable(false).show(ctx, |ui| {
             for n in &self.notes {
                 egui::Frame::popup(ui.style()).stroke((1.0, n.color)).show(ui, |ui| {
                     ui.set_max_width(520.0);

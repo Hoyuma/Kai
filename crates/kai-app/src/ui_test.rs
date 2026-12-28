@@ -10,6 +10,9 @@ use std::time::Duration;
 
 type Ui = Harness<'static, App>;
 
+/// Windows の Ctrl は、この 2 つが一緒に立つ
+const CTRL: Modifiers = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+
 /// 試験の全部で使う 1 つの GPU。設定は本物の画面と同じ。
 /// 試験ごとに開くと、十数個を同時に開け閉めすることになり、ドライバーの中で止まることがある。
 static GPU: LazyLock<eframe::egui_wgpu::WgpuSetupExisting> = LazyLock::new(|| {
@@ -851,7 +854,7 @@ fn e2e_ui_first_time_from_the_sample_to_reopening() {
     {
         click(&mut h, page);
     }
-    h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    h.key_press_modifiers(CTRL, Key::K);
     settle(&mut h);
     h.event(eframe::egui::Event::Text("もどす".into()));
     settle(&mut h);
@@ -860,7 +863,7 @@ fn e2e_ui_first_time_from_the_sample_to_reopening() {
     assert_eq!(store.load().unwrap().state.nodes.len(), 11);
     assert!(h.state().page.is_none() && h.state().palette.is_none(), "結果が見える所に戻る");
     // パレットを閉じた後も、キーが効く
-    h.key_press_modifiers(Modifiers::COMMAND, Key::Y);
+    h.key_press_modifiers(CTRL, Key::Y);
     settle(&mut h);
     assert_eq!(store.load().unwrap().state.nodes.len(), 10);
 
@@ -874,7 +877,7 @@ fn e2e_ui_first_time_from_the_sample_to_reopening() {
     click(&mut h, "ホーム");
     assert!(h.state().home && matches!(&h.state().works, Some(Ok(l)) if l.len() == 1));
     let g = store.load().unwrap().project.generation;
-    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.key_press_modifiers(CTRL, Key::Z);
     settle(&mut h);
     assert_eq!(store.load().unwrap().project.generation, g, "ホームでは、見えない作品を直さない");
     drop(h);
@@ -945,7 +948,7 @@ fn e2e_ui_home_shows_covers_and_failures_say_what_to_do() {
     let d = tempfile::tempdir().unwrap();
     let kai = Kai::new(d.path().into(), "ui")
         .with_renderer(std::sync::Arc::new(kai_render::Headless::default()))
-        .with_blender(Err(kai_core::KaiError::new("engine_unavailable", "Blender が見つかりません")));
+        .with_blender(Ok(kai_core::blender::Install { exe: d.path().join("消えた blender.exe"), version: "5.3.1".into() }));
     kai.create_sample("見本 雪の峠").unwrap();
     let store = kai.create_project("画面").unwrap();
     let add = |v: serde_json::Value| kai_core::tools::call(&kai, "mesh_create_primitive", v).unwrap();
@@ -976,16 +979,25 @@ fn e2e_ui_home_shows_covers_and_failures_say_what_to_do() {
     click(&mut h, "画面");
     let part = serde_json::json!({"name": "部品", "parts": [{"name": "箱", "shape": "box", "size": [1, 1, 1]}]});
     let p: GenerateParams = serde_json::from_value(part).unwrap();
-    // エンジンが無ければ頼めず、記録も残らない。途中で失敗したものは記録から理由を出す
-    assert!(kai.generate(&store, p, JobOptions::default()).is_err());
-    let failed = h.state().open.as_ref().unwrap().jobs.len();
-    assert_eq!(failed, 0);
-    h.key_press_modifiers(Modifiers::COMMAND, Key::J);
+    // エンジンが無くて失敗した処理は、1 行の欄で分かり、広げると理由と次の行動が出る
+    kai.generate(&store, p, JobOptions::default()).unwrap();
+    wait_jobs(&mut h);
+    let jobs = &h.state().open.as_ref().unwrap().jobs;
+    assert!(h.query_by_label_contains("Blender 生成 が失敗しました").is_some(), "{jobs:?}");
+    h.key_press_modifiers(CTRL, Key::J);
     settle(&mut h);
-    assert!(h.state().bottom && h.query_by_label_contains("まだ処理はありません").is_some());
+    assert!(h.state().bottom && h.query_by_label_contains("→ 設定の「エンジン」で").is_some());
+    shoot(&mut h, "jobs.png");
+    click(&mut h, "処理をやり直す");
+    wait_jobs(&mut h);
+    assert_eq!(h.state().open.as_ref().unwrap().jobs.len(), 2);
+    click(&mut h, "エンジンの設定");
+    assert!(h.state().page == Some(crate::settings::Page::Engines));
+    shoot(&mut h, "settings-engines.png");
+    click(&mut h, "設定を閉じる");
     click(&mut h, "縮める");
     assert!(!h.state().bottom);
-    h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    h.key_press_modifiers(CTRL, Key::K);
     settle(&mut h);
     shoot(&mut h, "palette.png");
     h.key_press(Key::Escape);

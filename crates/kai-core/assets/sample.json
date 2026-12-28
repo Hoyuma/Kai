@@ -476,7 +476,7 @@
      3.0,
      -7.0
     ],
-    "focal_length_mm": 30
+    "focal_length_mm": 44
    },
    {
     "op": "set_camera",
