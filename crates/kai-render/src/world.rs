@@ -1108,7 +1108,7 @@ impl Renderer {
         let s = w.sized.as_ref().expect("sized");
         let near = w.near.as_ref().map_or(&w.near_tools.none, |n| &n.all);
         let ao = if use_ao { &s.ao } else { &w.no_ao };
-        let light_bind = self.light_bind(w, ao, near);
+        let light_bind = self.light_bind(w, ao, near, &w.air.as_ref().expect("set").background);
         let frame_bind = w.frame_bind.as_ref().expect("bound");
 
         // ---- 描く ----
@@ -1258,6 +1258,10 @@ impl Renderer {
         (slot, c): (usize, &near::Candidate),
         (sun, shadows): (Vec3, bool),
     ) {
+        // 背景に見えるだけの画像は、映り込みにも入れない (契約 §11)
+        let a = &frame.atmosphere;
+        let air = w.air.as_ref().expect("set");
+        let sky = &if Arc::ptr_eq(&a.background, &a.light_source) { air.background.clone() } else { air.env.clone() };
         let casts = cascades_around(c.center, 800.0, sun, w.shadow_map.0);
         let mut submitted = 0;
         for (face, look) in near::FACES.into_iter().enumerate() {
@@ -1268,7 +1272,7 @@ impl Renderer {
             let picked = self.pick(w, frame, ready, &choice);
             self.send_draws(w, &picked.visible, &picked.materials);
             self.send_frame(w, frame, &eye, &casts, false, false);
-            let bind = self.light_bind(w, &w.no_ao, &w.near_tools.none);
+            let bind = self.light_bind(w, &w.no_ao, &w.near_tools.none, sky);
             let frame_bind = w.frame_bind.as_ref().expect("bound");
             let mut enc = self.device.create_command_encoder(&Default::default());
             let shot = Shot { w, frame, picked: &picked };
@@ -1441,7 +1445,7 @@ impl Renderer {
         self.queue.write_buffer(&w.lights, 0, bytemuck::cast_slice(&lights));
     }
 
-    fn light_bind(&self, w: &World, ao: &wgpu::TextureView, near: &wgpu::TextureView) -> wgpu::BindGroup {
+    fn light_bind(&self, w: &World, ao: &wgpu::TextureView, near: &wgpu::TextureView, sky: &wgpu::TextureView) -> wgpu::BindGroup {
         let air = w.air.as_ref().expect("set");
         let tex = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
         let smp = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::Sampler(v) };
@@ -1452,7 +1456,7 @@ impl Renderer {
                 tex(0, &w.shadow_map.1),
                 smp(1, &w.shadow_sampler),
                 tex(2, &air.env),
-                tex(3, &air.background),
+                tex(3, sky),
                 smp(4, &w.env_sampler),
                 tex(5, &w.brdf),
                 smp(6, &w.clamp),

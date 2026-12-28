@@ -528,6 +528,35 @@ fn e2e_world_reflections_catch_up_one_at_a_time_and_only_when_something_moved() 
 // Integrity: INV-019
 #[test]
 #[ignore = "e2e: GPU が要る"]
+fn e2e_world_reflections_ignore_a_picture_that_is_only_a_backdrop() {
+    let s = Set::new();
+    let mirror = s.make("鏡", json!({"shape": "sphere", "radius": 1}), json!({"metallic": 1, "roughness": 0.05}));
+    let store = s.kai.open_project("p").unwrap();
+    // 真っ赤な全周画像
+    let red = kai_core::geom::sky::EnvMap { width: 64, height: 32, data: vec![[3.0, 0.0, 0.0]; 64 * 32] };
+    std::fs::write(store.path("imports/red.hdr").unwrap(), red.write_hdr()).unwrap();
+    let r = call(&s.kai, "world_resource_import", json!({"project": "p", "path": "imports/red.hdr"}));
+    let id = r["resource"].as_str().or(r["resource_id"].as_str()).unwrap_or_else(|| panic!("{r}")).to_string();
+    let shot = |mode: &str, place: bool| {
+        let mut ops = vec![json!({"op": "set_environment", "environment": {"sun_intensity": 0, "hdri": {"resource": id, "mode": mode}}})];
+        if place {
+            ops.push(json!({"op": "place", "asset_id": mirror}));
+            ops.push(json!({"op": "set_camera", "name": "c", "location": [0, 0, 6], "look_at": [0, 0, 0], "focal_length_mm": 50}));
+        }
+        s.edit(json!(ops));
+        let (px, _) = s.draw(128, Quality::Standard);
+        (mean(&px, 128, 56..72, 56..72), mean(&px, 128, 0..8, 0..8))
+    };
+    let (ball, sky) = shot("backdrop", true);
+    assert!(sky[0] > 2.0 && sky[2] < 0.1, "背景には見える: {sky:?}");
+    assert!(ball[2] > ball[0], "背景だけの画像は映らず、青い空が映る: {ball:?}");
+    let (ball, _) = shot("lighting", false);
+    assert!(ball[0] > 1.0 && ball[2] < 0.1, "照明に使う画像は映る: {ball:?}");
+}
+
+// Integrity: INV-019
+#[test]
+#[ignore = "e2e: GPU が要る"]
 fn e2e_world_reflections_show_what_could_not_be_drawn_at_first() {
     let s = Set::new();
     let ball = s.make("球", json!({"shape": "sphere", "radius": 0.5, "segments": 16}), json!({"roughness": 0.1}));

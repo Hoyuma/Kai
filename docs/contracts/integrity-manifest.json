@@ -923,6 +923,11 @@
           "file": "crates/kai-cli/tests/it/world.rs",
           "test": "e2e_world_reflections_show_what_could_not_be_drawn_at_first",
           "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_world_reflections_ignore_a_picture_that_is_only_a_backdrop",
+          "layer": "e2e"
         }
       ]
     }
