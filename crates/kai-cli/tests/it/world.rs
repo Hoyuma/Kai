@@ -7,19 +7,19 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
 
-struct Set {
-    _dir: tempfile::TempDir,
-    kai: Kai,
-    gpu: Arc<Headless>,
-    world: String,
+pub struct Set {
+    pub _dir: tempfile::TempDir,
+    pub kai: Kai,
+    pub gpu: Arc<Headless>,
+    pub world: String,
 }
 
-fn call(k: &Kai, name: &str, v: Value) -> Value {
+pub fn call(k: &Kai, name: &str, v: Value) -> Value {
     tools::call(k, name, v).map(|o| o.value).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
 impl Set {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let gpu = Arc::new(Headless::default());
         let kai = Kai::new(dir.path().into(), "cli").with_renderer(gpu.clone());
@@ -32,7 +32,7 @@ impl Set {
             call(&self.kai, "mesh_create_primitive", json!({"project": "p", "name": name, "primitive": primitive, "material": material}));
         v["asset_id"].as_str().unwrap().into()
     }
-    fn edit(&self, ops: Value) -> Value {
+    pub fn edit(&self, ops: Value) -> Value {
         let g = call(&self.kai, "world_inspect", json!({"project": "p", "world_id": self.world}))["generation"].clone();
         call(&self.kai, "world_edit", json!({"project": "p", "world_id": self.world, "base_generation": g, "operations": ops}))
     }
@@ -61,6 +61,34 @@ fn above(height: f32) -> Value {
 }
 fn flat_gray(s: &Set) -> String {
     s.make("板", json!({"shape": "plane", "size": [40, 40]}), json!({"name": "灰", "base_color": [0.5, 0.5, 0.5, 1], "roughness": 1}))
+}
+
+/// 雪山の道路 (`fixtures/worlds/snow-road.json`) を、ツールだけで組む。
+pub fn golden(s: &Set) {
+    let f: Value = serde_json::from_str(include_str!("../../../../fixtures/worlds/snow-road.json")).unwrap();
+    let mut ids = std::collections::HashMap::new();
+    for a in f["assets"].as_array().unwrap() {
+        ids.insert(
+            format!("${}", a["key"].as_str().unwrap()),
+            s.make(a["name"].as_str().unwrap(), a["primitive"].clone(), a.get("material").cloned().unwrap_or(json!({}))),
+        );
+    }
+    // 車は Blender が無くても試せるよう、同じ大きさの箱で代える
+    ids.insert(
+        "$car".into(),
+        s.make(
+            "車の代わり",
+            json!({"shape": "box", "size": [4.4, 1.2, 1.9]}),
+            json!({"base_color": [0.42, 0.012, 0.01, 1], "clearcoat": 1}),
+        ),
+    );
+    let mut ops = f["operations"].clone();
+    for o in ops.as_array_mut().unwrap() {
+        if let Some(k) = o["asset_id"].as_str().map(String::from) {
+            o["asset_id"] = json!(ids[&k]);
+        }
+    }
+    s.edit(ops);
 }
 
 // Integrity: INV-005
@@ -367,30 +395,7 @@ fn e2e_world_repeats_one_shape_without_copying_it() {
 #[ignore = "e2e: GPU が要る"]
 fn e2e_world_golden_scene_is_built_with_tools_alone_and_survives_a_restart() {
     let s = Set::new();
-    let f: Value = serde_json::from_str(include_str!("../../../../fixtures/worlds/snow-road.json")).unwrap();
-    let mut ids = std::collections::HashMap::new();
-    for a in f["assets"].as_array().unwrap() {
-        ids.insert(
-            format!("${}", a["key"].as_str().unwrap()),
-            s.make(a["name"].as_str().unwrap(), a["primitive"].clone(), a.get("material").cloned().unwrap_or(json!({}))),
-        );
-    }
-    // 車は Blender が無くても試せるよう、同じ大きさの箱で代える
-    ids.insert(
-        "$car".into(),
-        s.make(
-            "車の代わり",
-            json!({"shape": "box", "size": [4.4, 1.2, 1.9]}),
-            json!({"base_color": [0.42, 0.012, 0.01, 1], "clearcoat": 1}),
-        ),
-    );
-    let mut ops = f["operations"].clone();
-    for o in ops.as_array_mut().unwrap() {
-        if let Some(k) = o["asset_id"].as_str().map(String::from) {
-            o["asset_id"] = json!(ids[&k]);
-        }
-    }
-    s.edit(ops);
+    golden(&s);
     let look = |k: &Kai| call(k, "world_inspect", json!({"project": "p", "world_id": s.world}));
     let v = look(&s.kai);
     assert_eq!(v["warnings"], json!([]));

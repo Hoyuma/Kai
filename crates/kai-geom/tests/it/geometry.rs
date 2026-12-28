@@ -102,12 +102,68 @@ fn euler_round_trip_and_animation() {
     }
     let mut end = Transform { translation: [2.0, 0.0, 0.0], scale: [3.0; 3], ..Default::default() };
     end.set_euler_deg([0.0, 90.0, 0.0]);
-    let keys = [Keyframe { time: 1.0, transform: Transform::default() }, Keyframe { time: 3.0, transform: end }];
+    let key = |time, transform| Keyframe { time, transform, ease: Ease::Linear };
+    let keys = [key(1.0, Transform::default()), key(3.0, end)];
     let mid = sample(&keys, 2.0).unwrap();
     assert!((mid.translation[0] - 1.0).abs() < 1e-6 && (mid.scale[1] - 2.0).abs() < 1e-6 && (mid.euler_deg()[1] - 45.0).abs() < 1e-3);
     assert_eq!(sample(&keys, 0.0), Some(Transform::default()));
     assert_eq!(sample(&keys, 9.0), Some(end));
     assert_eq!(sample(&[], 0.0), None);
+}
+
+#[test]
+fn smooth_motion_passes_every_key_without_stopping_and_rests_at_the_ends() {
+    let key = |time: f32, x: f32, ease| Keyframe { time, transform: Transform { translation: [x, 0.0, 0.0], ..Default::default() }, ease };
+    let x = |k: &[Keyframe], t: f32| sample(k, t).unwrap().translation[0];
+    let speed = |k: &[Keyframe], t: f32| (x(k, t + 1e-2) - x(k, t - 1e-2)) / 2e-2;
+    use Ease::{Linear, Smooth};
+    // 2 つのキーなら、よく使われる滑らかな出入りの式と同じ
+    let two = [key(0.0, 0.0, Smooth), key(2.0, 4.0, Smooth)];
+    for i in 0..=20 {
+        let u = i as f32 / 20.0;
+        assert!((x(&two, u * 2.0) - 4.0 * u * u * (3.0 - 2.0 * u)).abs() < 1e-5);
+    }
+    // 間のキーは止まらずに通る。止まっている区間は動かず、行き過ぎない
+    let keys = [key(0.0, 0.0, Smooth), key(1.0, 2.0, Smooth), key(2.0, 4.0, Smooth), key(3.0, 4.0, Linear), key(4.0, 6.0, Linear)];
+    for k in &keys {
+        assert_eq!(x(&keys, k.time), k.transform.translation[0]);
+    }
+    assert!(speed(&keys, 1.0) > 1.9 && speed(&keys, 0.02).abs() < 0.3 && speed(&keys, 1.98).abs() < 0.3);
+    let path: Vec<f32> = (0..=400).map(|i| x(&keys, i as f32 / 100.0)).collect();
+    assert!(path.windows(2).all(|p| p[1] >= p[0] - 1e-5) && path[200..=300].iter().all(|v| (v - 4.0).abs() < 1e-5));
+
+    // 回り込み: 10 度ごとのキーでも、中心までの距離と、中心を見る向きが保たれる。四元数の符号によらない
+    let turn = |deg: f32| glam::Quat::from_rotation_y(deg.to_radians());
+    let orbit: Vec<Keyframe> = (0..=36)
+        .map(|i| {
+            let r = turn(i as f32 * 10.0);
+            let q = if i % 3 == 0 { -r } else { r };
+            let t = Transform { translation: (r * Vec3::Z * 8.0).to_array(), rotation: q.to_array(), ..Default::default() };
+            Keyframe { time: i as f32, transform: t, ease: Smooth }
+        })
+        .collect();
+    for i in 100..3500 {
+        let t = sample(&orbit, i as f32 / 100.0).unwrap();
+        let at = Vec3::from(t.translation);
+        assert!((at.length() - 8.0).abs() < 0.01, "{i}: {}", at.length());
+        assert!((t.quat() * Vec3::Z).dot(at.normalize()) > 0.999_99, "{i}");
+    }
+}
+
+#[test]
+fn smooth_scale_stays_between_the_keys_on_every_axis() {
+    // 1 つの軸の大きな変化が、別の軸の拡大率を 0 や負にしない
+    let key = |time: f32, scale| Keyframe { time, transform: Transform { scale, ..Default::default() }, ease: Ease::Smooth };
+    let keys = [key(0.0, [1.0, 1.0, 9.0]), key(1.0, [1.0, 10.0, 0.1]), key(2.0, [17.0, 10.0, 9.0]), key(2.1, [0.01, 1.0, 9.0])];
+    for i in 0..=210 {
+        let t = i as f32 / 100.0;
+        let s = sample(&keys, t).unwrap().scale;
+        let j = keys.partition_point(|k| k.time <= t).clamp(1, keys.len() - 1);
+        let (a, b) = (keys[j - 1].transform.scale, keys[j].transform.scale);
+        for k in 0..3 {
+            assert!(s[k] >= a[k].min(b[k]) - 1e-4 && s[k] <= a[k].max(b[k]) + 1e-4, "{t} 秒の {k} 軸: {s:?}");
+        }
+    }
 }
 
 #[test]

@@ -6,7 +6,7 @@ use crate::viewport::Mode;
 use eframe::egui::{self, Color32, DragValue, PointerButton, RichText};
 use glam::{Mat4, Vec3};
 use kai_core::geom::terrain::{Relief, Road, Surface, Terrain};
-use kai_core::geom::{Bounds, Keyframe, Primitive, Transform, pick, scatter::Rules};
+use kai_core::geom::{Bounds, Ease, Keyframe, Primitive, Transform, pick, scatter::Rules};
 use kai_core::model::{Node, Recipe, WorldRef};
 use kai_core::service::{About, JobOptions, world_matrices};
 use kai_core::world::*;
@@ -68,6 +68,10 @@ pub struct Studio {
     pub quality: Quality,
     pub time: f32,
     pub playing: bool,
+    /// 再生する範囲と、動画にする範囲 (秒)。None なら動きの全部
+    pub range: Option<[f32; 2]>,
+    pub moving: crate::movie::MoveForm,
+    pub movie: crate::movie::MovieForm,
     pub grab: Option<(String, Vec3, Transform)>,
     moved: Option<(String, Transform)>,
     pub new_name: Option<String>,
@@ -99,6 +103,14 @@ impl Studio {
             f.preview_move(&at);
         }
         Some(f)
+    }
+
+    /// 画面に出ている物の中心。
+    pub fn center_of(&self, node: &str) -> Option<[f32; 3]> {
+        let f = self.shown()?;
+        let found = f.batches.iter().find_map(|b| Some((b, b.owners.iter().position(|o| o == node)?)));
+        let (b, i) = found?;
+        Some(kai_core::geom::measure::model_bounds(&b.model, b.worlds[i])?.center().to_array())
     }
 
     /// 「静止画を撮る」の依頼。
@@ -528,9 +540,13 @@ impl App {
                 }
             }
         });
+        self.camera_moves(ui, &s, &id);
+        self.movie_ui(ui);
         self.window_ui(ui);
         section(ui, "まだできないこと");
-        ui.label(RichText::new("被写界深度、モーションブラー、動画の書き出し、カット編集は未実装です。").color(MUTED).size(12.0));
+        ui.label(
+            RichText::new("被写界深度、モーションブラー、音、カット編集、動画をスマホへ送ることは未実装です。").color(MUTED).size(12.0),
+        );
     }
 
     /// 撮るときに使うカメラ。
@@ -1340,18 +1356,7 @@ impl App {
     // ---- 下と窓 ----
 
     pub fn world_motion(&mut self, ui: &mut egui::Ui) {
-        let end = self.studio.state().map_or(0.0, WorldState::duration);
-        ui.horizontal(|ui| {
-            if ui.add_enabled(end > 0.0, egui::Button::new(if self.studio.playing { "停止" } else { "再生" })).clicked() {
-                self.studio.playing ^= true;
-            }
-            if ui.button("最初へ").clicked() {
-                self.studio.time = 0.0;
-                self.studio.playing = false;
-            }
-            ui.spacing_mut().slider_width = (ui.available_width() - 90.0).max(80.0);
-            ui.add(egui::Slider::new(&mut self.studio.time, 0.0..=end.max(5.0)).suffix(" 秒").max_decimals(2));
-        });
+        self.transport(ui);
         let Some(s) = self.studio.state().cloned() else { return };
         let time = self.studio.time;
         match self.studio.pick.clone() {
@@ -1360,7 +1365,7 @@ impl App {
                 let mut keys: Vec<KeyArg> = n.keyframes.iter().map(key_of).collect();
                 ui.horizontal_wrapped(|ui| {
                     if ui.button(format!("{time:.2} 秒に、いまの姿勢を記録")).clicked() {
-                        keys.push(key_of(&Keyframe { time, transform: pose_at(n.transform, &n.keyframes, time) }));
+                        keys.push(key_of(&Keyframe { time, transform: pose_at(n.transform, &n.keyframes, time), ease: Ease::Linear }));
                         self.world_ops("動きを記録", vec![update(&id, |u| u.keyframes = Some(keys.clone()))]);
                     }
                     let mut cut = None;
@@ -1368,6 +1373,10 @@ impl App {
                         if ui.button(format!("{:.2} 秒 消す", k.time)).clicked() {
                             cut = Some(i);
                         }
+                    }
+                    if let Some(e) = self.key_tools(ui, &n.keyframes) {
+                        keys.iter_mut().for_each(|k| k.ease = turned(k.ease, e));
+                        self.world_ops("動きの出入りを変更", vec![update(&id, |u| u.keyframes = Some(keys.clone()))]);
                     }
                     if let Some(i) = cut {
                         keys.remove(i);
@@ -1384,6 +1393,7 @@ impl App {
                         next.keyframes.push(kai_core::geom::Keyframe {
                             time,
                             transform: Transform { translation: translation.to_array(), rotation: rotation.to_array(), scale: [1.0; 3] },
+                            ease: ease_at(&c.keyframes, time),
                         });
                         self.world_ops("カメラの動きを記録", vec![keep_camera(&next)]);
                     }
@@ -1394,12 +1404,36 @@ impl App {
                             self.world_ops("カメラの動きを変更", vec![keep_camera(&next)]);
                         }
                     }
+                    if let Some(e) = self.key_tools(ui, &c.keyframes) {
+                        let mut next = c.clone();
+                        next.keyframes.iter_mut().for_each(|k| k.ease = turned(k.ease, e));
+                        self.world_ops("動きの出入りを変更", vec![keep_camera(&next)]);
+                    }
                 });
             }
             _ => {
                 ui.label(RichText::new("置いたものかカメラを選ぶと、動きを記録できます。").color(MUTED));
             }
         }
+    }
+
+    /// キーの間の移動と、出入りの切り替え。変えたときだけ、新しい進み方を返す。
+    fn key_tools(&mut self, ui: &mut egui::Ui, keys: &[Keyframe]) -> Option<Ease> {
+        if keys.is_empty() {
+            return None;
+        }
+        let time = self.studio.time;
+        let before = keys.iter().rfind(|k| k.time < time - 1.0e-3).map(|k| k.time);
+        let after = keys.iter().find(|k| k.time > time + 1.0e-3).map(|k| k.time);
+        for (name, to) in [("前のキーへ", before), ("次のキーへ", after)] {
+            if ui.add_enabled(to.is_some(), egui::Button::new(name)).clicked() {
+                self.studio.time = to.unwrap_or(time);
+                self.studio.playing = false;
+            }
+        }
+        let mut smooth = keys.iter().any(|k| !k.ease.is_linear());
+        let r = ui.checkbox(&mut smooth, "滑らか").on_hover_text("この動きの全部のキーで、滑らかに出入りする");
+        r.changed().then_some(if smooth { Ease::Smooth } else { Ease::Linear })
     }
 
     pub fn world_window(&mut self, ctx: &egui::Context) {
@@ -1528,8 +1562,19 @@ fn set_pose(base: &mut Transform, keys: &mut Vec<Keyframe>, time: f32, t: Transf
     let i = keys.partition_point(|k| k.time < time - 1.0e-4);
     match keys.get_mut(i).filter(|k| (k.time - time).abs() <= 1.0e-4) {
         Some(k) => k.transform = t,
-        None => keys.insert(i, Keyframe { time, transform: t }),
+        // 滑らかな区間の途中に足しても、そこで動きが角張らないようにする
+        None => keys.insert(i, Keyframe { time, transform: t, ease: ease_at(keys, time) }),
     }
+}
+
+/// 「滑らか」を切り替えた後の進み方。止まると決めてあるキーは、止まるままにする。
+fn turned(now: Ease, to: Ease) -> Ease {
+    if to == Ease::Smooth && now == Ease::SmoothStop { now } else { to }
+}
+
+/// その時刻の進み方。
+fn ease_at(keys: &[Keyframe], time: f32) -> Ease {
+    keys.iter().rfind(|k| k.time <= time).map_or(Ease::Linear, |k| if k.ease == Ease::Linear { k.ease } else { Ease::Smooth })
 }
 
 fn pose_op(n: &Node, t: Transform, time: f32) -> WorldOp {
@@ -1559,7 +1604,13 @@ fn place_op(id: &str, t: Transform, snap: Option<Snap>) -> WorldOp {
 }
 
 fn key_of(k: &Keyframe) -> KeyArg {
-    KeyArg { time: k.time, location: k.transform.translation, rotation_deg: Some(k.transform.euler_deg()), scale: Some(k.transform.scale) }
+    KeyArg {
+        time: k.time,
+        location: k.transform.translation,
+        rotation_deg: Some(k.transform.euler_deg()),
+        scale: Some(k.transform.scale),
+        ease: k.ease,
+    }
 }
 
 fn camera_op(id: Option<String>, name: &str, pose: Mat4, focal: f32, exposure_ev: Option<f32>) -> WorldOp {
@@ -1599,6 +1650,7 @@ fn keep_camera(c: &ShotCamera) -> WorldOp {
                 location: k.transform.translation,
                 rotation_deg: Some(k.transform.euler_deg()),
                 look_at: None,
+                ease: k.ease,
             })
             .collect(),
     }
@@ -1663,7 +1715,10 @@ mod tests {
     #[test]
     fn editing_a_pose_changes_only_the_moment_on_screen() {
         let at = |x: f32| Transform { translation: [x, 0.0, 0.0], ..Default::default() };
-        let start = vec![Keyframe { time: 0.0, transform: at(0.0) }, Keyframe { time: 4.0, transform: at(8.0) }];
+        let start = vec![
+            Keyframe { time: 0.0, transform: at(0.0), ease: Ease::Linear },
+            Keyframe { time: 4.0, transform: at(8.0), ease: Ease::Linear },
+        ];
         let edit = |keys: &[Keyframe], time, x| {
             let (mut base, mut keys) = (at(-1.0), keys.to_vec());
             set_pose(&mut base, &mut keys, time, at(x));

@@ -1,0 +1,27 @@
+{
+  "format": "kai.project",
+  "format_version": 2,
+  "id": "prj_9155d45a354f43df8e15144e4ed8e4b4",
+  "name": "golden",
+  "created_at": "2026-12-28T14:50:18Z",
+  "units": "meter",
+  "axes": "right_handed_y_up",
+  "generation": 2,
+  "head": {
+    "seq": 1,
+    "sha256": "86252f1b50f641344903fcf369072bff66c7d9a8dee7b0fe533e5ed6dfcba441"
+  },
+  "redo": [],
+  "applied": [],
+  "worlds": [
+    {
+      "id": "wld_3533d4fdb67d490b99984b9e77487fee",
+      "generation": 2,
+      "head": {
+        "seq": 1,
+        "sha256": "e0dd6aebdc18bfed4eb9cde91da28e8937f2dbfd91a1d31739b6a77cf10e17c2"
+      },
+      "redo": []
+    }
+  ]
+}

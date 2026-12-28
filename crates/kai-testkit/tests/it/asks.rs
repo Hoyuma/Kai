@@ -1,6 +1,8 @@
 //! 依頼 (ADR 0021、CONTRACTS §19)。スマホから静止画を頼み、PC が描いて返すまでを、本物の Worker のコードと往復させる。
 
 use crate::relay::{HOUR, Rig, Wire, http, kai, rig};
+use kai_core::job::JobStatus;
+use kai_core::movie::{MovieParams, Sequence, Shot};
 use kai_core::relay::{Config, Link, Request};
 use kai_core::store::sha256;
 use kai_core::window::{Panorama, PanoramaRequest};
@@ -16,6 +18,9 @@ use std::time::{Duration, Instant};
 struct Painter {
     drawn: Mutex<Vec<(u32, u32)>>,
     hold: AtomicBool,
+    /// 動画を何枚描いたか。`roll` の間は、最後の 1 枚の前で待つ
+    filmed: Mutex<u32>,
+    roll: AtomicBool,
 }
 impl PreviewRenderer for Painter {
     fn render_world(&self, r: &WorldRequest) -> Result<WorldImage> {
@@ -28,6 +33,21 @@ impl PreviewRenderer for Painter {
             std::thread::sleep(Duration::from_millis(5));
         }
         Ok(WorldImage { png: [b"\x89PNG".as_slice(), &vec![n; 1_200_000]].concat(), linear: None, stats: json!({}), problems: vec![] })
+    }
+    fn sequence(&self, s: Sequence) -> Result<()> {
+        for i in 0..s.count {
+            // 待っている間も、中止を確かめに行く
+            while i + 1 == s.count && self.roll.load(SeqCst) {
+                (s.next)(i)?;
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            (s.next)(i)?;
+            let px = [i as u8, 9, 9, 255].repeat((s.size[0] * s.size[1]) as usize);
+            let png = kai_core::geom::Image::new(s.size[0], s.size[1], px).encode().unwrap().1;
+            (s.done)(i, Shot { png, problems: vec![] })?;
+            *self.filmed.lock().unwrap() += 1;
+        }
+        Ok(())
     }
     fn render(&self, _: &PreviewRequest) -> Result<Vec<u8>> {
         Ok(b"\x89PNG cover".to_vec())
@@ -566,4 +586,65 @@ fn pictures_leave_with_the_window_the_device_or_after_thirty_days() {
     t.edit(&[camera("四つ目")]);
     t.show();
     assert_eq!((t.seen(5), t.act("GET", 5, "/picture")), (s("done", ""), 200));
+}
+
+// Integrity: INV-021, INV-022
+#[test]
+fn a_movie_and_a_request_from_the_phone_wait_for_each_other_and_stop_alone() {
+    let t = Stage::new();
+    let store = &t.r.b.store;
+    // この PC の Blender の有無で結果が変わらないようにする
+    let _ = t.r.ui.clone().with_blender(Err(kai_core::KaiError::new("disabled", "使わない")));
+    let film = || {
+        let ask = json!({"world_id": t.world, "end": 0.5, "fps": 24, "width": 64, "height": 64});
+        let p: MovieParams = serde_json::from_value(ask).unwrap();
+        t.r.ui.export_movie(store, p, Default::default()).unwrap().id
+    };
+    let until = |what: &str, f: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !f() {
+            assert!(Instant::now() < end, "{what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let done = |id: &str| t.r.ui.wait_job(store, id, Duration::from_secs(20)).unwrap();
+    let frames = |id: &str| store.root().join("jobs").join(id).join("frames");
+
+    // 動画を描いている間に届いた依頼は、受け取るが、順番を待つ
+    t.painter.roll.store(true, SeqCst);
+    let movie = film();
+    until("動画が始まらない", &|| *t.painter.filmed.lock().unwrap() == 11);
+    t.ok(1);
+    t.serve(&t.r.ui);
+    std::thread::sleep(Duration::from_millis(400));
+    t.serve(&t.r.ui);
+    assert_eq!((t.seen(1), t.drawn(), t.stills()[0].status), (s("taken", ""), 0, JobStatus::Queued));
+    // 待っている依頼の取り消しは、動画を止めない
+    assert_eq!(t.act("POST", 1, "/cancel"), 200);
+    t.finish(&t.r.ui);
+    assert_eq!((done(&t.stills()[0].id).status, store.job(&movie).unwrap().status), (JobStatus::Cancelled, JobStatus::Running));
+    assert_eq!(std::fs::read_dir(frames(&movie)).unwrap().count(), 11, "描きかけの絵に触らない");
+    // 動画の中止は、次の依頼を止めない
+    t.ok(2);
+    t.serve(&t.r.ui);
+    store.request_cancel(&movie).unwrap();
+    assert_eq!(done(&movie).status, JobStatus::Cancelled);
+    let news = t.finish(&t.r.ui);
+    assert_eq!((t.seen(2), t.drawn(), frames(&movie).exists()), (s("done", ""), 1, false), "{news:?}");
+    t.painter.roll.store(false, SeqCst);
+
+    // 依頼を描いている間は、動画が待つ。依頼を取り消しても、動画は最後まで出来る
+    t.painter.hold.store(true, SeqCst);
+    t.ok(3);
+    t.serve(&t.r.ui);
+    until("依頼を描き始めない", &|| t.drawn() == 2);
+    let movie = film();
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!((store.job(&movie).unwrap().status, *t.painter.filmed.lock().unwrap()), (JobStatus::Queued, 11));
+    assert_eq!(t.act("POST", 3, "/cancel"), 200);
+    t.serve(&t.r.ui);
+    t.painter.hold.store(false, SeqCst);
+    let m = done(&movie);
+    assert_eq!((m.status, t.seen(3)), (JobStatus::Succeeded, s("cancelled", "")), "{m:?}");
+    assert!(store.root().join(m.result.unwrap()["path"].as_str().unwrap()).is_file());
 }

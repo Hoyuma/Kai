@@ -1,6 +1,7 @@
 //! 世界を作り、直し、見るためのツール。
 
 use crate::KaiError;
+use crate::movie::MovieParams;
 use crate::service::JobOptions;
 use crate::tools::*;
 use crate::world::{CaptureParams, WorldOp, WorldRenderParams};
@@ -64,7 +65,10 @@ fn rules() -> Value {
 fn operations() -> Value {
     let place = json!({"location": vec3("m。snap を使うなら y は地面からの高さ"), "rotation_deg": vec3("内在的 XYZ。度"), "scale": vec3("拡大率"),
         "snap": {"enum": ["ground", "align"], "description": "ground = 一番低い所を地面に合わせる。align = さらに地面の傾きに合わせる"}, "parent": s("まとまりの配置 ID")});
-    let key = |extra: Value| json!({"type": "array", "maxItems": 10000, "items": obj(&["time", "location"], with(json!({"time": {"type": "number", "description": "秒"}, "location": vec3("m"), "rotation_deg": vec3("度")}), extra))});
+    let key = |extra: Value| {
+        json!({"type": "array", "maxItems": 10000, "items": obj(&["time", "location"], with(json!({"time": {"type": "number", "description": "秒"}, "location": vec3("m"), "rotation_deg": vec3("度"),
+        "ease": {"enum": ["linear", "smooth", "smooth_stop"], "description": "次のキーまでの進み方。既定は linear。smooth は滑らかな出入りで、続く smooth の間では止まらない。smooth_stop は、このキーでいったん止まってから滑らかに出る"}}), extra))})
+    };
     let mut environment = json!({
         "sun_elevation_deg": num("太陽の高度", -10.0, 90.0), "sun_azimuth_deg": num("0 が +Z (南)、90 が +X (東)", -360.0, 360.0),
         "time": obj(&["latitude_deg", "day_of_year", "hour"], json!({"latitude_deg": num("", -90.0, 90.0), "day_of_year": int("", 1, 366), "hour": num("太陽時。12 が南中", 0.0, 24.0)})),
@@ -96,6 +100,9 @@ fn operations() -> Value {
         op("set_camera", &["name", "location"], json!({"id": s("直すときだけ"), "name": s(""), "location": vec3("m"), "rotation_deg": vec3("度。向きは look_at でも指定できる"), "look_at": vec3("見る点 m"),
             "focal_length_mm": num("既定 35", 1.0, 2000.0), "sensor_height_mm": num("既定 24", 1.0, 200.0), "near_m": num("既定 0.1", 0.001, 100.0), "exposure_ev": num("省くと環境の露出", -16.0, 24.0), "keyframes": key(json!({"look_at": vec3("見る点 m")}))})),
         op("use_camera", &["camera_id"], json!({"camera_id": s("")})),
+        op("move_camera", &["camera_id", "kind", "amount", "seconds"], json!({"camera_id": s(""), "kind": {"enum": ["dolly", "orbit", "truck"], "description": "寄る・回り込む・横に流す。直せるキーとして入り、重なる区間のキーを置き換える"},
+            "amount": {"type": "number", "description": "dolly は進む m、orbit は度 (正なら真上から見て反時計回り)、truck は右へ m。負なら逆"}, "start": num("始まる時刻 (秒)。既定 0", 0.0, 80000.0), "seconds": num("動きの長さ", 0.1, 3600.0),
+            "look_at": vec3("寄る先・回る中心 m。省くと、dolly は正面、orbit は画面の中央に見える物か地面"), "ease": {"enum": ["smooth", "linear"], "description": "既定は smooth"}})),
     ]}})
 }
 
@@ -124,11 +131,24 @@ pub(crate) fn all() -> Vec<Tool> {
         t(
             "world_inspect",
             true,
-            "世界の配置・固定している版・地面との隙間・地形・道路・散布・光・カメラと、編集に必要な generation",
-            obj(&["project", "world_id"], with(project(), world())),
-            |k, v| {
+            "世界の配置・固定している版・地面との隙間・地形・道路・散布・光・カメラと、編集に必要な generation。include_keyframes で、動きのキーの値も返す",
+            obj(
+                &["project", "world_id"],
+                with(
+                    with(project(), world()),
+                    json!({"include_keyframes": flag("動きのキーを motions に ID ごとに返す。動きを直す前に読む")}),
+                ),
+            ),
+            |k, mut v| {
+                let keys = v.as_object_mut().and_then(|o| o.remove("include_keyframes"));
+                let keys: bool = keys.map_or(Ok(false), args)?;
                 let a: WorldArg = args(v)?;
-                Ok(k.inspect_world(&k.open_project(&a.project)?, &a.world_id)?.into())
+                let store = k.open_project(&a.project)?;
+                let mut out = k.inspect_world(&store, &a.world_id)?;
+                if keys {
+                    out["motions"] = k.world(&store, &a.world_id)?.1.motions();
+                }
+                Ok(out.into())
             },
         ),
         t(
@@ -227,6 +247,29 @@ pub(crate) fn all() -> Vec<Tool> {
                     return Err(KaiError::invalid("head は指定できません"));
                 }
                 let j = k.render_world(&store, p, JobOptions { request_id, retry_of: None })?;
+                Ok(job_view(k.wait_job(&store, &j.id, wait)?).into())
+            },
+        ),
+        t(
+            "world_movie",
+            false,
+            "動く世界を、1 本の動画 (MP4) にして exports/ へ書く処理。界のレンダラーで 1 枚ずつ描き、Blender の中の変換でまとめる。Blender が無ければ連番の画像を残す。頼んだときの世界の版を描き、後の編集は入らない。5 秒の 1080p で 20〜30 秒かかるので、job_status で待つ。結果に、枚数・長さ・SHA-256・世界の世代が入る",
+            obj(
+                &["project", "world_id"],
+                with(
+                    with(with(project(), world()), with(request(), wait())),
+                    json!({"camera_id": s("省くと使用中のカメラ"), "start": num("始まり (秒)。既定 0", 0.0, 86400.0), "end": num("終わり (秒)。省くと動きの終わり。枚数は (終わり − 始まり) × fps で、3,600 枚まで", 0.0, 86400.0),
+                        "fps": {"enum": crate::movie::FPS, "description": "既定 30"}, "width": int("偶数。既定 1920", 64, 4096), "height": int("偶数。既定 1080", 64, 4096), "quality": {"enum": ["draft", "standard", "high"], "description": "描く細かさと、動画の圧縮の弱さ"}}),
+                ),
+            ),
+            |k, mut v| {
+                let (wait, request_id) = take_job(&mut v)?;
+                let store = take_project(k, &mut v)?;
+                let p: MovieParams = args(v)?;
+                if p.head.is_some() || p.generation.is_some() {
+                    return Err(KaiError::invalid("head と generation は指定できません"));
+                }
+                let j = k.export_movie(&store, p, JobOptions { request_id, retry_of: None })?;
                 Ok(job_view(k.wait_job(&store, &j.id, wait)?).into())
             },
         ),

@@ -54,6 +54,7 @@ pub enum Cmd {
     Part,
     NewWorld,
     Still,
+    Movie,
     Play,
     Final,
     Phone,
@@ -116,7 +117,8 @@ pub const LIST: &[Entry] = &[
     e(Cmd::Part, Menu::Act, "Blender・SolidCraft で部品を作る…", None, "blender solidcraft cad 生成", false),
     e(Cmd::NewWorld, Menu::Act, "新しい世界…", None, "world 地形", true),
     e(Cmd::Still, Menu::Act, "静止画を撮る", None, "render capture 写真 画像", false),
-    e(Cmd::Play, Menu::Act, "動きを再生・停止", Some((N, Key::Space)), "play stop アニメーション", false),
+    e(Cmd::Movie, Menu::Act, "動画を書き出す", None, "movie video mp4 export 動き 録画", false),
+    e(Cmd::Play, Menu::Act, "動きを再生・一時停止", Some((N, Key::Space)), "play stop アニメーション", false),
     e(Cmd::Final, Menu::Act, "この版を決定版にする", None, "final 決める", true),
     e(Cmd::Phone, Menu::Act, "スマホへ送る…", None, "phone iphone 棚 レビュー 送信", false),
     e(Cmd::Window, Menu::Act, "スマホの窓に出す", None, "phone iphone 世界 棚 全周 見回す 送信", false),
@@ -181,6 +183,7 @@ impl App {
             Remove => no(self.picked().is_none(), "先に、外すものを選んでください"),
             Ortho | Wire | Grid => no(!modeling, "「造形」で使えます"),
             Still => no(self.shot().is_none(), "「世界」でカメラを置くと使えます"),
+            Movie => self.movie_blocked(),
             Play => no(if modeling { o.duration() } else { self.world_duration() } <= 0.0, "動きを記録すると使えます"),
             Window => self.window_blocked(),
             Final => no(!modeling || o.node().and_then(|n| o.current(n)).is_none(), "「造形」でモデルを選ぶと使えます"),
@@ -266,6 +269,7 @@ impl App {
                 self.studio.new_name = Some(String::new());
             }
             Cmd::Still => self.take_still(ctx),
+            Cmd::Movie => self.make_movie(),
             Cmd::Play => match (self.stage, &mut self.open) {
                 (Stage::Modeling, Some(o)) => o.playing ^= true,
                 _ => self.studio.playing ^= true,

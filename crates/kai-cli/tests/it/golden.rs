@@ -1,6 +1,6 @@
 //! 小さな基準の作品。形式 1 で保存した実物を、これからの版でも同じ内容で開けることを確かめる。
 use kai_core::{Kai, Store};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 fn fixtures() -> PathBuf {
@@ -81,4 +81,29 @@ fn golden_project_v2_opens_the_same_world() {
     kai.step_world(&s, id, Some(g), false).unwrap();
     kai.step_world(&s, id, None, true).unwrap();
     assert!(kai.export_world(&s, id, "w.glb").unwrap()["instances"].as_u64().unwrap() > 20);
+}
+
+// Integrity: INV-002, INV-022
+#[test]
+fn golden_project_v3_keeps_how_the_camera_moves() {
+    let d = tempfile::tempdir().unwrap();
+    copy(&fixtures().join("project-v3"), &d.path().join("golden"));
+    let kai = Kai::new(d.path().into(), "cli");
+    let want: Value = serde_json::from_slice(&std::fs::read(fixtures().join("project-v3.expected.json")).unwrap()).unwrap();
+    let id = want["world_id"].as_str().unwrap();
+    let ask = json!({"project": "golden", "world_id": id, "include_keyframes": true});
+    same(&kai_core::tools::call(&kai, "world_inspect", ask).unwrap().value, &want, "world");
+    // ほかの編集で書き直しても、滑らかな出入りは消えない
+    let s = Store::open(&d.path().join("golden")).unwrap();
+    let (r, before, _) = kai.world(&s, id).unwrap();
+    let edit = kai_core::Edit { base_generation: Some(r.generation), ..Default::default() };
+    kai.edit_world(&s, &edit, id, &[kai_core::world::WorldOp::Rename { name: "別名".into() }]).unwrap();
+    let after = kai.world(&s, id).unwrap().1;
+    assert_eq!((&after.cameras, &after.nodes), (&before.cameras, &before.nodes));
+    assert!(after.cameras[0].keyframes.iter().any(|k| !k.ease.is_linear()));
+    // 間の時刻でも、中心までの距離のずれは 0.2% まで (契約 §20)
+    let far = |t| glam::Vec3::from(after.cameras[0].pose(Some(t)).translation) * glam::Vec3::new(1.0, 0.0, 1.0);
+    for i in 0..=30 {
+        assert!((far(i as f32 / 10.0).length() - 9.0).abs() < 9.0 * 0.002, "{i}");
+    }
 }

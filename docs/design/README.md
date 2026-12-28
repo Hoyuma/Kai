@@ -4,7 +4,7 @@
 - 入口: [ホーム](screens/home.png)・[操作を探す](screens/palette.png)・[見本の造形](screens/main-sample.png)・[一番小さい窓](screens/small.png)・[失敗した処理](screens/jobs.png)・設定の [描画と GPU](screens/settings-gpu.png) と [ショートカット](screens/settings-keys.png) と [エンジン](screens/settings-engines.png)
 - 実装の画面: [試作車](screens/main.png)・[2 つの版の比較](screens/compare.png)・[部品を作る窓](screens/part-dialog.png)・[スマホの窓](screens/phone-window.png)・[決定版と棚](screens/phone-shelf-window.png)・[スマホからの依頼](screens/phone-asks-window.png)・スマホの[棚](screens/phone-shelf.jpg)・[窓](screens/phone-world.jpg) (402 × 874。中身は `fixtures/` の見本)・[頼む](screens/phone-ask-form.jpg)・[依頼](screens/phone-asks.jpg) (中身は同梱の見本)・スマホの [3D](screens/phone-3d.jpg) と [レンダリング](screens/phone-turn.jpg) (402 × 780 で撮影)
 - 置き場と接続: [前の置き場からの引き継ぎ](screens/takeover.png)・[AI の設定](screens/ai-connect.png)
-- 世界と撮影: [世界](screens/world.png)・[空と太陽](screens/world-sky.png)・[撮影](screens/cinema.png)、モックは [mock-world.html](mock-world.html)
+- 世界と撮影: [世界](screens/world.png)・[空と太陽](screens/world-sky.png)・[撮影](screens/cinema.png)・[動画を書き出した後](screens/movie.png)、モックは [mock-world.html](mock-world.html)
 - 画面は E2E テストが試作車 (`fixtures/screens/car.json`) を作って撮る。画面を変えたら撮り直す:
 
 ```powershell
@@ -28,6 +28,7 @@ $env:KAI_UI_SHOTS="$PWD\docs\design\screens"; cargo xtask cargo test -p kai-app 
 - スライダーを動かしている間は保存せず、離したときに 1 回の編集として保存する。「元に戻す」も世界ごとに 1 回分ずつ戻る。
 - 空と散布は動かしながら見え方が変わる。地形と道路は作り直しに 1〜2 秒かかるので、離してから変わる。
 - 動きの付いた物とカメラは、0 秒では元の姿勢、それより後ではその時刻のキーを直す。画面に見えている姿勢が、いつも直す対象になる。
+- カメラの動きのひな型は、いまの時刻から普通のキーとして入る。動画にするのは、下の「動き」で決めた範囲。
 - カメラから見ている間に視点を動かすと、カメラは動かさず、そこから観察用の視点に移る。
 - 照明に使っていない HDRI、影を落とさないライト、未実装の撮影機能は、その場に書く。
 

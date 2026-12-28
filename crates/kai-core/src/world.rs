@@ -10,7 +10,7 @@ use kai_geom::glb::{ExportCamera, ExportNode};
 use kai_geom::scatter::Rules;
 use kai_geom::sky::{EnvMap, Lighting, Sky, Sun, sun_at};
 use kai_geom::terrain::{Ground, HeightMap, Relief, Road, Terrain};
-use kai_geom::{Bounds, Check, Keyframe, Material, Model, Transform, compare, glb, sample};
+use kai_geom::{Bounds, Check, Ease, Keyframe, Material, Model, Transform, compare, glb, sample};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::any::Any;
@@ -350,6 +350,8 @@ pub enum WorldOp {
     UseCamera {
         camera_id: String,
     },
+    /// カメラの動きのひな型を、直せるキーとして入れる (契約 §20)
+    MoveCamera(crate::movie::Move),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -359,6 +361,9 @@ pub struct KeyArg {
     pub location: [f32; 3],
     pub rotation_deg: Option<[f32; 3]>,
     pub scale: Option<[f32; 3]>,
+    /// 次のキーまでの進み方
+    #[serde(default, skip_serializing_if = "Ease::is_linear")]
+    pub ease: Ease,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -368,6 +373,8 @@ pub struct CameraKey {
     pub location: [f32; 3],
     pub rotation_deg: Option<[f32; 3]>,
     pub look_at: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Ease::is_linear")]
+    pub ease: Ease,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -544,7 +551,8 @@ pub fn capabilities() -> Value {
     json!({"scenes": true, "instancing": true, "lod": "generated conifers only", "terrain": ["flat", "slope", "mountains", "height_map"], "roads": true, "scatter": true, "sky": "single + multiple scattering",
         "hdri": ["lighting", "backdrop"], "haze": true, "lights": ["sun", "point", "spot"], "shadows": ["sun"], "ambient_occlusion": true,
         "textures": ["base_color", "metallic_roughness", "normal", "occlusion", "emissive"], "clearcoat": true, "reflections": "sky + surroundings of up to 8 glossy objects", "alpha": ["mask", "blend"], "cameras": true, "cycles_comparison": true,
-        "not_implemented": ["refraction", "punctual_light_shadows", "clouds", "precipitation", "water", "depth_of_field", "motion_blur", "video_export", "general_lod", "usd", "global_illumination"]})
+        "camera_moves": ["dolly", "orbit", "truck"], "movie": {"format": "mp4 (needs Blender) or png_sequence", "fps": crate::movie::FPS, "max_frames": crate::movie::MAX_FRAMES, "audio": false},
+        "not_implemented": ["refraction", "punctual_light_shadows", "clouds", "precipitation", "water", "depth_of_field", "motion_blur", "movie_to_phone", "general_lod", "usd", "global_illumination"]})
 }
 
 impl Environment {
@@ -663,6 +671,16 @@ impl WorldState {
         v.sort_unstable();
         v.dedup();
         v
+    }
+
+    /// ID ごとの動きのキー。`world_inspect` で頼まれたときに返す。
+    pub fn motions(&self) -> Value {
+        let view = |keys: &[Keyframe]| -> Value {
+            let of = |k: &Keyframe| json!({"time": k.time, "location": k.transform.translation, "rotation_deg": k.transform.euler_deg(), "scale": k.transform.scale, "ease": k.ease});
+            keys.iter().map(of).collect()
+        };
+        let all = self.nodes.iter().map(|n| (&n.id, &n.keyframes)).chain(self.cameras.iter().map(|c| (&c.id, &c.keyframes)));
+        all.filter(|(_, k)| !k.is_empty()).map(|(id, k)| (id.clone(), view(k))).collect::<serde_json::Map<_, _>>().into()
     }
 
     pub fn duration(&self) -> f32 {
@@ -903,7 +921,7 @@ impl Kai {
                 }
                 if let Some(k) = keyframes {
                     let at = n.transform;
-                    n.keyframes = k.into_iter().map(|k| Keyframe { time: k.time, transform: key_pose(at, &k) }).collect();
+                    n.keyframes = k.into_iter().map(|k| Keyframe { time: k.time, transform: key_pose(at, &k), ease: k.ease }).collect();
                     check_keys(&mut n.keyframes)?;
                 }
                 if let Some(how) = snap {
@@ -1060,7 +1078,7 @@ impl Kai {
                 let transform = aim(location, rotation_deg, look_at)?;
                 let mut keyframes = keyframes
                     .iter()
-                    .map(|k| Ok(Keyframe { time: k.time, transform: aim(k.location, k.rotation_deg, k.look_at)? }))
+                    .map(|k| Ok(Keyframe { time: k.time, transform: aim(k.location, k.rotation_deg, k.look_at)?, ease: k.ease }))
                     .collect::<Result<Vec<_>>>()?;
                 check_keys(&mut keyframes)?;
                 let id = upsert(
@@ -1077,6 +1095,21 @@ impl Kai {
                 s.camera(Some(&camera_id))?;
                 s.active_camera = Some(camera_id.clone());
                 Some(camera_id)
+            }
+            WorldOp::MoveCamera(m) => {
+                let i = s.cameras.iter().position(|c| c.id == m.camera_id);
+                let i = i.ok_or_else(|| KaiError::not_found(format!("カメラ {} がありません", m.camera_id)))?;
+                let land = self.land(store, s)?;
+                let (places, shown) = (world_matrices(&s.nodes, Some(m.start)), visible_nodes(&s.nodes));
+                let placed = s.nodes.iter().filter(|n| shown.contains(n.id.as_str())).filter_map(|n| {
+                    let model = store.revision(n.revision.as_ref()?).and_then(|r| self.model(store, &r)).ok()?;
+                    kai_geom::measure::model_bounds(&model, places[n.id.as_str()])
+                });
+                let things: Vec<Bounds> = placed.collect();
+                let mut keys = m.keys(&s.cameras[i], &land.ground, &things)?;
+                check_keys(&mut keys)?;
+                s.cameras[i].keyframes = keys;
+                Some(m.camera_id)
             }
         })
     }
@@ -1586,7 +1619,7 @@ impl Kai {
     }
 }
 
-fn check_size(w: u32, h: u32) -> Result<()> {
+pub(crate) fn check_size(w: u32, h: u32) -> Result<()> {
     if !(64..=4096).contains(&w) || !(64..=4096).contains(&h) {
         return Err(KaiError::invalid("画像は 64〜4096 px で指定してください"));
     }

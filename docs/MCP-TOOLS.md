@@ -2592,12 +2592,16 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## world_inspect
 
-世界の配置・固定している版・地面との隙間・地形・道路・散布・光・カメラと、編集に必要な generation (読み取りのみ)
+世界の配置・固定している版・地面との隙間・地形・道路・散布・光・カメラと、編集に必要な generation。include_keyframes で、動きのキーの値も返す (読み取りのみ)
 
 ```json
 {
   "additionalProperties": false,
   "properties": {
+    "include_keyframes": {
+      "description": "動きのキーを motions に ID ごとに返す。動きを直す前に読む",
+      "type": "boolean"
+    },
     "project": {
       "description": "作品名 (project_list で確認)",
       "type": "string"
@@ -2758,6 +2762,14 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "ease": {
+                      "description": "次のキーまでの進み方。既定は linear。smooth は滑らかな出入りで、続く smooth の間では止まらない。smooth_stop は、このキーでいったん止まってから滑らかに出る",
+                      "enum": [
+                        "linear",
+                        "smooth",
+                        "smooth_stop"
+                      ]
+                    },
                     "location": {
                       "description": "m",
                       "items": {
@@ -3709,6 +3721,14 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "ease": {
+                      "description": "次のキーまでの進み方。既定は linear。smooth は滑らかな出入りで、続く smooth の間では止まらない。smooth_stop は、このキーでいったん止まってから滑らかに出る",
+                      "enum": [
+                        "linear",
+                        "smooth",
+                        "smooth_stop"
+                      ]
+                    },
                     "location": {
                       "description": "m",
                       "items": {
@@ -3818,6 +3838,66 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
             "required": [
               "op",
               "camera_id"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "description": "dolly は進む m、orbit は度 (正なら真上から見て反時計回り)、truck は右へ m。負なら逆",
+                "type": "number"
+              },
+              "camera_id": {
+                "description": "",
+                "type": "string"
+              },
+              "ease": {
+                "description": "既定は smooth",
+                "enum": [
+                  "smooth",
+                  "linear"
+                ]
+              },
+              "kind": {
+                "description": "寄る・回り込む・横に流す。直せるキーとして入り、重なる区間のキーを置き換える",
+                "enum": [
+                  "dolly",
+                  "orbit",
+                  "truck"
+                ]
+              },
+              "look_at": {
+                "description": "寄る先・回る中心 m。省くと、dolly は正面、orbit は画面の中央に見える物か地面",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "op": {
+                "const": "move_camera"
+              },
+              "seconds": {
+                "description": "動きの長さ",
+                "maximum": 3600.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              "start": {
+                "description": "始まる時刻 (秒)。既定 0",
+                "maximum": 80000.0,
+                "minimum": 0.0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "op",
+              "camera_id",
+              "kind",
+              "amount",
+              "seconds"
             ],
             "type": "object"
           }
@@ -4070,6 +4150,85 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
     },
     "width": {
       "description": "px",
+      "maximum": 4096,
+      "minimum": 64,
+      "type": "integer"
+    },
+    "world_id": {
+      "description": "世界の ID (world_list で確認)",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "world_id"
+  ],
+  "type": "object"
+}
+```
+
+## world_movie
+
+動く世界を、1 本の動画 (MP4) にして exports/ へ書く処理。界のレンダラーで 1 枚ずつ描き、Blender の中の変換でまとめる。Blender が無ければ連番の画像を残す。頼んだときの世界の版を描き、後の編集は入らない。5 秒の 1080p で 20〜30 秒かかるので、job_status で待つ。結果に、枚数・長さ・SHA-256・世界の世代が入る
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "camera_id": {
+      "description": "省くと使用中のカメラ",
+      "type": "string"
+    },
+    "end": {
+      "description": "終わり (秒)。省くと動きの終わり。枚数は (終わり − 始まり) × fps で、3,600 枚まで",
+      "maximum": 86400.0,
+      "minimum": 0.0,
+      "type": "number"
+    },
+    "fps": {
+      "description": "既定 30",
+      "enum": [
+        24,
+        30,
+        60
+      ]
+    },
+    "height": {
+      "description": "偶数。既定 1080",
+      "maximum": 4096,
+      "minimum": 64,
+      "type": "integer"
+    },
+    "project": {
+      "description": "作品名 (project_list で確認)",
+      "type": "string"
+    },
+    "quality": {
+      "description": "描く細かさと、動画の圧縮の弱さ",
+      "enum": [
+        "draft",
+        "standard",
+        "high"
+      ]
+    },
+    "request_id": {
+      "description": "再送しても二重に適用しないための依頼 ID。依頼ごとに新しい値を使い、再送のときだけ同じ値にする",
+      "type": "string"
+    },
+    "start": {
+      "description": "始まり (秒)。既定 0",
+      "maximum": 86400.0,
+      "minimum": 0.0,
+      "type": "number"
+    },
+    "wait_seconds": {
+      "description": "完了を待つ秒数。過ぎたら途中の状態を返す",
+      "maximum": 50,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "width": {
+      "description": "偶数。既定 1920",
       "maximum": 4096,
       "minimum": 64,
       "type": "integer"

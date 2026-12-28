@@ -3,6 +3,7 @@ mod asks;
 mod jobs;
 mod library;
 mod loft;
+mod movie;
 mod relay;
 mod relocate;
 mod review;

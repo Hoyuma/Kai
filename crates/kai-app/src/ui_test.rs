@@ -28,6 +28,11 @@ fn open(ws: &Path) -> Ui {
     open_with(Kai::new(ws.into(), "ui"), ws)
 }
 
+/// 動画も描ける界で開く。
+fn open_drawing(ws: &Path) -> Ui {
+    open_with(Kai::new(ws.into(), "ui").with_renderer(std::sync::Arc::new(kai_render::Headless::default())), ws)
+}
+
 fn open_with(kai: Kai, ws: &Path) -> Ui {
     start(kai, Some(ws.join("画面")))
 }
@@ -735,7 +740,7 @@ fn e2e_ui_shows_the_golden_world_in_each_stage() {
     }
     call("world_edit", serde_json::json!({"project": "画面", "world_id": world, "base_generation": 1, "operations": ops}));
 
-    let mut h = open(d.path());
+    let mut h = open_drawing(d.path());
     click(&mut h, "世界");
     wait_world(&mut h);
     assert!(h.state().studio.problems.is_empty() && h.state().view.stats().visible > 300);
@@ -751,7 +756,89 @@ fn e2e_ui_shows_the_golden_world_in_each_stage() {
     h.get_by_role_and_label(Role::CheckBox, "カメラから見る").click();
     settle(&mut h);
     assert!(h.state().studio.through.is_some());
+    // 回り込む動きを付け、途中の時刻を見る
+    click(&mut h, "回り込む");
+    h.state_mut().studio.moving.amount = -40.0;
+    click(&mut h, "0.00 秒から動きを付ける");
+    wait_world(&mut h);
+    h.state_mut().bottom = true;
+    h.state_mut().tab = crate::panels::Tab::Motion;
+    h.state_mut().studio.time = 2.5;
+    settle(&mut h);
     shoot(&mut h, "cinema.png");
+    // 出来た動画が、処理の欄に並ぶ
+    h.state_mut().studio.movie.size = [1280, 720];
+    h.state_mut().studio.range = Some([1.0, 1.5]);
+    settle(&mut h);
+    let before = store.jobs().unwrap().len();
+    reach(&mut h, "動画を書き出す");
+    assert_eq!(store.jobs().unwrap().len(), before + 1);
+    wait_jobs(&mut h);
+    assert!(h.query_by_label("動画を開く").is_some());
+    shoot(&mut h, "movie.png");
+}
+
+// Integrity: INV-009, INV-022
+#[test]
+#[ignore = "e2e: 実物の Blender と GPU が要る"]
+fn e2e_ui_moves_the_camera_and_makes_a_movie_of_the_chosen_range() {
+    let d = tempfile::tempdir().unwrap();
+    let kai = Kai::new(d.path().into(), "mcp");
+    let store = kai.create_project("画面").unwrap();
+    let call = |name: &str, v: serde_json::Value| kai_core::tools::call(&kai, name, v).unwrap().value;
+    let w = call("world_create", serde_json::json!({"project": "画面", "name": "w"}))["world_id"].as_str().unwrap().to_string();
+    let ops = serde_json::json!([{"op": "set_camera", "name": "前", "location": [0, 2, 8], "look_at": [0, 0, 0]}]);
+    call("world_edit", serde_json::json!({"project": "画面", "world_id": w, "base_generation": 1, "operations": ops}));
+    let camera = || kai.world(&store, &w).unwrap().1.cameras[0].clone();
+    let mut h = open_drawing(d.path());
+    click(&mut h, "撮影");
+    wait_world(&mut h);
+    assert!(h.state().movie_blocked().is_some(), "動きが無ければ書き出せない");
+
+    // ひな型を入れて、戻して、もう一度入れる
+    click(&mut h, "0.00 秒から動きを付ける");
+    wait_world(&mut h);
+    let made = camera();
+    assert_eq!((made.keyframes.len(), made.keyframes[1].time), (2, 5.0));
+    click(&mut h, "元に戻す");
+    wait_world(&mut h);
+    assert!(camera().keyframes.is_empty());
+    click(&mut h, "0.00 秒から動きを付ける");
+    wait_world(&mut h);
+    assert_eq!(camera(), made);
+
+    // 下の「動き」: 再生・一時停止・キーへ移る・出入りの切り替え
+    h.state_mut().bottom = true;
+    h.state_mut().tab = crate::panels::Tab::Motion;
+    settle(&mut h);
+    h.get_by_role_and_label(Role::Button, "再生").click();
+    h.run_steps(5);
+    let t = h.state().studio.time;
+    assert!(h.state().studio.playing && t > 0.0);
+    h.get_by_role_and_label(Role::Button, "一時停止").click();
+    settle(&mut h);
+    let t = h.state().studio.time;
+    settle(&mut h);
+    assert!(!h.state().studio.playing && h.state().studio.time == t, "一時停止では、その時刻に留まる");
+    click(&mut h, "次のキーへ");
+    assert_eq!(h.state().studio.time, 5.0);
+    h.get_by_role_and_label(Role::CheckBox, "滑らか").click();
+    settle(&mut h);
+    wait_world(&mut h);
+    assert!(camera().keyframes.iter().all(|k| k.ease.is_linear()));
+
+    // 範囲を決めて書き出す
+    h.state_mut().studio.time = 0.5;
+    settle(&mut h);
+    click(&mut h, "ここまで");
+    h.state_mut().studio.movie = crate::movie::MovieForm { fps: 24, size: [320, 180], quality: kai_core::world::Quality::Draft };
+    settle(&mut h);
+    reach(&mut h, "動画を書き出す");
+    wait_jobs(&mut h);
+    let j = store.jobs().unwrap().remove(0);
+    let m: kai_core::movie::Movie = serde_json::from_value(j.result.unwrap()).unwrap();
+    assert_eq!((m.format.as_str(), m.frames, m.fps, m.width), ("mp4", 12, 24, 320));
+    assert!(store.root().join(&m.path).is_file() && h.query_by_label("動画を開く").is_some());
 }
 
 #[test]
@@ -1017,6 +1104,9 @@ fn e2e_ui_reaches_every_button_in_the_smallest_window() {
         wait_world(&mut h);
         check(&mut h, name);
     }
+    (h.state_mut().bottom, h.state_mut().tab) = (true, crate::panels::Tab::Motion);
+    check(&mut h, "撮影 (下の「動き」を広げた)");
+    h.state_mut().bottom = false;
     for p in [Page::General, Page::Gpu, Page::Engines, Page::Ai, Page::Place, Page::Phone, Page::Keys, Page::Diagnose] {
         h.state_mut().page = Some(p);
         check(&mut h, "設定");

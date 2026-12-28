@@ -53,6 +53,10 @@
         {
           "file": "crates/kai-testkit/tests/it/relocate.rs",
           "test": "busy_damaged_or_existing_works_are_refused"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/movie.rs",
+          "test": "camera_moves_become_keys_that_can_be_changed_and_undone"
         }
       ]
     },
@@ -126,6 +130,10 @@
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "editing_something_else_does_not_lose_the_way_back_to_a_damaged_world"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/golden.rs",
+          "test": "golden_project_v3_keeps_how_the_camera_moves"
         }
       ]
     },
@@ -607,6 +615,16 @@
           "file": "crates/kai-cli/tests/it/world.rs",
           "test": "e2e_world_golden_scene_is_built_with_tools_alone_and_survives_a_restart",
           "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/movie.rs",
+          "test": "e2e_movie_is_made_from_start_to_end_over_mcp",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-app/src/ui_test.rs",
+          "test": "e2e_ui_moves_the_camera_and_makes_a_movie_of_the_chosen_range",
+          "layer": "e2e"
         }
       ]
     },
@@ -940,6 +958,11 @@
           "file": "crates/kai-cli/tests/it/world.rs",
           "test": "e2e_world_reflections_ignore_a_picture_that_is_only_a_backdrop",
           "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/movie.rs",
+          "test": "e2e_movie_frames_are_the_same_as_stills_and_do_not_flicker",
+          "layer": "e2e"
         }
       ]
     },
@@ -966,6 +989,11 @@
         {
           "file": "crates/kai-cli/tests/it/world.rs",
           "test": "e2e_world_a_sunlit_wall_colours_the_shade_beside_it",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/movie.rs",
+          "test": "e2e_movie_frames_are_the_same_as_stills_and_do_not_flicker",
           "layer": "e2e"
         }
       ]
@@ -1028,6 +1056,61 @@
           "file": "crates/kai-cli/tests/it/world.rs",
           "test": "e2e_a_picture_asked_from_the_phone_is_what_the_camera_sees",
           "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "a_movie_and_a_request_from_the_phone_wait_for_each_other_and_stop_alone"
+        }
+      ]
+    },
+    {
+      "id": "INV-022",
+      "title": "動画は、頼んだ版を、頼んだ時刻の順に描いたもの",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "file": "crates/kai-testkit/tests/it/movie.rs",
+          "test": "a_movie_is_the_requested_version_at_the_requested_times_and_is_made_once"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/movie.rs",
+          "test": "a_movie_that_did_not_finish_leaves_nothing_and_can_be_made_again"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/movie.rs",
+          "test": "a_movie_whose_owner_died_is_cleaned_up"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/movie.rs",
+          "test": "e2e_movie_keeps_the_order_and_the_colours_of_every_frame",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/movie.rs",
+          "test": "e2e_movie_frames_are_the_same_as_stills_and_do_not_flicker",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/movie.rs",
+          "test": "e2e_movie_is_made_from_start_to_end_over_mcp",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/golden.rs",
+          "test": "golden_project_v3_keeps_how_the_camera_moves"
+        },
+        {
+          "file": "crates/kai-app/src/ui_test.rs",
+          "test": "e2e_ui_moves_the_camera_and_makes_a_movie_of_the_chosen_range",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "a_movie_and_a_request_from_the_phone_wait_for_each_other_and_stop_alone"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/movie.rs",
+          "test": "stopping_during_the_last_picture_leaves_nothing"
         }
       ]
     }
