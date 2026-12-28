@@ -1,4 +1,4 @@
-//! 空力の比較 (ADR 0012、契約 §10)。解くのは外から渡された `FlowSolver` で、ここは依頼の確認と結果の読み方を持つ。
+//! 空力の比較 (ADR 0015、契約 §12)。解くのは外から渡された `FlowSolver` で、ここは依頼の確認と結果の読み方を持つ。
 
 use crate::{KaiError, Result};
 use kai_geom::Check;

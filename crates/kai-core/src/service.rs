@@ -279,7 +279,7 @@ impl Kai {
         self
     }
 
-    /// 気流を解くもの。渡さなければ、空力の比較は使えない (ADR 0012)。
+    /// 気流を解くもの。渡さなければ、空力の比較は使えない (ADR 0015)。
     pub fn with_flow(mut self, f: Arc<dyn FlowSolver>) -> Self {
         self.flow = Some(f);
         self

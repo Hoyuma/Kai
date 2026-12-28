@@ -1,4 +1,4 @@
-//! GPU で気流を解く (ADR 0012、契約 §10)。形を格子に写すのは `kai_geom::flow`、結果の読み方は `kai_core::aero`。
+//! GPU で気流を解く (ADR 0015、契約 §12)。形を格子に写すのは `kai_geom::flow`、結果の読み方は `kai_core::aero`。
 
 use kai_core::aero::{FlowRun, FlowSolver, FlowWindow};
 use kai_core::{KaiError, Result};
