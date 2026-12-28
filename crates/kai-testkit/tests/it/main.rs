@@ -3,6 +3,7 @@ mod jobs;
 mod loft;
 mod relay;
 mod review;
+mod shelf;
 mod solid;
 mod storage;
 mod tools;

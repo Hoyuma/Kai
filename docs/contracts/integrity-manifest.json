@@ -171,6 +171,10 @@
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "world_edits_do_not_make_modeling_edits_conflict"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/shelf.rs",
+          "test": "only_a_person_decides_and_undo_leaves_the_decision_alone"
         }
       ]
     },
@@ -226,6 +230,18 @@
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "a_cycles_render_uses_the_version_it_was_asked_for"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/shelf.rs",
+          "test": "a_new_final_replaces_the_old_one_only_when_it_has_all_arrived"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/shelf.rs",
+          "test": "the_shelf_keeps_a_model_until_a_person_takes_it_off"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/shelf.rs",
+          "test": "a_late_upload_does_not_bring_back_what_a_person_removed"
         }
       ]
     },
@@ -366,6 +382,10 @@
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "world_images_are_checked_when_registered_and_when_used"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/shelf.rs",
+          "test": "decisions_are_not_written_through_a_junction"
         }
       ]
     },
@@ -625,6 +645,14 @@
           "layer": "e2e",
           "file": "crates/kai-app/src/ui_test.rs",
           "test": "e2e_ui_phone_window_sets_up_and_asks_before_removing"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/shelf.rs",
+          "test": "only_the_final_goes_to_the_shelf_and_private_data_stays_home"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/shelf.rs",
+          "test": "strangers_cannot_see_or_change_the_shelf"
         }
       ]
     },
@@ -713,6 +741,30 @@
         {
           "file": "crates/kai-geom/tests/it/world.rs",
           "test": "the_same_seed_gives_the_same_ground_and_placement"
+        }
+      ]
+    },
+    {
+      "id": "INV-015",
+      "title": "決定版は人だけが決め、棚の写しは人が外すまで残る",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "file": "crates/kai-testkit/tests/it/shelf.rs",
+          "test": "only_a_person_decides_and_undo_leaves_the_decision_alone"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/shelf.rs",
+          "test": "the_shelf_keeps_a_model_until_a_person_takes_it_off"
+        },
+        {
+          "file": "crates/kai-app/src/ui_test.rs",
+          "test": "e2e_ui_decides_the_final_and_sends_it_only_when_asked",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/shelf.rs",
+          "test": "a_late_upload_does_not_bring_back_what_a_person_removed"
         }
       ]
     }

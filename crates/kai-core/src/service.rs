@@ -676,7 +676,7 @@ impl Kai {
             "project": snap.project.name, "generation": snap.project.generation, "units": snap.project.units, "axes": snap.project.axes,
             "last_edit": {"label": snap.state.label, "origin": snap.state.origin, "at": snap.state.created_at},
             "can_undo": snap.state.parent.is_some(), "can_redo": !snap.project.redo.is_empty(),
-            "assets": snap.state.assets, "nodes": nodes, "warnings": snap.warnings,
+            "assets": snap.state.assets, "finals": self.finals(store)?, "nodes": nodes, "warnings": snap.warnings,
         }))
     }
 
