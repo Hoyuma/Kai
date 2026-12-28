@@ -179,7 +179,7 @@ function one(a){
   if(a.state==="done"){const p=frame(a,a.shape==="tall"?"tall":"");if(isNew)p.append(el("i","できました","new"));const b=btn(null,"it",()=>result(a));b.append(p,t,el("small",sub.textContent));return el("div",null,"ask",b)}
   if(a.state==="failed")return el("div",null,"ask",t,sub,el("p","描けませんでした。"+(WHY[a.reason]||WHY.failed),"bad"),bad,row(btn("やり直す","chip",()=>form({ask:a})),act("消す",send("DELETE",""))));
   if(a.state==="cancelled")return el("div",null,"ask",t,sub,el("p","取り消しました。","dim"),bad,row(btn("やり直す","chip",()=>form({ask:a})),act("消す",send("DELETE",""))));
-  const say=a.state==="taken"?(D.pc==="closed"?"PC で描いています。PC の界が閉じたようです。開くと続きが分かります。":"PC で描いています…"):D.pc==="refusing"?"待っています。PC が受け取らない設定です。":D.pc==="closed"?"待っています。PC の界が開くと始まります。":"待っています…";
+  const say=a.state==="taken"?(D.pc==="closed"?"PC で描いています。PC の界が閉じたようです。開くと続きが分かります。":"PC で描いています…"):D.pc==="refusing"?"待っています。PC が受け取らない設定です。":D.pc==="closed"?"待っています。PC の界が開くと始まります。":Date.now()-a.created>300000&&!asks().some(x=>x.state==="taken")?"待っています。この世界を出した PC の界で、その作品が見つかると始まります。":"待っています…";
   return el("div",null,"ask",t,sub,el("p",say),bad,row(act("取り消す",send("POST","/cancel"))))}
 const askable=()=>D.items.filter(x=>world(x)&&x.about.stills);
 function irai(){

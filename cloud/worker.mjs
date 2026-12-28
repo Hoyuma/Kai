@@ -373,7 +373,8 @@ export class Relay {
       return json({taken:this.all(pick+`state='taken' AND pc=? ORDER BY created`,by),
         // 描いている間に取り消されたもの。PC が片付けたと答えるまで伝える
         stopped:this.all(pick+`state='cancelled' AND pc=? ORDER BY created`,by),
-        next:v.accept?this.one(pick+`state='waiting' ORDER BY created,rowid LIMIT 1`)??null:null})}
+        // どの窓を出したかは PC だけが知っているので、待っているものを全部見せて、PC に選ばせる
+        waiting:v.accept?this.all(pick+`state='waiting' ORDER BY created,rowid`):[]})}
     if(!ASK.test(id))return no(404,'not_found','ありません');
     const a=this.one(`SELECT * FROM asks WHERE id=?`,id),mine=a?.pc===by,gone=()=>no(410,'gone','この依頼は、取り消されたか、ほかの PC が受け取りました');
     if(m==='POST'&&n==='take'){

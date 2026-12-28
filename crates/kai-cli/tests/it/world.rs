@@ -804,7 +804,7 @@ impl kai_core::relay::Link for Desk {
         let mut got = self.got.lock().unwrap();
         let last = r.path.rsplit('/').next().unwrap_or("");
         let v = match (r.method, last) {
-            ("POST", "poll") => json!({"taken": *self.ask.lock().unwrap(), "stopped": [], "next": null}),
+            ("POST", "poll") => json!({"taken": *self.ask.lock().unwrap(), "stopped": [], "waiting": []}),
             ("GET", "state") => json!({"window": true, "shelf_ready": true}),
             ("PUT", n) if r.path.contains("/asks/") && n.len() < 4 => {
                 got.1.extend_from_slice(r.body);

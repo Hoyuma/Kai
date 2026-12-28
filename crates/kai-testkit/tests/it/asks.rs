@@ -238,7 +238,7 @@ fn the_pc_refuses_what_the_relay_should_have_refused() {
     impl Link for Bad {
         fn send(&self, _: &str, r: &Request) -> Result<(u16, Vec<u8>)> {
             self.1.lock().unwrap().push((r.path.into(), serde_json::from_slice(r.body).unwrap_or_default()));
-            let v = if r.path.ends_with("/poll") { json!({"taken": [self.0], "stopped": [], "next": null}) } else { json!({}) };
+            let v = if r.path.ends_with("/poll") { json!({"taken": [self.0], "stopped": [], "waiting": []}) } else { json!({}) };
             Ok((200, v.to_string().into_bytes()))
         }
         fn load(&self) -> Result<Option<Config>> {
@@ -302,6 +302,36 @@ fn two_windows_of_kai_draw_one_picture() {
         x.spawn(|| t.finish(&t.r.ui));
     });
     assert_eq!((t.seen(1), t.drawn(), t.stills().len()), (s("done", ""), 1, 1));
+}
+
+// Integrity: INV-021
+#[test]
+fn a_pc_leaves_requests_for_windows_it_did_not_show() {
+    let t = Stage::new();
+    // 同じ預かり先を使う、別の保存先の界。自分の世界も窓に出している
+    let far = tempfile::tempdir().unwrap();
+    let other = Kai::new(far.path().into(), "ui")
+        .with_renderer(t.painter.clone())
+        .with_link(t.r.wire.clone())
+        .with_heavy_lock(far.path().join("heavy"));
+    let store = other.create_project("別の作品").unwrap();
+    let world = other.create_world(&store, &Edit::default(), "海").unwrap().world_id;
+    let seen = other.edit_world(&store, &Edit::default(), &world, &[camera("浜")]).unwrap().generation;
+    let up = other.send_world(&store, &world, seen, None).unwrap()["shelf_id"].clone();
+
+    // 先に確かめに来ても、持っていない作品の依頼は受け取らず、失敗にもしない
+    t.ok(1);
+    assert_eq!(t.finish(&other).len(), 0);
+    assert_eq!((t.seen(1), t.drawn()), (s("waiting", ""), 0));
+    // 前に待っているものがあっても、自分の分は描ける
+    let mut mine = t.body();
+    (mine["up"], mine["place"]) = (up, json!(0));
+    assert_eq!(t.ask(2, &mine).0, 200);
+    t.finish(&other);
+    assert_eq!((t.seen(1), t.seen(2)), (s("waiting", ""), s("done", "")));
+    // 出した界が来れば、描かれる
+    t.finish(&t.r.ui);
+    assert_eq!((t.seen(1), t.drawn()), (s("done", ""), 2));
 }
 
 // Integrity: INV-021

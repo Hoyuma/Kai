@@ -137,11 +137,17 @@ impl Kai {
         }
         let mut todo = list("taken");
         // 1 つずつ描く。受け取りすぎると、ほかの PC が空いていても待たせる
-        if todo.is_empty() && p.config.accept_asks && !got["next"].is_null() {
-            let id = got["next"]["id"].as_str().unwrap_or("");
+        let waiting = if todo.is_empty() && p.config.accept_asks { list("waiting") } else { vec![] };
+        for a in waiting {
+            let id = a["id"].as_str().unwrap_or("");
             check_id(id, "ask")?;
+            // ほかの PC や保存先の作品から出した窓なら、その界が受け取るまで残しておく
+            if self.shown(id, a["up"].as_str().unwrap_or(""), opened).is_none() {
+                continue;
+            }
             if settled(p.json("POST", &format!("asks/{id}/take"), &json!({"by": by})))?.is_some() {
-                todo.push(got["next"].clone());
+                todo.push(a);
+                break;
             }
         }
         for a in todo {

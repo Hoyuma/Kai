@@ -993,6 +993,10 @@
         },
         {
           "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "a_pc_leaves_requests_for_windows_it_did_not_show"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
           "test": "a_lost_answer_or_a_crash_never_draws_twice"
         },
         {
