@@ -1,8 +1,6 @@
 //! 世界を描くパス (ADR 0013)。形状は造形の描画と同じものを使う。
 
-mod near;
-
-use crate::{DEPTH, Renderer, Stats, Uv, Vertex, texture};
+use crate::{DEPTH, Renderer, Stats, Uv, Vertex, near, texture};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3, Vec4};
 use kai_core::geom::texture::{Texture, Wrap, srgb_decode, srgb_encode};
@@ -13,11 +11,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
-const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+pub(crate) const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const LINEAR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 const CASCADES: usize = 4;
-const SAMPLES: u32 = 4;
+pub(crate) const SAMPLES: u32 = 4;
 /// 背景として GPU に置く全周画像の幅の上限
 const BACKGROUND: usize = 4096;
 const WHITE: [u8; 4] = [255; 4];

@@ -2,6 +2,7 @@
 
 mod camera;
 mod headless;
+mod near;
 mod world;
 
 pub use camera::Camera;

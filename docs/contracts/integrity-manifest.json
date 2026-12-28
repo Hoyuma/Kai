@@ -896,7 +896,7 @@
       "status": "enforced",
       "enforcedBy": [
         {
-          "file": "crates/kai-render/src/world/near.rs",
+          "file": "crates/kai-render/src/near.rs",
           "test": "only_the_largest_get_a_copy_and_the_edge_fades_out"
         },
         {

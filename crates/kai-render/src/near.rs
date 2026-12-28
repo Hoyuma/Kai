@@ -95,7 +95,7 @@ fn cube(d: &wgpu::Device, side: u32, count: u32, levels: u32) -> wgpu::Texture {
         mip_level_count: levels,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: super::HDR,
+        format: crate::world::HDR,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     })
@@ -177,7 +177,7 @@ impl Near {
         let attach = wgpu::TextureUsages::RENDER_ATTACHMENT;
         let read = attach | wgpu::TextureUsages::TEXTURE_BINDING;
         let flat = |format, samples, usage| texture(d, [side; 2], format, samples, usage, &[]).create_view(&Default::default());
-        let (color, place) = (flat(super::HDR, 1, read), flat(super::HDR, 1, read));
+        let (color, place) = (flat(crate::world::HDR, 1, read), flat(crate::world::HDR, 1, read));
         let stride = 16u32.next_multiple_of(d.limits().min_uniform_buffer_offset_alignment);
         let mut data = vec![0u8; (stride * 6 * LEVELS) as usize];
         for f in 0..6 {
@@ -214,8 +214,8 @@ impl Near {
             side,
             all: cube_view(&all, wgpu::TextureViewDimension::CubeArray, None),
             faces: face_views(&all, SLOTS as u32 * 6, LEVELS),
-            hdr: flat(super::HDR, super::SAMPLES, attach),
-            depth: flat(crate::DEPTH, super::SAMPLES, attach),
+            hdr: flat(crate::world::HDR, crate::world::SAMPLES, attach),
+            depth: flat(crate::DEPTH, crate::world::SAMPLES, attach),
             place_depth: flat(crate::DEPTH, 1, attach),
             take: bind(&tools.take_layout, &color, wgpu::BindingResource::TextureView(&place)),
             halves: (0..raw_levels - 1).map(|l| bind(&tools.cube_layout, &cube_view(&raw, whole, Some(l)), smooth())).collect(),
