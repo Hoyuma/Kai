@@ -204,8 +204,27 @@ mod tests {
     // Integrity: INV-009, INV-010
     #[test]
     fn the_repository_passes() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap().to_path_buf();
+        let root = crate::workspace();
         run(&root).unwrap();
+    }
+
+    // Integrity: INV-008
+    #[test]
+    fn the_gate_checks_the_nearest_worktree_even_when_it_is_broken() {
+        let dir = std::env::temp_dir().join(format!("kai-guard-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let nested = dir.join("nested");
+        for root in [&dir, &nested] {
+            std::fs::create_dir_all(root.join("crates/xtask")).unwrap();
+            std::fs::write(root.join("Cargo.toml"), "[workspace]").unwrap();
+            std::fs::write(root.join("crates/xtask/Cargo.toml"), "[package]").unwrap();
+        }
+        let start = nested.join("crates/xtask");
+        let root = crate::workspace_at(&start).unwrap();
+        assert_eq!(root, nested);
+        assert!(run(root).is_err());
+        assert!(crate::manifest::check(root).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

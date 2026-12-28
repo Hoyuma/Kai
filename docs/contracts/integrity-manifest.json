@@ -503,6 +503,10 @@
           "test": "zero_or_missing_runs_are_failures"
         },
         {
+          "file": "crates/xtask/src/guard.rs",
+          "test": "the_gate_checks_the_nearest_worktree_even_when_it_is_broken"
+        },
+        {
           "file": "crates/kai-testkit/tests/it/storage.rs",
           "test": "cad_originals_and_solids_are_kept_beside_the_mesh"
         },
