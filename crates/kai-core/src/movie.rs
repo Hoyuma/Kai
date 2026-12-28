@@ -119,9 +119,10 @@ impl Move {
         let key = |time, p: Vec3, r: Quat| Keyframe {
             time,
             transform: Transform { translation: p.to_array(), rotation: r.to_array(), ..from },
-            ease: self.ease,
+            // 間のキーでは止まらない
+            ease: if self.ease == Ease::Linear { Ease::Linear } else { Ease::Smooth },
         };
-        let made = match self.kind {
+        let mut made = match self.kind {
             MoveKind::Dolly => {
                 let (dir, aimed) = match target {
                     Some(t) => {
@@ -153,18 +154,22 @@ impl Move {
                 let first = look_at(at, center).ok_or_else(|| KaiError::invalid("カメラの位置と look_at が同じです"))?;
                 let first = if target.is_none() { turn } else { first };
                 // 滑らかな動きは、区間が 6 つ以上なら、どの角度でも中心までの距離のずれが 0.2% に収まる (契約 §20)
-                let (step, least) = if self.ease == Ease::Smooth { (10.0, 6.0) } else { (5.0, 2.0) };
+                let (step, least) = if self.ease == Ease::Linear { (5.0, 2.0) } else { (10.0, 6.0) };
                 let n = (self.amount.abs() / step).ceil().max(least) as u32;
                 (0..=n)
                     .map(|i| {
                         let u = i as f32 / n as f32;
-                        let done = if self.ease == Ease::Smooth { u * u * (3.0 - 2.0 * u) } else { u };
+                        let done = if self.ease == Ease::Linear { u } else { u * u * (3.0 - 2.0 * u) };
                         let r = Quat::from_rotation_y((self.amount * done).to_radians());
                         key(self.start + self.seconds * u, center + r * arm, r * first)
                     })
                     .collect()
             }
         };
+        // 前後に滑らかな動きがあっても、その勢いをひな型の中へ持ち込まない
+        let stop = |e: Ease| if e == Ease::Linear { e } else { Ease::SmoothStop };
+        let ends = [0, made.len() - 1];
+        ends.iter().for_each(|i| made[*i].ease = stop(made[*i].ease));
         // 重なる区間のキーだけを置き換える。前後の動きは残る
         let near = |t: f32| t > self.start - 1.0e-4 && t < end + 1.0e-4;
         let mut keys: Vec<_> = camera.keyframes.iter().filter(|k| !near(k.time)).copied().collect();
@@ -174,7 +179,7 @@ impl Move {
         keys.extend(made);
         keys.sort_by(|a, b| a.time.total_cmp(&b.time));
         if let (Some(e), Some(k)) = (last, keys.iter_mut().rfind(|k| k.time < end + 1.0e-4)) {
-            k.ease = e;
+            k.ease = stop(e);
         }
         Ok(keys)
     }

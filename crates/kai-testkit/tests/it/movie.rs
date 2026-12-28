@@ -246,8 +246,9 @@ fn camera_moves_become_keys_that_can_be_changed_and_undone() {
     assert_eq!(orbit[0], before[0]);
     for k in &orbit[1..] {
         let [x, y, z] = at(k);
-        assert!(((x - 10.0).hypot(z) - 8.0).abs() < 1e-3 && (y - 2.0).abs() < 1e-3 && k["ease"] == "smooth", "{k}");
+        assert!(((x - 10.0).hypot(z) - 8.0).abs() < 1e-3 && (y - 2.0).abs() < 1e-3 && k["ease"] != "linear", "{k}");
     }
+    assert!(orbit[1]["ease"] == "smooth_stop" && orbit[2]["ease"] == "smooth" && orbit[10]["ease"] == "smooth_stop");
     assert!((at(&orbit[10])[0] - 18.0).abs() < 1e-3 && orbit[10]["time"] == 4.0, "正の角度は、上から見て反時計回り: {}", orbit[10]);
 
     // 1 つだけ直せて、1 回で戻る
@@ -301,5 +302,24 @@ fn an_orbit_keeps_its_distance_whatever_the_angle() {
             assert!(off <= 0.002, "{deg} 度 ({ease}) の {k}: {:.3}%", off * 100.0);
         }
         call(&b.kai, "world_undo", json!({"world_id": w, "base_generation": 3 + 2 * i})).unwrap();
+    }
+}
+
+#[test]
+fn an_orbit_keeps_its_distance_between_other_smooth_moves() {
+    let (b, _, w, cam) = film(0);
+    let key = |time: f32, z: f32| json!({"time": time, "location": [0, 2, z], "ease": "smooth"});
+    let camera = |keys: Value| json!([{"op": "set_camera", "id": cam, "name": "横", "location": [0, 2, 16], "keyframes": keys}]);
+    // 前にも後ろにも、速く動く滑らかなキーがある
+    edit(&b.kai, &w, 2, camera(json!([key(0.0, 16.0), key(1.0, 8.0), key(4.0, 8.0), key(5.0, 30.0)]))).unwrap();
+    let op =
+        json!([{"op": "move_camera", "camera_id": cam, "kind": "orbit", "amount": 90, "start": 1, "seconds": 3, "look_at": [0, 2, 0]}]);
+    edit(&b.kai, &w, 3, op).unwrap();
+    let c = b.kai.world(&b.store, &w).unwrap().1.cameras[0].clone();
+    assert_eq!((c.keyframes[0].time, c.keyframes.last().unwrap().time), (0.0, 5.0), "前後のキーは残る");
+    for k in 100..=400 {
+        let [x, _, z] = c.pose(Some(k as f32 / 100.0)).translation;
+        let off = (x.hypot(z) / 8.0 - 1.0).abs();
+        assert!(off <= 0.002, "{k}: {:.3}%", off * 100.0);
     }
 }

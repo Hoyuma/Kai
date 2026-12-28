@@ -1,11 +1,11 @@
 {
- "active_camera": "cam_3b0a5956776942b890439443af494b36",
+ "active_camera": "cam_c07094244a5d4cf0969faa8fd7410daf",
  "axes": "right_handed_y_up",
  "cameras": [
   {
    "exposure_ev": null,
    "focal_length_mm": 35.0,
-   "id": "cam_3b0a5956776942b890439443af494b36",
+   "id": "cam_c07094244a5d4cf0969faa8fd7410daf",
    "keyframes": 7,
    "location": [
     0.0,
@@ -41,7 +41,7 @@
  },
  "generation": 3,
  "last_edit": {
-  "at": "2026-12-28T14:25:58Z",
+  "at": "2026-12-28T14:50:18Z",
   "label": "世界を編集 (2 件)",
   "origin": "cli"
  },
@@ -61,9 +61,9 @@
  },
  "lights": [],
  "motions": {
-  "cam_3b0a5956776942b890439443af494b36": [
+  "cam_c07094244a5d4cf0969faa8fd7410daf": [
    {
-    "ease": "smooth",
+    "ease": "smooth_stop",
     "location": [
      0.0,
      2.0,
@@ -177,7 +177,7 @@
     "time": 2.5
    },
    {
-    "ease": "smooth",
+    "ease": "smooth_stop",
     "location": [
      7.794228553771973,
      2.0,
@@ -196,7 +196,7 @@
     "time": 3.0
    }
   ],
-  "nod_2c024aba0c014fe1886adae0441ae226": [
+  "nod_e2f763c6bd2f4b46a831ba79acfaaba2": [
    {
     "ease": "smooth",
     "location": [
@@ -259,7 +259,7 @@
  "name": "回り込み",
  "nodes": [
   {
-   "asset_id": "ast_2cb5aae27c7b4b9c90bf79a0048d68cb",
+   "asset_id": "ast_e4894dd4c13243019310689a4c32c6c5",
    "ground_gap_m": 0.0,
    "keyframes": 3,
    "location": [
@@ -270,9 +270,9 @@
    "materials": [],
    "name": "箱",
    "newer_revision_id": null,
-   "node_id": "nod_2c024aba0c014fe1886adae0441ae226",
+   "node_id": "nod_e2f763c6bd2f4b46a831ba79acfaaba2",
    "parent": null,
-   "revision_id": "rev_5b1e9ea75d074e5391957edb0272b3f2",
+   "revision_id": "rev_84eeb4f97e2f4066a908bea8221cd02c",
    "revision_number": 1,
    "rotation_deg": [
     0.0,
@@ -297,5 +297,5 @@
  "terrain": null,
  "units": "meter",
  "warnings": [],
- "world_id": "wld_8acc046b8b014c7c8895a62eff907e32"
+ "world_id": "wld_3533d4fdb67d490b99984b9e77487fee"
 }

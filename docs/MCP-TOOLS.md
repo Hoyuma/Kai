@@ -2763,10 +2763,11 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
                   "additionalProperties": false,
                   "properties": {
                     "ease": {
-                      "description": "次のキーまでの進み方。既定は linear。smooth は滑らかな出入りで、続く smooth の間では止まらない",
+                      "description": "次のキーまでの進み方。既定は linear。smooth は滑らかな出入りで、続く smooth の間では止まらない。smooth_stop は、このキーでいったん止まってから滑らかに出る",
                       "enum": [
                         "linear",
-                        "smooth"
+                        "smooth",
+                        "smooth_stop"
                       ]
                     },
                     "location": {
@@ -3721,10 +3722,11 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
                   "additionalProperties": false,
                   "properties": {
                     "ease": {
-                      "description": "次のキーまでの進み方。既定は linear。smooth は滑らかな出入りで、続く smooth の間では止まらない",
+                      "description": "次のキーまでの進み方。既定は linear。smooth は滑らかな出入りで、続く smooth の間では止まらない。smooth_stop は、このキーでいったん止まってから滑らかに出る",
                       "enum": [
                         "linear",
-                        "smooth"
+                        "smooth",
+                        "smooth_stop"
                       ]
                     },
                     "location": {

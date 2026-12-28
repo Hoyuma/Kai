@@ -1,9 +1,9 @@
 {
-  "id": "rev_5b1e9ea75d074e5391957edb0272b3f2",
-  "asset_id": "ast_2cb5aae27c7b4b9c90bf79a0048d68cb",
+  "id": "rev_84eeb4f97e2f4066a908bea8221cd02c",
+  "asset_id": "ast_e4894dd4c13243019310689a4c32c6c5",
   "number": 1,
   "parent": null,
-  "created_at": "2026-12-28T14:25:57Z",
+  "created_at": "2026-12-28T14:50:18Z",
   "note": "基本形状を作成",
   "provenance": {
     "engine": "kai",

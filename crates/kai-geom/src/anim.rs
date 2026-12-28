@@ -9,8 +9,10 @@ pub enum Ease {
     /// 一定の速さ
     #[default]
     Linear,
-    /// 滑らかな出入り
+    /// 滑らかな出入り。前の区間も滑らかなら、このキーで止まらずに通る
     Smooth,
+    /// このキーでいったん止まってから、滑らかに出る
+    SmoothStop,
 }
 
 impl Ease {
@@ -42,9 +44,9 @@ fn toward(near: Vec4, q: Vec4) -> Vec4 {
     if near.dot(q) < 0.0 { -q } else { q }
 }
 
-/// 滑らかな区間の境目 `i` での速さ。端と、止まっている区間と、一定の速さとの境目では 0。
+/// 滑らかな区間の境目 `i` での速さ。端と、止まるキーと、止まっている区間と、一定の速さとの境目では 0。
 fn speed(keys: &[Keyframe], i: usize, k: usize) -> Vec4 {
-    if i == 0 || i + 1 >= keys.len() || !keys[i - 1].ease.eq(&Ease::Smooth) || !keys[i].ease.eq(&Ease::Smooth) {
+    if i == 0 || i + 1 >= keys.len() || keys[i - 1].ease == Ease::Linear || keys[i].ease != Ease::Smooth {
         return Vec4::ZERO;
     }
     let now = pose(&keys[i].transform)[k];

@@ -67,7 +67,7 @@ fn operations() -> Value {
         "snap": {"enum": ["ground", "align"], "description": "ground = 一番低い所を地面に合わせる。align = さらに地面の傾きに合わせる"}, "parent": s("まとまりの配置 ID")});
     let key = |extra: Value| {
         json!({"type": "array", "maxItems": 10000, "items": obj(&["time", "location"], with(json!({"time": {"type": "number", "description": "秒"}, "location": vec3("m"), "rotation_deg": vec3("度"),
-        "ease": {"enum": ["linear", "smooth"], "description": "次のキーまでの進み方。既定は linear。smooth は滑らかな出入りで、続く smooth の間では止まらない"}}), extra))})
+        "ease": {"enum": ["linear", "smooth", "smooth_stop"], "description": "次のキーまでの進み方。既定は linear。smooth は滑らかな出入りで、続く smooth の間では止まらない。smooth_stop は、このキーでいったん止まってから滑らかに出る"}}), extra))})
     };
     let mut environment = json!({
         "sun_elevation_deg": num("太陽の高度", -10.0, 90.0), "sun_azimuth_deg": num("0 が +Z (南)、90 が +X (東)", -360.0, 360.0),

@@ -2,9 +2,9 @@
   "seq": 1,
   "parent": {
     "seq": 0,
-    "sha256": "47cf49be1197af2d23161c5a3dd3850803d265f55b36b23ad53719e42d36f04f"
+    "sha256": "7cb4279f8197e4db90173b98061719cd20a17e21478629fe2296b201920a4041"
   },
-  "created_at": "2026-12-28T14:25:58Z",
+  "created_at": "2026-12-28T14:50:18Z",
   "origin": "cli",
   "label": "世界を編集 (2 件)",
   "name": "回り込み",
@@ -27,11 +27,11 @@
   "scatters": [],
   "nodes": [
     {
-      "id": "nod_2c024aba0c014fe1886adae0441ae226",
+      "id": "nod_e2f763c6bd2f4b46a831ba79acfaaba2",
       "name": "箱",
       "parent": null,
-      "asset": "ast_2cb5aae27c7b4b9c90bf79a0048d68cb",
-      "revision": "rev_5b1e9ea75d074e5391957edb0272b3f2",
+      "asset": "ast_e4894dd4c13243019310689a4c32c6c5",
+      "revision": "rev_84eeb4f97e2f4066a908bea8221cd02c",
       "transform": {
         "translation": [
           0.0,
@@ -58,7 +58,7 @@
   "lights": [],
   "cameras": [
     {
-      "id": "cam_3b0a5956776942b890439443af494b36",
+      "id": "cam_c07094244a5d4cf0969faa8fd7410daf",
       "name": "前",
       "transform": {
         "translation": [
@@ -85,5 +85,5 @@
       "keyframes": []
     }
   ],
-  "active_camera": "cam_3b0a5956776942b890439443af494b36"
+  "active_camera": "cam_c07094244a5d4cf0969faa8fd7410daf"
 }

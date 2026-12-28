@@ -1375,7 +1375,7 @@ impl App {
                         }
                     }
                     if let Some(e) = self.key_tools(ui, &n.keyframes) {
-                        keys.iter_mut().for_each(|k| k.ease = e);
+                        keys.iter_mut().for_each(|k| k.ease = turned(k.ease, e));
                         self.world_ops("動きの出入りを変更", vec![update(&id, |u| u.keyframes = Some(keys.clone()))]);
                     }
                     if let Some(i) = cut {
@@ -1406,7 +1406,7 @@ impl App {
                     }
                     if let Some(e) = self.key_tools(ui, &c.keyframes) {
                         let mut next = c.clone();
-                        next.keyframes.iter_mut().for_each(|k| k.ease = e);
+                        next.keyframes.iter_mut().for_each(|k| k.ease = turned(k.ease, e));
                         self.world_ops("動きの出入りを変更", vec![keep_camera(&next)]);
                     }
                 });
@@ -1431,7 +1431,7 @@ impl App {
                 self.studio.playing = false;
             }
         }
-        let mut smooth = keys.iter().any(|k| k.ease == Ease::Smooth);
+        let mut smooth = keys.iter().any(|k| !k.ease.is_linear());
         let r = ui.checkbox(&mut smooth, "滑らか").on_hover_text("この動きの全部のキーで、滑らかに出入りする");
         r.changed().then_some(if smooth { Ease::Smooth } else { Ease::Linear })
     }
@@ -1567,9 +1567,14 @@ fn set_pose(base: &mut Transform, keys: &mut Vec<Keyframe>, time: f32, t: Transf
     }
 }
 
+/// 「滑らか」を切り替えた後の進み方。止まると決めてあるキーは、止まるままにする。
+fn turned(now: Ease, to: Ease) -> Ease {
+    if to == Ease::Smooth && now == Ease::SmoothStop { now } else { to }
+}
+
 /// その時刻の進み方。
 fn ease_at(keys: &[Keyframe], time: f32) -> Ease {
-    keys.iter().rfind(|k| k.time <= time).map_or(Ease::Linear, |k| k.ease)
+    keys.iter().rfind(|k| k.time <= time).map_or(Ease::Linear, |k| if k.ease == Ease::Linear { k.ease } else { Ease::Smooth })
 }
 
 fn pose_op(n: &Node, t: Transform, time: f32) -> WorldOp {
