@@ -1,7 +1,7 @@
 # 画面
 
 - モック (構成の正本): [mock.html](mock.html)
-- 実装の画面: [試作車](screens/main.png)・[2 つの版の比較](screens/compare.png)・[部品を作る窓](screens/part-dialog.png)・スマホの [3D](screens/phone-3d.png) と [レンダリング](screens/phone-turn.png) (402 × 780 で撮影)
+- 実装の画面: [試作車](screens/main.png)・[2 つの版の比較](screens/compare.png)・[部品を作る窓](screens/part-dialog.png)・スマホの [3D](screens/phone-3d.jpg) と [レンダリング](screens/phone-turn.jpg) (402 × 780 で撮影)
 - 画面は E2E テストが試作車 (`fixtures/screens/car.json`) を作って撮る。画面を変えたら撮り直す:
 
 ```powershell
