@@ -1,6 +1,6 @@
 # STATUS
 
-最終更新: 2026-12-28 / 版 0.1.0 / PR [1](https://github.com/Hoyuma/Kai/pull/1) (初期版)・[2](https://github.com/Hoyuma/Kai/pull/2) (SolidCraft)・[4](https://github.com/Hoyuma/Kai/pull/4) (依存の更新)・[5](https://github.com/Hoyuma/Kai/pull/5) (スマホのレビュー) は `main` にマージ済み。[3](https://github.com/Hoyuma/Kai/pull/3) (wgpu 31) は egui と版が合わないため入れずに閉じた
+最終更新: 2026-12-28 / 版 0.2.0 (作成中) / PR [1](https://github.com/Hoyuma/Kai/pull/1) (初期版)・[2](https://github.com/Hoyuma/Kai/pull/2) (SolidCraft)・[4](https://github.com/Hoyuma/Kai/pull/4) (依存の更新)・[5](https://github.com/Hoyuma/Kai/pull/5) (スマホのレビュー) は `main` にマージ済み。[3](https://github.com/Hoyuma/Kai/pull/3) (wgpu 31) は egui と版が合わないため入れずに閉じた
 
 ## いま動くもの
 
@@ -75,6 +75,7 @@
 
 ## 確かめていないこと
 
+- **インストーラーと作品の引き継ぎ ([ADR 0018](adr/0018-installer-and-workspace.md)、版 0.2.0)。** コードと試験は書いたが、通したのは `cargo xtask fast` だけで、**コンパイルも試験の実行もまだ**。インストーラーは作っておらず、Inno Setup も入れていない。次は `full` → Inno Setup → `cargo xtask installer` → 空の置き場で新規・上書き・起動中・古い版の拒否・アンインストール → 引き継ぎ
 - 世界: 窓に出したときの滑らかさ、人の手での操作、実物の HDRI と高さマップ、テクスチャ付きの大きな GLB
 - 世界: 空の色が実際の空に合うか (Blender の空とだけ比べた)。雪の反射率は見た目で決めた値
 - 世界: Claude Code・Codex のモデルが、自分で世界を組めるか (ツールは CLI とテストから呼んだ)

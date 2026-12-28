@@ -241,7 +241,7 @@ impl Store {
         }
     }
 
-    fn read_state(&self, head: &HeadRef) -> Result<SceneState> {
+    pub(crate) fn read_state(&self, head: &HeadRef) -> Result<SceneState> {
         self.read_version("states", "シーン", head)
     }
 

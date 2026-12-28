@@ -4,6 +4,7 @@
 mod app;
 mod panels;
 mod phone;
+mod takeover;
 #[cfg(test)]
 mod ui_test;
 mod viewport;

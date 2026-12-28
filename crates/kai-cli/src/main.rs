@@ -25,8 +25,12 @@ const HELP: &str = "界 - kai - コマンドライン
   call <ツール> '<JSON>'       MCP と同じツールを 1 回呼ぶ (JSON の代わりに @ファイル も可)
   import <プロジェクト> <ファイル> [名前]
                                界の外の .glb / .blend を複製して取り込む
+  takeover [--check] [元の置き場]
+                               前の置き場の作品を、複製と照合をして引き継ぐ。元は変えない。
+                               --check は写さずに、引き継いだ後に元が変わったかを調べる
+  version                      界の版
 
-保存先の既定は KAI_WORKSPACE、無ければ <ユーザー>/KaiProjects";
+保存先の既定は KAI_WORKSPACE、無ければ %LOCALAPPDATA%\\Kai\\Works (インストーラーが作る)";
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
@@ -52,6 +56,11 @@ fn main() {
         ["bench-world", project, world] => setup::bench_world(&kai("cli"), project, world),
         ["tools"] => Ok(tools::all().iter().map(|t| format!("{:24} {}", t.name, t.description)).collect::<Vec<_>>().join("\n")),
         ["tools", "--markdown"] => Ok(tools::markdown()),
+        ["version"] => Ok(kai_core::version()),
+        ["takeover"] => takeover(&kai("cli"), None, true),
+        ["takeover", "--check"] => takeover(&kai("cli"), None, false),
+        ["takeover", "--check", from] => takeover(&kai("cli"), Some(from), false),
+        ["takeover", from] => takeover(&kai("cli"), Some(from), true),
         ["call", name] => call(&kai("cli"), name, "{}"),
         ["call", name, json] => call(&kai("cli"), name, json),
         ["import", project, file] => import(&kai("cli"), project, file, None),
@@ -98,6 +107,24 @@ fn call(kai: &Kai, name: &str, arg: &str) -> Result<String> {
     // 状態の確認や中止で、ほかのプロセスのジョブを待ち続けない
     let v = if name.starts_with("job_") && name != "job_retry" { out } else { finish(kai, &project, out)? };
     Ok(pretty(&v))
+}
+
+fn takeover(kai: &Kai, from: Option<&str>, copy: bool) -> Result<String> {
+    let from = from.map_or_else(kai_core::relocate::previous_workspace, PathBuf::from);
+    let say = |what: &str, p: &std::path::Path| {
+        if what == "project" {
+            eprintln!("{}", p.display());
+        }
+        Ok(())
+    };
+    let list = kai.take_over(&from, copy, &say)?;
+    let text = pretty(&json!({"from": from, "to": kai.workspace, "projects": list}));
+    // 1 つでも引き継げなければ、終了コードでも分かるようにする
+    if list.iter().any(|c| c.error.is_some()) {
+        println!("{text}");
+        fail(&KaiError::new("takeover_incomplete", "引き継げなかった作品があります。元は変えていません"));
+    }
+    Ok(text)
 }
 
 fn import(kai: &Kai, project: &str, file: &str, name: Option<String>) -> Result<String> {

@@ -28,6 +28,7 @@ pub enum Msg {
     Done(Result<String, KaiError>),
     Phone(crate::phone::News),
     World(crate::world::News),
+    Takeover(crate::takeover::News),
     /// 選ぶのをやめた
     Nothing,
 }
@@ -76,6 +77,8 @@ pub struct App {
     pub new_name: Option<String>,
     pub show_open: Option<Vec<Value>>,
     pub part_form: Option<crate::panels::PartForm>,
+    /// 前の置き場からの引き継ぎ
+    pub takeover: crate::takeover::Takeover,
     /// スマホの返事を貼る窓
     pub reply: Option<String>,
     /// スマホへの受け渡しの窓
@@ -96,6 +99,7 @@ impl App {
         let (tx, rx) = channel();
         let mut app = Self {
             view: Viewport::new(rs),
+            takeover: crate::takeover::Takeover::new(&kai),
             kai,
             open: None,
             notes: vec![],
@@ -214,6 +218,7 @@ impl App {
                 Msg::Done(Err(e)) => self.say(e.message, BAD),
                 Msg::Phone(n) => self.phone_news(n),
                 Msg::World(n) => self.studio_news(n),
+                Msg::Takeover(n) => self.takeover_news(n),
                 Msg::Nothing => {}
             }
         }

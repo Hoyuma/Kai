@@ -45,6 +45,14 @@
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "models_are_copied_between_projects_with_their_origin"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/relocate.rs",
+          "test": "works_are_taken_over_with_their_history_and_the_originals_stay"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/relocate.rs",
+          "test": "busy_damaged_or_existing_works_are_refused"
         }
       ]
     },
@@ -362,6 +370,10 @@
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "world_images_are_checked_when_registered_and_when_used"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/relocate.rs",
+          "test": "links_and_overlapping_places_are_refused"
         }
       ]
     },
@@ -700,6 +712,49 @@
         {
           "file": "crates/kai-geom/tests/it/world.rs",
           "test": "the_same_seed_gives_the_same_ground_and_placement"
+        }
+      ]
+    },
+    {
+      "id": "INV-016",
+      "title": "入れる・更新する・消すで、作品を失わせない",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "file": "crates/kai-core/src/relocate.rs",
+          "test": "a_copy_private_to_an_ai_app_is_recognized"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/relocate.rs",
+          "test": "works_are_taken_over_with_their_history_and_the_originals_stay"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/relocate.rs",
+          "test": "an_incomplete_or_different_copy_is_never_published"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/relocate.rs",
+          "test": "an_original_that_changes_while_being_copied_is_not_published"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/relocate.rs",
+          "test": "busy_damaged_or_existing_works_are_refused"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/relocate.rs",
+          "test": "links_and_overlapping_places_are_refused"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/relay.rs",
+          "test": "a_reply_reaches_a_work_that_was_taken_over"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/mcp.rs",
+          "test": "the_standard_place_is_made_only_by_the_installer"
+        },
+        {
+          "file": "crates/xtask/src/installer.rs",
+          "test": "the_script_never_deletes_works_or_stops_programs"
         }
       ]
     }

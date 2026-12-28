@@ -19,19 +19,29 @@ AI と人が一緒に 3D を作り、**なぜ現実的なのかを測って確�
 
 Blender は `C:\Program Files\Blender Foundation\` と `<ユーザー>\Blender\` から自動で探す。ほかの場所なら環境変数 `KAI_BLENDER` に `blender.exe` を指定する。
 
-## 起動
+## 入れる・更新する
+
+[Inno Setup 6](https://jrsoftware.org/inno-setup) を入れた PC で、インストーラーを作る。
+
+```powershell
+cargo xtask installer
+```
+
+できた `target\installer\kai-setup-<版>.exe` を実行する。管理者の権限は要らない。更新も同じで、`Cargo.toml` の版を上げて作り直し、上書きで実行する。
+
+**AI アプリの中からは実行しない。** Claude アプリの中から実行すると、入れたものと作品の置き場が、そのアプリの中だけに見える場所に入ることがある。エクスプローラーから実行する。
+
+作品は `%LOCALAPPDATA%\Kai\Works\` に、1 作品 1 フォルダで保存される。更新でもアンインストールでも消えない。フォルダごとコピーすればバックアップや移動ができる。場所は環境変数 `KAI_WORKSPACE` か `--workspace` で変えられる。
+前の置き場 (`<ユーザー>\KaiProjects`) に作品があれば、「開く」の窓の「引き継ぐ」で、複製と照合をして移せる。元は変えない。
+
+### 入れずに動かす (開発)
 
 ```powershell
 cargo build --release
 ```
 ```powershell
-.\target\release\kai-cli.exe doctor
+.\target\release\kai.exe --workspace <作品を置くフォルダ>
 ```
-```powershell
-.\target\release\kai.exe
-```
-
-作品は `<ユーザー>\KaiProjects\` に、1 作品 1 フォルダで保存される。フォルダごとコピーすればバックアップや移動ができる。場所は環境変数 `KAI_WORKSPACE` か `--workspace` で変えられる。
 
 ## 使い方
 
@@ -54,12 +64,12 @@ GLB で読めるもの・読めないものは [契約 §2](docs/contracts/CONTR
 
 ## AI から使う (MCP)
 
-次のコマンドは設定を**表示するだけ**で、利用者の設定ファイルは書き換えない。
+界を入れたら、画面の下の「エンジン」にある「設定をコピー」で、それぞれの AI に貼る設定が取れる。次のコマンドでも同じものが出る。どちらも**見せるだけ**で、利用者の設定ファイルは書き換えない。
 
 ### Claude Code
 
 ```powershell
-.\target\release\kai-cli.exe mcp-config claude | Out-File -Encoding utf8 .mcp.json
+& "$env:LOCALAPPDATA\Programs\Kai\kai-cli.exe" mcp-config claude | Out-File -Encoding utf8 .mcp.json
 ```
 
 このフォルダで Claude Code を開き、`kai` の利用を許可する (`.mcp.json` は PC ごとの場所を含むので Git に入れない)。
@@ -67,7 +77,7 @@ GLB で読めるもの・読めないものは [契約 §2](docs/contracts/CONTR
 ### Codex
 
 ```powershell
-.\target\release\kai-cli.exe mcp-config codex
+& "$env:LOCALAPPDATA\Programs\Kai\kai-cli.exe" mcp-config codex
 ```
 
 出力を `<ユーザー>\.codex\config.toml` の末尾に貼り、Codex を再起動する。

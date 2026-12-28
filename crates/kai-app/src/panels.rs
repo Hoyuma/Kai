@@ -836,15 +836,18 @@ impl App {
         if ui.button("エンジンを探し直す").clicked() {
             self.background(ui.ctx(), |k| Msg::Engines(k.engines()));
         }
-        ui.label(
-            RichText::new(
-                "AI から使うには、kai-cli mcp-config claude または kai-cli mcp-config codex が出す設定を、それぞれの AI に登録します。",
-            )
-            .color(MUTED),
-        );
-        ui.label(
-            RichText::new(format!("AI が見られるのは、この保存先のプロジェクトだけです: {}", self.kai.workspace.display())).color(MUTED),
-        );
+        ui.label(format!("界の版: {}", kai_core::version()));
+        self.connect_info(ui);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("AI が見られるのは、この保存先のプロジェクトだけです: {}", self.kai.workspace.display())).color(MUTED),
+            );
+            if ui.button("保存先を開く").clicked()
+                && let Err(e) = self.kai.show_workspace()
+            {
+                self.say(e.message, BAD);
+            }
+        });
     }
 
     pub fn dialogs(&mut self, ctx: &egui::Context) {
@@ -897,8 +900,14 @@ impl App {
             let mut pick = None;
             window("プロジェクトを開く").show(ctx, |ui| {
                 ui.set_min_width(420.0);
-                if list.is_empty() {
-                    ui.label("まだプロジェクトがありません。");
+                match self.kai.workspace_problem() {
+                    Some(e) => {
+                        ui.colored_label(WARN, e.message);
+                    }
+                    None if list.is_empty() => {
+                        ui.label("まだプロジェクトがありません。");
+                    }
+                    None => {}
                 }
                 egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                     for p in &list {
@@ -914,6 +923,7 @@ impl App {
                         });
                     }
                 });
+                self.takeover_ui(ui);
                 ui.separator();
                 ui.horizontal(|ui| {
                     if ui.button("新しく作る").clicked() {

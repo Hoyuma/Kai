@@ -1488,7 +1488,7 @@ dependencies = [
 
 [[package]]
 name = "kai-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "eframe",
  "egui_kittest",
@@ -1505,7 +1505,7 @@ dependencies = [
 
 [[package]]
 name = "kai-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glam",
  "image",
@@ -1520,7 +1520,7 @@ dependencies = [
 
 [[package]]
 name = "kai-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glam",
  "kai-geom",
@@ -1533,7 +1533,7 @@ dependencies = [
 
 [[package]]
 name = "kai-geom"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glam",
  "gltf",
@@ -1544,7 +1544,7 @@ dependencies = [
 
 [[package]]
 name = "kai-net"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kai-core",
  "serde_json",
@@ -1553,7 +1553,7 @@ dependencies = [
 
 [[package]]
 name = "kai-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -1567,7 +1567,7 @@ dependencies = [
 
 [[package]]
 name = "kai-testkit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glam",
  "kai-core",
@@ -3955,9 +3955,10 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

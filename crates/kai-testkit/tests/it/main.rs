@@ -1,6 +1,7 @@
 mod jobs;
 mod loft;
 mod relay;
+mod relocate;
 mod review;
 mod solid;
 mod storage;
