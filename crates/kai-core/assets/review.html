@@ -201,8 +201,8 @@ function update(){
 let pinNotes=[],pinTurn=0,pinLeft=0;
 function pins(){
   const box=$("pins"),want=R().notes.filter(n=>n.position);
-  if(want.length!==pinNotes.length||want.some((n,i)=>n!==pinNotes[i])){pinNotes=want;box.replaceChildren(...want.map(n=>el("span",R().notes.indexOf(n)+1,"pin")))}
-  [...box.children].forEach((e,i)=>{const p=project(pinNotes[i].position);e.hidden=!p;if(p){e.style.left=p[0]+"px";e.style.top=p[1]+"px"}});
+  if(want.length!==pinNotes.length||want.some((n,i)=>n!==pinNotes[i])){pinNotes=want;box.replaceChildren(...want.map(()=>el("span","","pin")))}
+  [...box.children].forEach((e,i)=>{const p=project(pinNotes[i].position),k=String(R().notes.indexOf(pinNotes[i])+1);if(e.textContent!==k)e.textContent=k;e.hidden=!p;if(p){e.style.left=p[0]+"px";e.style.top=p[1]+"px"}});
   pinLeft=pinNotes.length}
 function checkPin(){
   pinLeft--;pinTurn=(pinTurn+1)%pinNotes.length;const n=pinNotes[pinTurn],e=$("pins").children[pinTurn],p=project(n.position);
