@@ -238,6 +238,10 @@
         {
           "file": "crates/kai-testkit/tests/it/shelf.rs",
           "test": "the_shelf_keeps_a_model_until_a_person_takes_it_off"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/shelf.rs",
+          "test": "a_late_upload_does_not_bring_back_what_a_person_removed"
         }
       ]
     },
@@ -757,6 +761,10 @@
           "file": "crates/kai-app/src/ui_test.rs",
           "test": "e2e_ui_decides_the_final_and_sends_it_only_when_asked",
           "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/shelf.rs",
+          "test": "a_late_upload_does_not_bring_back_what_a_person_removed"
         }
       ]
     }

@@ -195,6 +195,49 @@ fn the_shelf_keeps_a_model_until_a_person_takes_it_off() {
     assert_eq!(r.advance(25 * HOUR)["objects"], 1);
 }
 
+/// 部分ごとに送る順番を試すため、PC の口を直接呼ぶ。
+fn pc(r: &Rig, method: &str, path: &str, kind: &str, body: &[u8]) -> u16 {
+    let key = format!("Bearer {}", r.wire.config.lock().unwrap().clone().unwrap().key);
+    http(r.port, method, &format!("/api/pc/shelf/{path}"), &[("Authorization", &key), ("Content-Type", kind)], body).status
+}
+/// 中身まで送り、確定はしない。
+fn begin(r: &Rig, up: &str, seq: u64) -> u16 {
+    let about = json!({"digest": "0".repeat(64), "item": "a".repeat(64), "size": 5, "cover": 0, "seq": seq,
+        "about": {"project": "作品", "model": "箱", "number": 1, "note": "", "size": [1, 1, 1], "triangles": 1, "status": "pass"}});
+    match pc(r, "PUT", up, "application/json", about.to_string().as_bytes()) {
+        200 => pc(r, "PUT", &format!("{up}/0"), "application/octet-stream", b"hello"),
+        other => other,
+    }
+}
+fn ready(r: &Rig, up: &str) -> u16 {
+    pc(r, "POST", &format!("{up}/ready"), "application/json", b"{}")
+}
+
+// Integrity: INV-004, INV-015
+#[test]
+fn a_late_upload_does_not_bring_back_what_a_person_removed() {
+    let r = rig();
+    let cookie = r.pair();
+    let up = |n: u32| format!("shf_{n:032}");
+    let ids = || list(&r, &cookie).iter().map(|x| x["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let remove = |n: u32| r.phone("DELETE", &format!("/api/shelf/{}", up(n)), &cookie, &json!({})).status;
+
+    // 決定 1 を送りかけのまま、決定 2 を置いて、外す。遅れて届いた 1 は、確定も、送り始めるのも断る
+    assert_eq!((begin(&r, &up(1), 1), begin(&r, &up(2), 2), ready(&r, &up(2)), remove(2)), (200, 200, 200, 200));
+    assert_eq!((ready(&r, &up(1)), begin(&r, &up(3), 1), ids().len()), (410, 409, 0));
+    // 同じ決定を置き直すのは、新しい依頼ならできる。外す前からの送りかけは、後から出てこない
+    assert_eq!((begin(&r, &up(4), 2), ready(&r, &up(4)), begin(&r, &up(5), 2), remove(4)), (200, 200, 200, 200));
+    assert_eq!((ready(&r, &up(5)), ready(&r, &up(4)), ids().len()), (410, 410, 0));
+    // もっと新しい決定は置ける
+    assert_eq!((begin(&r, &up(6), 3), ready(&r, &up(6)), ids()), (200, 200, vec![up(6)]));
+    // 替わる前の版を外そうとしても、外れていないものを「外した」と答えない
+    assert_eq!((begin(&r, &up(7), 4), ready(&r, &up(7)), remove(6), pc(&r, "DELETE", &up(6), "", b"")), (200, 200, 410, 410));
+    assert_eq!(ids(), [up(7)]);
+    // 送りかけをやめても棚は変わらない。外す操作は、送り直しても成功
+    assert_eq!((begin(&r, &up(8), 5), pc(&r, "DELETE", &up(8), "", b""), ids()), (200, 200, vec![up(7)]));
+    assert_eq!((remove(7), remove(7), r.advance(0)["objects"].as_u64()), (200, 200, Some(0)));
+}
+
 // Integrity: INV-010
 #[test]
 fn strangers_cannot_see_or_change_the_shelf() {

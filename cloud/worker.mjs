@@ -39,6 +39,8 @@ export class Relay {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS shelf(item TEXT PRIMARY KEY,up TEXT NOT NULL UNIQUE,grp TEXT NOT NULL)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS ups(id TEXT PRIMARY KEY,item TEXT NOT NULL,digest TEXT NOT NULL,size INTEGER NOT NULL,cover INTEGER NOT NULL,seq INTEGER NOT NULL,about TEXT NOT NULL,created INTEGER NOT NULL,state TEXT NOT NULL,dirty INTEGER NOT NULL)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS parts(up TEXT NOT NULL,n TEXT NOT NULL,PRIMARY KEY(up,n))`);
+    // モデルごとに、棚に置いたことのある一番新しい決定の番号。外した後も残し、遅れて届いた古い決定を断る。名前などは持たない
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS seen(item TEXT PRIMARY KEY,seq INTEGER NOT NULL)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS review_item(review TEXT PRIMARY KEY,item TEXT NOT NULL)`);
   }
   all(q,...a){return this.sql.exec(q,...a).toArray()}
@@ -80,6 +82,17 @@ export class Relay {
     this.sql.exec(`DELETE FROM shelf WHERE up=?`,id);
     this.sql.exec(`DELETE FROM parts WHERE up=?`,id);
     this.sql.exec(`UPDATE ups SET state='gone',about='' WHERE id=?`,id);
+  }
+  // 人が外す。そのモデルの送りかけもやめる。残すと、外した後に届いて棚に戻ってしまう
+  remove(id){
+    const u=this.one(`SELECT item,state FROM ups WHERE id=?`,id);if(!u)return json({ok:true});
+    const now=this.one(`SELECT up FROM shelf WHERE item=?`,u.item)?.up;
+    // 見ていた版がもう替わっていたら、外れていないのに「外した」と答えない
+    if(now&&now!==id&&u.state!=='open')return no(410,'gone','新しい決定版に替わっています。一覧を読み直してから外してください');
+    this.ctx.storage.transactionSync(()=>{
+      if(now===id)for(const o of this.all(`SELECT id FROM ups WHERE item=? AND state='open'`,u.item))this.drop(o.id);
+      this.drop(id)});
+    return json({ok:true});
   }
 
   async fetch(request){
@@ -158,7 +171,7 @@ export class Relay {
   }
   async arrange(q,m,id,tail){
     const has=()=>this.one(`SELECT item FROM shelf WHERE up=?`,id),gone=no(410,'gone','棚から外されたか、新しい決定版に替わりました。読み直してください');
-    if(m==='DELETE'&&tail===undefined){this.ctx.storage.transactionSync(()=>{if(has())this.drop(id)});return json({ok:true})}
+    if(m==='DELETE'&&tail===undefined)return this.remove(id);
     if(m!=='PUT'||tail!=='group')return no(404,'not_found','ありません');
     const v=await this.read(q),g=typeof v?.group==='string'?v.group.trim():null;
     if(g===null||[...g].length>LIMITS.group)return no(400,'invalid_argument',`まとまりの名前は ${LIMITS.group} 文字までです`);
@@ -265,17 +278,15 @@ export class Relay {
 
   // ---- 棚 (PC) ----
   async store(q,m,id,n){
-    if(m==='DELETE'&&n===undefined){
-      // 知らない ID の印は残さない
-      this.ctx.storage.transactionSync(()=>this.drop(id));return json({ok:true})}
+    if(m==='DELETE'&&n===undefined)return this.remove(id);
     if(!this.env.SHELF)return no(503,'unavailable','棚の置き場所 (R2) がまだ用意されていません。レビューはそのまま使えます');
     if(m==='PUT'&&n===undefined)return this.shelfOpen(await this.read(q,16*1024),id);
     if(m==='PUT'&&(n==='cover'||/^\d{1,4}$/.test(n)))return this.shelfPart(q,id,n==='cover'?n:String(Number(n)));
     if(m==='POST'&&n==='ready')return this.shelfReady(id);
     return no(404,'not_found','ありません');
   }
-  // 今より古い決定で、棚を戻さない
-  stale(item,seq){const c=this.one(`SELECT u.seq FROM shelf s JOIN ups u ON u.id=s.up WHERE s.item=?`,item);return c&&c.seq>seq?no(409,'conflict','棚には、これより新しい決定版があります'):null}
+  // 前に置いたものより古い決定では、棚を戻さない。外した後も同じ
+  stale(item,seq){const c=this.one(`SELECT seq FROM seen WHERE item=?`,item);return c&&c.seq>seq?no(409,'conflict','これより新しい決定版を、前に棚へ置いています。いまの決定版を送ってください'):null}
   shelfOpen(v,id){
     const a=v?.about;
     if(!v||!HASH.test(v.digest)||!HASH.test(v.item)||!whole(v.size,1,LIMITS.html)||!whole(v.cover,0,LIMITS.cover)||!whole(v.seq,1,1e9)
@@ -317,6 +328,7 @@ export class Relay {
       if(old)this.drop(old.up);
       this.sql.exec(`UPDATE ups SET state='ready' WHERE id=?`,id);
       this.sql.exec(`INSERT INTO shelf VALUES(?,?,?)`,u.item,id,old?.grp??'');
+      this.sql.exec(`INSERT OR REPLACE INTO seen VALUES(?,?)`,u.item,u.seq);
     });
     return json({state:'ready'});
   }

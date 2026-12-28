@@ -90,7 +90,7 @@ function detail(item,bad){
   const id=saved&&k?k.id:x.id,open=el("a",saved&&!k?"圏外では開けません":"開く・回す・コメント","go");if(!saved||k)open.href="/s/"+id;
   let sure=false;
   const off=li("スマホから外す","PC の原本は残る",async e=>{if(!sure){sure=true;off.lastChild.textContent="もう一度押すと外します";off.lastChild.className="bad";return}
-    e.currentTarget.disabled=true;try{await change("DELETE","/api/shelf/"+x.id);D.items=D.items.filter(v=>v!==x);if(can)await forget(item);close()}catch(z){detail(item,z.message)}});
+    e.currentTarget.disabled=true;try{await change("DELETE","/api/shelf/"+x.id);D.items=D.items.filter(v=>v!==x);if(can)await forget(item);close()}catch(z){await load();detail(item,z.message)}});
   const mine=D.reviews.filter(r=>r.item===item);
   show(pic(x),el("h2",a.model),el("p",a.project+" ・ "+label(x)+(a.note?" ・ "+a.note:""),"dim"),
     el("dl",null,null,...["X","Y","Z"].map((n,i)=>el("div",null,null,el("dt",n),el("dd",a.size[i].toFixed(2)+" m")))),
