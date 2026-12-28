@@ -572,3 +572,50 @@ fn e2e_ui_selects_a_moving_object_where_it_is_shown() {
     assert!(look(&mut h, 12.0, 2.0), "動いた先で選べる");
     assert!(!look(&mut h, 0.0, 2.0), "もう居ない所では選べない");
 }
+
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_ui_keeps_a_move_made_in_the_middle_of_a_motion() {
+    use crate::world::Stage;
+    let d = tempfile::tempdir().unwrap();
+    let kai = Kai::new(d.path().into(), "mcp");
+    let store = kai.create_project("画面").unwrap();
+    let call = |name: &str, v: serde_json::Value| kai_core::tools::call(&kai, name, v).unwrap().value;
+    let a = call(
+        "mesh_create_primitive",
+        serde_json::json!({"project": "画面", "name": "箱", "primitive": {"shape": "box", "size": [2, 2, 2]}}),
+    );
+    let w = call("world_create", serde_json::json!({"project": "画面", "name": "w"}))["world_id"].as_str().unwrap().to_string();
+    let node = call("world_edit", serde_json::json!({"project": "画面", "world_id": w, "base_generation": 1, "operations": [{"op": "place", "asset_id": a["asset_id"]}]}))["ids"][0].clone();
+    call(
+        "world_edit",
+        serde_json::json!({"project": "画面", "world_id": w, "base_generation": 2, "operations": [{"op": "update", "node_id": node, "keyframes": [{"time": 0, "location": [0, 1, 0]}, {"time": 4, "location": [12, 1, 0]}]}]}),
+    );
+    let at = |t: f32| {
+        let s = kai.world(&store, &w).unwrap().1;
+        kai_core::service::world_matrix(&s.nodes, node.as_str().unwrap(), Some(t)).w_axis.truncate()
+    };
+    let mut h = open(d.path());
+    h.state_mut().stage = Stage::World;
+    wait_world(&mut h);
+    h.state_mut().view.camera = kai_render::Camera { target: glam::Vec3::new(6.0, 1.0, 0.0), distance: 12.0, ..Default::default() };
+    h.state_mut().studio.time = 2.0;
+    settle(&mut h);
+    click(&mut h, "移動");
+    let c = h.state().view.rect.center();
+    let camera = h.state().view.camera;
+    drag(&mut h, c, vec2(120.0, 0.0));
+    wait_world(&mut h);
+    let moved = at(2.0);
+    assert_eq!(h.state().view.camera, camera, "物を動かしている間、視点は回らない");
+    let way = (moved - glam::Vec3::new(6.0, 1.0, 0.0)).normalize_or_zero();
+    assert!(way.dot(camera.right()) > 0.99, "引いた向き (画面の右) へ動く: {moved}");
+    assert!((moved - glam::Vec3::new(6.0, 1.0, 0.0)).length() > 0.5, "離すと元の位置に戻りました: {moved}");
+    assert_eq!((at(0.0), at(4.0)), (glam::Vec3::new(0.0, 1.0, 0.0), glam::Vec3::new(12.0, 1.0, 0.0)), "ほかの時刻の姿勢は変わらない");
+    // 右の数値欄は、いま見えている姿勢を出し、同じ時刻に書く
+    type_value(&mut h, 0, "9");
+    wait_world(&mut h);
+    let typed = at(2.0);
+    assert!((typed.x - 9.0).abs() < 1e-3 && (typed.z - moved.z).abs() < 1e-3, "{typed} {moved}");
+    assert_eq!(kai.world(&store, &w).unwrap().1.nodes[0].keyframes.len(), 3);
+}

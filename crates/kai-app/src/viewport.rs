@@ -224,7 +224,9 @@ impl App {
         let shift = ui.input(|i| i.modifiers.shift);
         let d = r.drag_delta();
         let cam = &mut self.view.camera;
-        let grabbing = self.view.grab.is_some() || (self.view.mode == Mode::Move && r.drag_started_by(PointerButton::Primary));
+        let grabbing = self.view.grab.is_some()
+            || self.studio.grab.is_some()
+            || (self.view.mode == Mode::Move && r.drag_started_by(PointerButton::Primary));
         if r.dragged_by(PointerButton::Middle)
             || (r.dragged_by(PointerButton::Secondary))
             || (r.dragged_by(PointerButton::Primary) && shift && !grabbing)

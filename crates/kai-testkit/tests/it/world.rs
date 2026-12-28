@@ -463,3 +463,27 @@ fn a_duplicate_keeps_its_offset_while_moving() {
         }
     }
 }
+
+#[test]
+fn a_moving_group_is_not_dissolved_while_it_carries_something() {
+    let b = bench();
+    let car = cube(&b.kai, "車");
+    let w = new_world(&b.kai);
+    let ids =
+        edit(&b.kai, &w, 1, json!([{"op": "place", "asset_id": car["asset_id"]}, {"op": "group", "name": "組"}])).unwrap()["ids"].clone();
+    let keys = json!([{"time": 0, "location": [0, 0, 0]}, {"time": 2, "location": [10, 0, 0]}]);
+    edit(
+        &b.kai,
+        &w,
+        2,
+        json!([{"op": "update", "node_id": ids[0], "parent": ids[1]}, {"op": "update", "node_id": ids[1], "keyframes": keys}]),
+    )
+    .unwrap();
+    let before = look(&b.kai, &w);
+    let e = edit(&b.kai, &w, 3, json!([{"op": "remove", "id": ids[1]}])).unwrap_err();
+    assert_eq!(e.code, "unsupported");
+    assert_eq!(look(&b.kai, &w), before);
+    // 中身ごと外すのは構わない。空になった組も外せる
+    edit(&b.kai, &w, 3, json!([{"op": "remove", "id": ids[0]}, {"op": "remove", "id": ids[1]}])).unwrap();
+    assert!(look(&b.kai, &w)["nodes"].as_array().unwrap().is_empty());
+}

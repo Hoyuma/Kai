@@ -937,6 +937,17 @@ impl Kai {
                 let count = |s: &WorldState| s.nodes.len() + s.roads.len() + s.scatters.len() + s.lights.len() + s.cameras.len();
                 let before = count(s);
                 let parent = s.nodes.iter().find(|n| n.id == id).map(|n| (n.parent.clone(), n.transform));
+                if let Some(n) = s.nodes.iter().find(|n| n.id == id && !n.keyframes.is_empty())
+                    && s.nodes.iter().any(|c| c.parent.as_deref() == Some(&id))
+                {
+                    return Err(KaiError::new(
+                        "unsupported",
+                        format!(
+                            "動いている「{}」を外すと、中の物の動きを保てません。先に動きを消すか、中の物も一緒に外してください",
+                            n.name
+                        ),
+                    ));
+                }
                 s.nodes.retain(|n| n.id != id);
                 if let Some((parent, at)) = parent {
                     for n in s.nodes.iter_mut().filter(|n| n.parent.as_deref() == Some(&id)) {

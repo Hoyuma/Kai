@@ -6,7 +6,7 @@ use crate::viewport::Mode;
 use eframe::egui::{self, Color32, DragValue, PointerButton, RichText};
 use glam::{Mat4, Vec3};
 use kai_core::geom::terrain::{Relief, Road, Surface, Terrain};
-use kai_core::geom::{Bounds, Primitive, Transform, pick, scatter::Rules};
+use kai_core::geom::{Bounds, Keyframe, Primitive, Transform, pick, scatter::Rules};
 use kai_core::model::{Node, Recipe, WorldRef};
 use kai_core::service::{About, JobOptions, visible, world_matrix};
 use kai_core::world::*;
@@ -68,7 +68,7 @@ pub struct Studio {
     pub quality: Quality,
     pub time: f32,
     pub playing: bool,
-    grab: Option<(String, Vec3, Transform)>,
+    pub grab: Option<(String, Vec3, Transform)>,
     moved: Option<(String, Transform)>,
     pub new_name: Option<String>,
     failed: Option<WorldRef>,
@@ -746,7 +746,10 @@ impl App {
             }
         }
         section(ui, "位置 (m)・回転 (度)・拡大");
-        let mut t = self.studio.moved.as_ref().filter(|m| m.0 == id).map_or(n.transform, |m| m.1);
+        let time = self.studio.time;
+        // 動きの途中なら、その時刻に見えている姿勢を出し、同じ時刻に書く
+        let now = pose_at(n.transform, &n.keyframes, time);
+        let mut t = self.studio.moved.as_ref().filter(|m| m.0 == id).map_or(now, |m| m.1);
         let mut e = t.euler_deg();
         let a = xyz(ui, "位置", &mut t.translation, 0.02, "");
         let b = xyz(ui, "回転", &mut e, 0.5, "");
@@ -757,8 +760,8 @@ impl App {
         if a.0 || b.0 || c.0 {
             self.studio.moved = Some((id.into(), t));
         }
-        if (a.1 || b.1 || c.1) && t != n.transform {
-            self.world_ops("位置・回転・拡大を変更", vec![place_op(id, t, None)]);
+        if (a.1 || b.1 || c.1) && t != now {
+            self.world_ops("位置・回転・拡大を変更", vec![pose_op(&n, t, time)]);
         }
         if let Some(l) = &self.studio.loaded
             && n.parent.is_none()
@@ -774,9 +777,14 @@ impl App {
                 .color(MUTED)
                 .size(12.0),
             );
+            let still = !in_motion(&n.keyframes, time);
             ui.horizontal(|ui| {
                 for (text, how) in [("地面に載せる", Snap::Ground), ("傾きにも合わせる", Snap::Align)] {
-                    if ui.button(text).clicked() {
+                    if ui
+                        .add_enabled(still, egui::Button::new(text))
+                        .on_disabled_hover_text("動きの途中では使えません。0 秒に戻してください")
+                        .clicked()
+                    {
                         let mut at = t;
                         at.translation[1] = 0.0;
                         self.world_ops("接地", vec![place_op(id, at, Some(how))]);
@@ -1008,11 +1016,16 @@ impl App {
                 .color(MUTED)
                 .size(12.0),
         );
-        let (a, b) = xyz(ui, "位置", &mut c.transform.translation, 0.05, "");
-        let mut e = c.transform.euler_deg();
+        let time = self.studio.time;
+        let mut pose = pose_at(c.transform, &c.keyframes, time);
+        let (a, b) = xyz(ui, "位置", &mut pose.translation, 0.05, "");
+        let mut e = pose.euler_deg();
         let (x, y) = xyz(ui, "向き", &mut e, 0.5, "");
         if x {
-            c.transform.set_euler_deg(e);
+            pose.set_euler_deg(e);
+        }
+        if a || x {
+            set_pose(&mut c.transform, &mut c.keyframes, time, pose);
         }
         t.0 |= a || x;
         t.1 |= b || y;
@@ -1033,8 +1046,11 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             if ui.button("いまの視点に合わせる").clicked() {
                 self.studio.through = None;
-                let v = self.studio_view(&s);
-                self.world_ops("カメラを動かす", vec![camera_op(Some(c.id.clone()), &c.name, v.pose, c.focal_length_mm, c.exposure_ev)]);
+                let (_, rotation, translation) = self.studio_view(&s).pose.to_scale_rotation_translation();
+                let pose = Transform { translation: translation.to_array(), rotation: rotation.to_array(), scale: [1.0; 3] };
+                let mut next = c.clone();
+                set_pose(&mut next.transform, &mut next.keyframes, time, pose);
+                self.world_ops("カメラを動かす", vec![keep_camera(&next)]);
             }
             if ui.add_enabled(!active, egui::Button::new("このカメラを使う")).clicked() {
                 self.world_ops("カメラを切り替え", vec![WorldOp::UseCamera { camera_id: c.id.clone() }]);
@@ -1226,9 +1242,7 @@ impl App {
         {
             self.studio.pick = Pick::Node(id.clone());
             // 動いている物は、いま見えている姿勢から動かし始める
-            let time = (self.studio.time > 0.0).then_some(self.studio.time);
-            let from = time.and_then(|t| kai_core::geom::sample(&n.keyframes, t)).unwrap_or(n.transform);
-            self.studio.grab = Some((id, at, from));
+            self.studio.grab = Some((id, at, pose_at(n.transform, &n.keyframes, self.studio.time)));
         }
         let Some((id, at, before)) = self.studio.grab.clone() else { return };
         if let Some(p) = r.interact_pointer_pos() {
@@ -1251,8 +1265,9 @@ impl App {
             self.studio.grab = None;
             if let Some((_, t)) = self.studio.moved.clone()
                 && t != before
+                && let Some(n) = s.nodes.iter().find(|n| n.id == id)
             {
-                self.world_ops("移動", vec![place_op(&id, t, None)]);
+                self.world_ops("移動", vec![pose_op(n, t, self.studio.time)]);
             }
         }
     }
@@ -1280,7 +1295,7 @@ impl App {
                 let mut keys: Vec<KeyArg> = n.keyframes.iter().map(key_of).collect();
                 ui.horizontal_wrapped(|ui| {
                     if ui.button(format!("{time:.2} 秒に、いまの姿勢を記録")).clicked() {
-                        keys.push(key_of(&kai_core::geom::Keyframe { time, transform: n.transform }));
+                        keys.push(key_of(&Keyframe { time, transform: pose_at(n.transform, &n.keyframes, time) }));
                         self.world_ops("動きを記録", vec![update(&id, |u| u.keyframes = Some(keys.clone()))]);
                     }
                     let mut cut = None;
@@ -1429,6 +1444,38 @@ fn update(id: &str, f: impl FnOnce(&mut Patch)) -> WorldOp {
     }
 }
 
+/// 動きの付いた物の、0 秒より後を見ているか。0 秒は動きを付ける前の姿勢を見せる。
+fn in_motion(keys: &[Keyframe], time: f32) -> bool {
+    time > 0.0 && !keys.is_empty()
+}
+
+/// その時刻に見えている姿勢。
+fn pose_at(base: Transform, keys: &[Keyframe], time: f32) -> Transform {
+    in_motion(keys, time).then(|| kai_core::geom::sample(keys, time)).flatten().unwrap_or(base)
+}
+
+/// 見えている姿勢を直す。動きの途中なら、その時刻のキーに書く。
+fn set_pose(base: &mut Transform, keys: &mut Vec<Keyframe>, time: f32, t: Transform) {
+    if !in_motion(keys, time) {
+        *base = t;
+        return;
+    }
+    let i = keys.partition_point(|k| k.time < time - 1.0e-4);
+    match keys.get_mut(i).filter(|k| (k.time - time).abs() <= 1.0e-4) {
+        Some(k) => k.transform = t,
+        None => keys.insert(i, Keyframe { time, transform: t }),
+    }
+}
+
+fn pose_op(n: &Node, t: Transform, time: f32) -> WorldOp {
+    if !in_motion(&n.keyframes, time) {
+        return place_op(&n.id, t, None);
+    }
+    let (mut base, mut keys) = (n.transform, n.keyframes.clone());
+    set_pose(&mut base, &mut keys, time, t);
+    update(&n.id, |u| u.keyframes = Some(keys.iter().map(key_of).collect()))
+}
+
 fn place_op(id: &str, t: Transform, snap: Option<Snap>) -> WorldOp {
     WorldOp::Update {
         node_id: id.into(),
@@ -1446,7 +1493,7 @@ fn place_op(id: &str, t: Transform, snap: Option<Snap>) -> WorldOp {
     }
 }
 
-fn key_of(k: &kai_core::geom::Keyframe) -> KeyArg {
+fn key_of(k: &Keyframe) -> KeyArg {
     KeyArg { time: k.time, location: k.transform.translation, rotation_deg: Some(k.transform.euler_deg()), scale: Some(k.transform.scale) }
 }
 
@@ -1547,6 +1594,24 @@ fn orbit_from(v: &View, distance: f32) -> Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editing_a_pose_changes_only_the_moment_on_screen() {
+        let at = |x: f32| Transform { translation: [x, 0.0, 0.0], ..Default::default() };
+        let start = vec![Keyframe { time: 0.0, transform: at(0.0) }, Keyframe { time: 4.0, transform: at(8.0) }];
+        let edit = |keys: &[Keyframe], time, x| {
+            let (mut base, mut keys) = (at(-1.0), keys.to_vec());
+            set_pose(&mut base, &mut keys, time, at(x));
+            (base.translation[0], keys.iter().map(|k| (k.time, k.transform.translation[0])).collect::<Vec<_>>())
+        };
+        assert_eq!(edit(&[], 2.0, 5.0), (5.0, vec![]), "動きが無ければ、どの時刻でも元の姿勢");
+        assert_eq!(edit(&start, 0.0, 5.0), (5.0, vec![(0.0, 0.0), (4.0, 8.0)]));
+        assert_eq!(edit(&start, 2.0, 5.0), (-1.0, vec![(0.0, 0.0), (2.0, 5.0), (4.0, 8.0)]));
+        assert_eq!(edit(&start, 4.0, 5.0), (-1.0, vec![(0.0, 0.0), (4.0, 5.0)]), "同じ時刻は置き換える");
+        assert_eq!(edit(&start, 9.0, 5.0), (-1.0, vec![(0.0, 0.0), (4.0, 8.0), (9.0, 5.0)]));
+        assert_eq!(pose_at(at(-1.0), &start, 2.0).translation[0], 4.0);
+        assert_eq!(pose_at(at(-1.0), &start, 0.0).translation[0], -1.0);
+    }
 
     #[test]
     fn the_still_and_the_comparison_show_the_same_moment() {
