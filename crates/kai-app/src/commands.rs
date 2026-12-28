@@ -358,12 +358,7 @@ impl App {
     pub fn palette_window(&mut self, ctx: &egui::Context) {
         let Some(mut p) = self.palette.take() else { return };
         let (up, down, enter, esc) = ctx.input_mut(|i| {
-            (
-                i.consume_key(N, Key::ArrowUp),
-                i.consume_key(N, Key::ArrowDown),
-                i.consume_key(N, Key::Enter),
-                i.consume_key(N, Key::Escape),
-            )
+            (i.consume_key(N, Key::ArrowUp), i.consume_key(N, Key::ArrowDown), i.consume_key(N, Key::Enter), i.consume_key(N, Key::Escape))
         });
         let mut go = None;
         let shown = egui::Window::new("操作を探す")

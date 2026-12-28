@@ -361,8 +361,8 @@ impl Kai {
             if !e.path().join("project.json").is_file() {
                 continue;
             }
-            out.push(match self.open_project(&name).and_then(|s| s.load()) {
-                Ok(s) => json!({"project": name, "id": s.project.id, "generation": s.project.generation, "nodes": s.state.nodes.len(), "worlds": s.project.worlds.len(), "updated_at": s.state.created_at}),
+            out.push(match self.open_project(&name).and_then(|s| Ok((s.load()?, s))) {
+                Ok((snap, store)) => crate::library::summary(&name, &store, &snap),
                 Err(e) => json!({"project": name, "error": e}),
             });
         }
@@ -1053,8 +1053,7 @@ impl Kai {
     /// スマホの返事を受け取る。版と形状の指紋が合うものだけを、作品とは別に残す。
     pub fn import_review(&self, store: &Store, text: &str) -> Result<Review> {
         let reply = review::parse(text)?;
-        let rev =
-            store.revision(&reply.revision_id).map_err(|_| KaiError::not_found("この返事の対象の版が、この作品にありません"))?;
+        let rev = store.revision(&reply.revision_id).map_err(|_| KaiError::not_found("この返事の対象の版が、この作品にありません"))?;
         if review::fingerprint(&store.load_model(&rev)?) != reply.fingerprint {
             return Err(KaiError::conflict("返事の対象の形が、この版の形と一致しません"));
         }

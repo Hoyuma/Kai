@@ -77,6 +77,10 @@ pub struct Studio {
 }
 
 impl Studio {
+    pub fn new(quality: Quality) -> Self {
+        Self { quality, ..Default::default() }
+    }
+
     /// いま画面に見せているもの。途中の値・再生時刻・掴んで動かしている分を含む。描く・選ぶ・枠を出す所のすべてで使う。
     fn shown(&self) -> Option<Frame> {
         let (l, s) = (self.loaded.as_ref()?, self.state()?);
@@ -509,7 +513,8 @@ impl App {
         }
         ui.horizontal_wrapped(|ui| {
             let world_id = self.studio.id.clone().unwrap_or_default();
-            if ui.button("静止画を撮る").on_hover_text("界のレンダラーで 1920 × 1080 を、作品の derived フォルダに保存する").clicked() {
+            if ui.button("静止画を撮る").on_hover_text("界のレンダラーで 1920 × 1080 を、作品の derived フォルダに保存する").clicked()
+            {
                 self.take_still(&ui.ctx().clone());
             }
             if ui.button("Cycles で描いて比べる").on_hover_text("同じ空・太陽・カメラ・露出で Blender にも描かせ、差を数値にする").clicked()
@@ -884,7 +889,10 @@ impl App {
     }
 
     fn remove_button(&mut self, ui: &mut egui::Ui, id: &str) {
-        if ui.button(RichText::new("世界から外す").color(BAD)).on_hover_text("モデルと版は残ります。「元に戻す」で戻せます (Delete)").clicked()
+        if ui
+            .button(RichText::new("世界から外す").color(BAD))
+            .on_hover_text("モデルと版は残ります。「元に戻す」で戻せます (Delete)")
+            .clicked()
             && self.picked().as_deref() == Some(id)
         {
             self.run(&ui.ctx().clone(), crate::commands::Cmd::Remove);

@@ -151,7 +151,7 @@ impl App {
             tab: crate::panels::Tab::Jobs,
             memory: (Instant::now(), None),
             stage: crate::world::Stage::Modeling,
-            studio: crate::world::Studio { quality: prefs.quality, ..Default::default() },
+            studio: crate::world::Studio::new(prefs.quality),
             names: HashMap::new(),
             prefs,
         };
@@ -196,7 +196,7 @@ impl App {
                 }
                 self.view.reset();
                 // 裏で動いている仕事の結果は、前の作品のものなので受け取らない
-                self.studio = crate::world::Studio { quality: self.prefs.quality, ..Default::default() };
+                self.studio = crate::world::Studio::new(self.prefs.quality);
                 self.names.clear();
                 self.home = false;
                 self.page = None;
@@ -399,7 +399,7 @@ impl App {
 impl App {
     /// 窓に落としたファイルを取り込む。
     fn dropped(&mut self, ctx: &egui::Context) {
-        let files: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        let files: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         for p in files {
             let kind = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
             if ["glb", "blend"].contains(&kind.as_str()) {

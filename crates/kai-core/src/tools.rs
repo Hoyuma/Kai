@@ -157,15 +157,24 @@ fn modeling() -> Vec<Tool> {
             "project_create",
             false,
             "界の作品を新しく作る",
-            obj(&["project"], json!({"project": s("80 文字以内の名前")})),
+            obj(
+                &["project"],
+                json!({"project": s("80 文字以内の名前"), "sample": {"type": "boolean", "description": "true なら、山小屋と雪の峠の見本を入れて始める"}}),
+            ),
             |k, v| {
-                let a: ProjectArg = args(v)?;
-                Ok(k.inspect_scene(&k.create_project(&a.project)?)?.into())
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct A {
+                    project: String,
+                    #[serde(default)]
+                    sample: bool,
+                }
+                let a: A = args(v)?;
+                let store = if a.sample { k.create_sample(&a.project)? } else { k.create_project(&a.project)? };
+                Ok(k.inspect_scene(&store)?.into())
             },
         ),
-        t("project_list", true, "作品の一覧", obj(&[], json!({})), |k, _| {
-            Ok(json!({"projects": k.list_projects()?}).into())
-        }),
+        t("project_list", true, "作品の一覧", obj(&[], json!({})), |k, _| Ok(json!({"projects": k.list_projects()?}).into())),
         t(
             "scene_inspect",
             true,

@@ -1,5 +1,6 @@
 mod aero;
 mod jobs;
+mod library;
 mod loft;
 mod relay;
 mod relocate;

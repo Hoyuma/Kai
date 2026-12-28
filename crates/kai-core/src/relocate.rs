@@ -149,8 +149,7 @@ impl Kai {
 
     pub fn show_workspace(&self) -> Result<()> {
         self.ready_workspace()?;
-        let windows = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from("C:\\Windows"), PathBuf::from);
-        process::open_gui(&windows.join("explorer.exe"), &[self.workspace.to_string_lossy().into_owned()], &self.workspace)
+        process::explore(&self.workspace)
     }
 
     /// 既定の置き場を使っていて、前の置き場に作品が残っていれば、その場所。

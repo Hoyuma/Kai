@@ -53,7 +53,9 @@ impl App {
                 }
             }
             ui.add_space(12.0);
-            if ui.button("設定を閉じる").on_hover_text("Esc").clicked() || (self.palette.is_none() && ui.input(|i| i.key_pressed(egui::Key::Escape))) {
+            if ui.button("設定を閉じる").on_hover_text("Esc").clicked()
+                || (self.palette.is_none() && ui.input(|i| i.key_pressed(egui::Key::Escape)))
+            {
                 next = None;
             }
         });
@@ -98,7 +100,9 @@ impl App {
         ui.label(&self.view.gpu);
         section(ui, "世界の描画の品質");
         ui.horizontal(|ui| self.quality_ui(ui));
-        ui.label(RichText::new("影の細かさと、物の隙間の暗がり (AO) が変わります。撮る静止画は、いつも高品質です。").color(MUTED).size(12.0));
+        ui.label(
+            RichText::new("影の細かさと、物の隙間の暗がり (AO) が変わります。撮る静止画は、いつも高品質です。").color(MUTED).size(12.0),
+        );
         section(ui, "造形の表示");
         if ui.checkbox(&mut self.view.grid, "グリッドを出す").changed() {
             self.prefs.grid = self.view.grid;
@@ -172,7 +176,8 @@ impl App {
             for (i, p) in self.prefs.recent.iter().enumerate() {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(short(p));
-                    if ui.small_button("一覧から外す").on_hover_text("ホームに出なくなるだけで、作品は消えません").clicked() {
+                    if ui.small_button("一覧から外す").on_hover_text("ホームに出なくなるだけで、作品は消えません").clicked()
+                    {
                         forget = Some(i);
                     }
                 });
@@ -209,7 +214,8 @@ impl App {
             }
         });
         ui.add_space(8.0);
-        if ui.button("診断をコピー").on_hover_text("不具合を伝えるとき用。作品の名前や中身は入りません").clicked() {
+        if ui.button("診断をコピー").on_hover_text("不具合を伝えるとき用。作品の名前や中身は入りません").clicked()
+        {
             ui.ctx().copy_text(rows.iter().map(|(k, v)| format!("{k}: {v}\n")).collect());
             self.say("診断をコピーしました", GOOD);
         }

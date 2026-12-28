@@ -38,7 +38,7 @@ impl App {
                     None => kai.open_project(w["project"].as_str().unwrap_or("")),
                 };
                 // 表紙が描けなくても、作品は開ける
-                let png = store.and_then(|s| kai.cover(&s)).ok().flatten();
+                let png = store.and_then(|s| kai.work_cover(&s)).ok().flatten();
                 let picture = png.and_then(|b| eframe::icon_data::from_png_bytes(&b).ok());
                 if tx.send(Msg::Cover(w["id"].as_str().unwrap_or("").into(), picture)).is_err() {
                     break;
@@ -80,7 +80,8 @@ impl App {
                 let mut go = None;
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().button_padding = vec2(16.0, 10.0);
-                    let main = egui::Button::new(RichText::new("新しい作品").size(15.0).color(Color32::WHITE)).fill(Color32::from_rgb(38, 104, 122));
+                    let main = egui::Button::new(RichText::new("新しい作品").size(15.0).color(Color32::WHITE))
+                        .fill(Color32::from_rgb(38, 104, 122));
                     if ui.add(main).on_hover_text("空の作品を作る (Ctrl+N)").clicked() {
                         go = Some(Cmd::New);
                     }
@@ -172,7 +173,13 @@ impl App {
             }
             cover => {
                 p.rect_filled(top, round, Color32::from_rgb(29, 32, 36));
-                let text = if trouble.is_some() { "開けません" } else if cover.is_some() { "表紙はまだありません" } else { "" };
+                let text = if trouble.is_some() {
+                    "開けません"
+                } else if cover.is_some() {
+                    "表紙はまだありません"
+                } else {
+                    ""
+                };
                 p.text(top.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(13.0), MUTED);
             }
         }

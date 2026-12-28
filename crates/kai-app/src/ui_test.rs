@@ -2,7 +2,7 @@
 use crate::app::App;
 use eframe::egui::{Key, Modifiers, Pos2, accesskit::Role, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use kai_core::Kai;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -31,8 +31,7 @@ fn open_with(kai: Kai, ws: &Path) -> Ui {
 
 fn start(kai: Kai, path: Option<std::path::PathBuf>) -> Ui {
     let setup = eframe::egui_wgpu::WgpuSetup::Existing(GPU.clone());
-    let mut h =
-        Harness::builder().with_size([1400.0, 1000.0]).wgpu_setup(setup).build_eframe(move |cc| App::new(cc, kai, path).unwrap());
+    let mut h = Harness::builder().with_size([1400.0, 1000.0]).wgpu_setup(setup).build_eframe(move |cc| App::new(cc, kai, path).unwrap());
     settle(&mut h);
     h
 }
@@ -848,7 +847,8 @@ fn e2e_ui_first_time_from_the_sample_to_reopening() {
     settle(&mut h);
     assert_eq!(store.load().unwrap().state.nodes.len(), 10);
     click(&mut h, "設定");
-    for page in ["描画と GPU", "エンジン", "AI 接続", "保存先", "スマホと端末", "ショートカット", "診断", "一般"] {
+    for page in ["描画と GPU", "エンジン", "AI 接続", "保存先", "スマホと端末", "ショートカット", "診断", "一般"]
+    {
         click(&mut h, page);
     }
     h.key_press_modifiers(Modifiers::COMMAND, Key::K);
@@ -896,9 +896,10 @@ fn e2e_ui_reaches_every_button_in_the_smallest_window() {
     let small = vec2(900.0, 600.0);
     h.set_size(small);
     settle(&mut h);
-    let mut check = |h: &mut Ui, what: &str| {
+    let check = |h: &mut Ui, what: &str| {
         settle(h);
-        let labels: Vec<_> = h.query_all_by_role(Role::Button).map(|n| (n.accesskit_node().label().unwrap_or_default(), n.rect())).collect();
+        let labels: Vec<_> =
+            h.query_all_by_role(Role::Button).map(|n| (n.accesskit_node().label().unwrap_or_default(), n.rect())).collect();
         assert!(labels.len() > 8, "{what}");
         for (name, r) in labels {
             assert!(r.left() >= -1.0 && r.right() <= small.x + 1.0, "{what}: 「{name}」が横にはみ出しています {r:?}");
@@ -948,8 +949,12 @@ fn e2e_ui_home_shows_covers_and_failures_say_what_to_do() {
     kai.create_sample("見本 雪の峠").unwrap();
     let store = kai.create_project("画面").unwrap();
     let add = |v: serde_json::Value| kai_core::tools::call(&kai, "mesh_create_primitive", v).unwrap();
-    add(serde_json::json!({"project": "画面", "name": "球", "primitive": {"shape": "sphere", "radius": 0.5}, "location": [0, 0.5, 0], "material": {"base_color": [0.55, 0.05, 0.04, 1], "roughness": 0.25}}));
-    add(serde_json::json!({"project": "画面", "name": "台", "primitive": {"shape": "cylinder", "radius": 0.8, "height": 0.2}, "location": [0, -0.1, 0]}));
+    add(
+        serde_json::json!({"project": "画面", "name": "球", "primitive": {"shape": "sphere", "radius": 0.5}, "location": [0, 0.5, 0], "material": {"base_color": [0.55, 0.05, 0.04, 1], "roughness": 0.25}}),
+    );
+    add(
+        serde_json::json!({"project": "画面", "name": "台", "primitive": {"shape": "cylinder", "radius": 0.8, "height": 0.2}, "location": [0, -0.1, 0]}),
+    );
     kai.create_project("空の作品").unwrap();
     std::fs::create_dir(d.path().join("壊れた作品")).unwrap();
     std::fs::write(d.path().join("壊れた作品").join("project.json"), "{").unwrap();

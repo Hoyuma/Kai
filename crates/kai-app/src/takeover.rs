@@ -98,7 +98,10 @@ impl App {
 
     /// 界の版・保存先と、AI アプリに貼る設定。ファイルは書き換えない。
     pub fn connect_info(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Claude や Codex から、この界の作品を作る・直す・測ることができます。使う AI の設定を写して貼ってください。").color(MUTED));
+        ui.label(
+            RichText::new("Claude や Codex から、この界の作品を作る・直す・測ることができます。使う AI の設定を写して貼ってください。")
+                .color(MUTED),
+        );
         ui.add_space(8.0);
         match self.takeover.cli.clone() {
             Some(exe) => {
