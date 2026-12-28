@@ -14,7 +14,7 @@
 | 担当 | 主に触る所 | ADR | 契約 | 不変条件 |
 |---|---|---|---|---|
 | A Desktop | `crates/kai-app` | 0020 | §15 | INV-017 |
-| B スマホ | `cloud/`、`crates/kai-core/assets/review*`、`relay.rs`・`review.rs` | 0021 | §16 | INV-018 |
+| B スマホ | `cloud/`、`crates/kai-core/assets/review*`、`relay.rs`・`review.rs` | 0021 | §16・§19 | INV-018・INV-021 |
 | C エンジン・研究 | `kai-geom`・`kai-render`・`kai-flow`・`kai-core/src/world.rs` | 0022〜0029 | §17〜§24 | INV-019〜 |
 | D 開発の速さ | `crates/xtask`、`.github` | 0030 | なし | なし |
 
