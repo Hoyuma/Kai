@@ -137,8 +137,13 @@ function paint(){
   if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
   // 長い辺の画角を決める。縦でも横でも、見える広さが変わりすぎない
   const k=Math.tan(fov*RAD/2)/Math.max(w,h);
-  g.viewport(0,0,w,h);g.uniform2f(G.t,w*k,h*k);g.uniformMatrix3fv(G.m,false,matrix(now()));g.drawArrays(g.TRIANGLES,0,3)}
-const draw=()=>{frame||=requestAnimationFrame(paint)};
+  g.viewport(0,0,w,h);g.uniform2f(G.t,w*k,h*k);g.uniformMatrix3fv(G.m,false,matrix(now()));g.drawArrays(g.TRIANGLES,0,3);
+  // 回転後の描画バッファの再確保や、拡大後の再描画だけが失敗することもある。
+  check(g);
+}
+const draw=()=>{frame||=requestAnimationFrame(()=>{
+  try{paint()}catch(e){degrade(e)}
+})};
 const look=(dx,dy)=>{if(tilt)turn+=dx;else{yaw=(yaw+dx)%360;pitch=Math.max(-89,Math.min(89,pitch+dy))}draw()};
 const zoom=v=>{fov=Math.max(25,Math.min(105,v));draw()};
 const per=()=>fov/Math.max(view.clientWidth,view.clientHeight);
@@ -161,6 +166,12 @@ function stand(n){
   yaw=0;pitch=p.pitch;fov=80;if(tilt)turn=-heading(tilt);
   refresh();
 }
+function degrade(e){
+  if(!G||G.g.isContextLost())return lost();
+  const why=e.message==="size"?"端末の画像サイズ上限を超えました":"全周の画像を描けませんでした";
+  if(mode.value==="512")return plain(why);
+  mode.value="512";refresh(why+"。軽量に切り替えました");
+}
 function refresh(note=""){
   const id=++serial;
   ready=false;cancelAnimationFrame(go);release();
@@ -173,23 +184,16 @@ function refresh(note=""){
   say("見回す用意をしています…",true);
   queue=queue.then(async()=>{
     if(id!==serial)return;
-    while(true){
-      try{
-        await load(id,D.places[place].faces,Number(mode.value));
-        if(id!==serial)return;
-        ready=true;paint();check(G.g);
-        document.body.className="";cv.classList.add("on");
-        $("home").hidden=false;$("tilt").hidden=!T||!matchMedia("(pointer:coarse)").matches;
-        const hint=tilt?"端末を動かすと、見回せます":"指で見回す・2 本の指で拡大・軽く触ると文字を隠す";
-        say(note||hint);return;
-      }catch(e){
-        if(id!==serial)return;
-        ready=false;release();
-        const why=e.message==="size"?"端末の画像サイズ上限を超えました":"全周の画像を開けませんでした";
-        if(G.g.isContextLost())return lost();
-        if(mode.value==="512")return plain(why);
-        mode.value="512";note=why+"。軽量に切り替えました";
-      }
+    try{
+      await load(id,D.places[place].faces,Number(mode.value));
+      if(id!==serial)return;
+      ready=true;paint();
+      document.body.className="";cv.classList.add("on");
+      $("home").hidden=false;$("tilt").hidden=!T||!matchMedia("(pointer:coarse)").matches;
+      const hint=tilt?"端末を動かすと、見回せます":"指で見回す・2 本の指で拡大・軽く触ると文字を隠す";
+      say(note||hint);
+    }catch(e){
+      if(id===serial)degrade(e);
     }
   });
 }

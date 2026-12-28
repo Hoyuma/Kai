@@ -39,6 +39,18 @@ async function test({chromium}){
       };
       const proto=WebGL2RenderingContext.prototype;
       const {texImage2D,createTexture,deleteTexture,getParameter}=proto;
+      const {drawArrays,getError}=proto;
+      proto.drawArrays=function(...args){
+        if(window.failDraw){
+          window.failDraw=false;window.errorPending=true;
+          return;
+        }
+        drawArrays.apply(this,args);
+      };
+      proto.getError=function(){
+        if(window.errorPending){window.errorPending=false;return this.OUT_OF_MEMORY}
+        return getError.call(this);
+      };
       proto.getParameter=function(p){
         if(window.limit&&p===this.MAX_CUBE_MAP_TEXTURE_SIZE)return window.limit;
         return getParameter.call(this,p);
@@ -125,6 +137,19 @@ async function test({chromium}){
     assert.equal(await page.evaluate(()=>textures.size),0);
     assert.ok(await page.locator("#flat").isVisible());
     await page.evaluate(()=>window.maxSide=1536);
+    await choose("1024");
+    // 初回の描画後に、コンテキストを失わず画面の再確保と拡大で順にエラー。
+    await page.evaluate(()=>window.failDraw=true);
+    await page.setViewportSize({width:402,height:874});
+    await page.waitForFunction(()=>ready&&mode.value==="512",null,{timeout:3000});
+    await size(512);
+    await page.evaluate(()=>window.failDraw=true);
+    await page.locator("#view").press("+");
+    await page.waitForSelector("body.plain");
+    assert.equal(await page.evaluate(()=>textures.size),0);
+    assert.equal(await page.evaluate(()=>G.g.isContextLost()),false);
+    assert.match(await page.locator("#ask").getAttribute("href"),/\/2$/);
+    assert.match(await page.locator("#say").textContent(),/静止画/);
     await choose("1024");
     await page.evaluate(()=>{window.loss=G.g.getExtension("WEBGL_lose_context");loss.loseContext()});
     await page.waitForSelector("body.plain");
