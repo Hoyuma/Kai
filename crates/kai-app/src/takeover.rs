@@ -126,10 +126,9 @@ fn describe(c: &Carried) -> (String, egui::Color32) {
     let size = format!("{} ファイル、{:.1} MB", c.files, c.bytes as f64 / 1e6);
     let n = &c.project;
     match (c.outcome, &c.contents) {
-        (Outcome::Copied, Some(k)) => (
-            format!("{n}: 引き継ぎました。全ファイル一致 ({size})。版 {}、リビジョン {}、世界 {}", k.scenes, k.revisions, k.worlds),
-            GOOD,
-        ),
+        (Outcome::Copied, Some(k)) => {
+            (format!("{n}: 引き継ぎました。全ファイル一致 ({size})。版 {}、リビジョン {}、世界 {}", k.scenes, k.revisions, k.worlds), GOOD)
+        }
         (Outcome::Unchanged, _) => (format!("{n}: 引き継ぎ済み。元はそのときのままです ({size})"), GOOD),
         (Outcome::Changed, _) => (format!("{n}: 引き継いだ後に、元が {} か所変わっています", c.changes.len()), WARN),
         (Outcome::Failed, _) => (format!("{n}: {}", c.error.as_ref().map_or("引き継げませんでした", |e| e.message.as_str())), BAD),

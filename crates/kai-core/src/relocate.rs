@@ -115,7 +115,9 @@ impl Kai {
             return None;
         }
         match self.workspace.canonicalize() {
-            Err(_) => missing("作品の置き場がまだありません。界のインストーラーを実行してください。場所を変えて使うなら --workspace か KAI_WORKSPACE で指定します"),
+            Err(_) => missing(
+                "作品の置き場がまだありません。界のインストーラーを実行してください。場所を変えて使うなら --workspace か KAI_WORKSPACE で指定します",
+            ),
             Ok(p) if is_private_copy(&p) => {
                 missing("作品の置き場が、AI アプリの中だけに見える写しになっています。AI アプリの外で界のインストーラーを実行してください")
             }

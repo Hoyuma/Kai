@@ -75,7 +75,7 @@
 
 ## 確かめていないこと
 
-- **インストーラーと作品の引き継ぎ ([ADR 0018](adr/0018-installer-and-workspace.md)、版 0.2.0)。** コードと試験は書いたが、通したのは `cargo xtask fast` だけで、**コンパイルも試験の実行もまだ**。インストーラーは作っておらず、Inno Setup も入れていない。次は `full` → Inno Setup → `cargo xtask installer` → 空の置き場で新規・上書き・起動中・古い版の拒否・アンインストール → 引き継ぎ
+- **インストーラーと作品の引き継ぎ ([ADR 0018](adr/0018-installer-and-workspace.md)、版 0.2.0)。** コードと試験は書いたが、通したのは `cargo xtask fast` と型検査 (`cargo check --all-targets`) だけで、**試験の実行はまだ**。インストーラーは作っておらず、Inno Setup も入れていない。次は `full` → Inno Setup → `cargo xtask installer` → 空の置き場で新規・上書き・起動中・古い版の拒否・アンインストール → 引き継ぎ
 - 世界: 窓に出したときの滑らかさ、人の手での操作、実物の HDRI と高さマップ、テクスチャ付きの大きな GLB
 - 世界: 空の色が実際の空に合うか (Blender の空とだけ比べた)。雪の反射率は見た目で決めた値
 - 世界: Claude Code・Codex のモデルが、自分で世界を組めるか (ツールは CLI とテストから呼んだ)

@@ -30,7 +30,9 @@ fn output(root: &Path) -> PathBuf {
 pub fn ready(root: &Path) -> Result<String, String> {
     let changes = run(Command::new("git").args(["status", "--porcelain"]).current_dir(root))?;
     if !changes.trim().is_empty() {
-        return Err(format!("コミットしていない変更があります。どの中身から作ったか分からなくなるので、先にコミットしてください\n{changes}"));
+        return Err(format!(
+            "コミットしていない変更があります。どの中身から作ったか分からなくなるので、先にコミットしてください\n{changes}"
+        ));
     }
     let out = output(root);
     if out.exists() {

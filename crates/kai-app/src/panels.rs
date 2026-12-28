@@ -840,7 +840,8 @@ impl App {
         self.connect_info(ui);
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(format!("AI が見られるのは、この保存先のプロジェクトだけです: {}", self.kai.workspace.display())).color(MUTED),
+                RichText::new(format!("AI が見られるのは、この保存先のプロジェクトだけです: {}", self.kai.workspace.display()))
+                    .color(MUTED),
             );
             if ui.button("保存先を開く").clicked()
                 && let Err(e) = self.kai.show_workspace()
