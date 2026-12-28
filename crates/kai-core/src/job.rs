@@ -60,7 +60,8 @@ pub struct Job {
 }
 
 fn request_job_id(engine: &str, kind: &str, request_id: &str) -> String {
-    let engine = if engine == "blender" { String::new() } else { format!("{engine}:") };
+    // 界が自分で済ませる書き出しと、Blender で撮る書き出しは、同じ依頼の内容違いとして見分ける
+    let engine = if ["blender", "kai"].contains(&engine) { String::new() } else { format!("{engine}:") };
     format!("job_{}", &sha256(format!("{engine}{kind}:{request_id}").as_bytes())[..32])
 }
 

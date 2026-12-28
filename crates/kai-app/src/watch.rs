@@ -15,6 +15,7 @@ pub enum News {
     Scene(Box<Snapshot>),
     Revisions(HashMap<String, Vec<Revision>>),
     Jobs(Vec<Job>),
+    Reviews(Vec<kai_core::review::Review>),
     Model(String, Result<Arc<Model>, KaiError>),
     Trouble(KaiError),
 }
@@ -38,7 +39,8 @@ pub fn start(kai: Kai, store: Store, ctx: eframe::egui::Context) -> Watch {
     let stop: Arc<AtomicBool> = Arc::default();
     let (e, s) = (extra.clone(), stop.clone());
     std::thread::spawn(move || {
-        let mut state = Loop { kai, store, tx, generation: None, wanted: vec![], loaded: HashSet::new(), jobs: vec![], trouble: None };
+        let mut state =
+            Loop { kai, store, tx, generation: None, wanted: vec![], loaded: HashSet::new(), jobs: vec![], reviews: vec![], trouble: None };
         while !s.load(Ordering::Relaxed) {
             match state.step(&e, &s) {
                 Ok(true) => ctx.request_repaint(),
@@ -59,6 +61,7 @@ struct Loop {
     wanted: Vec<String>,
     loaded: HashSet<String>,
     jobs: Vec<Job>,
+    reviews: Vec<kai_core::review::Review>,
     trouble: Option<KaiError>,
 }
 
@@ -90,6 +93,13 @@ impl Loop {
         {
             self.jobs = jobs.clone();
             self.send(News::Jobs(jobs))?;
+            changed = true;
+        }
+        if let Ok(r) = self.store.reviews()
+            && r != self.reviews
+        {
+            self.reviews = r.clone();
+            self.send(News::Reviews(r))?;
             changed = true;
         }
         let ids: Vec<String> = self.wanted.iter().cloned().chain(extra.lock().unwrap().iter().cloned()).collect();

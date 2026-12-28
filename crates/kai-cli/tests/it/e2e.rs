@@ -335,3 +335,29 @@ fn e2e_editing_one_object_leaves_objects_sharing_its_mesh_alone() {
     let sized = size(&mut c, json!({"object": "Scaled", "size": [1, 1, 1]}));
     assert!(near(&sized, [1.0, 1.0, 1.0]), "{sized}");
 }
+
+// Integrity: INV-010
+#[test]
+#[ignore = "e2e: 実物の Blender が要る"]
+fn e2e_review_page_has_a_turntable_and_accepts_the_reply() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Client::start(d.path());
+    c.ok("project_create", json!({"project": "e2e"}));
+    let r = c.ok("blender_generate", cup())["result"].clone();
+    let args = json!({"project": "e2e", "revision_ids": [r["revision_id"]], "frames": 3, "width": 320, "height": 400, "samples": 8, "wait_seconds": 50});
+    let j = c.ok("review_export", args);
+    assert_eq!(j["status"], "succeeded", "{j}");
+    let html = std::fs::read_to_string(d.path().join("e2e").join(j["result"]["path"].as_str().unwrap())).unwrap();
+    assert!(
+        !html.contains("http://") && !html.contains("https://") && !html.contains("穴のあいた赤い台と"),
+        "外部の参照か依頼文が入っています"
+    );
+    let data: Value = serde_json::from_str(html.split("id=\"data\">").nth(1).unwrap().split("</script>").next().unwrap()).unwrap();
+    let rev = &data["revisions"][0];
+    let frames: Vec<&str> = rev["frames"].as_array().unwrap().iter().map(|f| f.as_str().unwrap()).collect();
+    assert!(frames.len() == 3 && frames.iter().all(|f| f.starts_with("data:image/webp;base64,UklGR")));
+    assert!(frames[0] != frames[1] && frames[1] != frames[2], "向きが変わっていません");
+    let reply = json!({"format": "kai.review", "version": 1, "revision_id": rev["id"], "fingerprint": rev["fingerprint"], "verdict": "accept", "comments": [], "created_at": "x"});
+    c.ok("review_import", json!({"project": "e2e", "reply": reply.to_string()}));
+    assert_eq!(c.ok("review_list", json!({"project": "e2e"}))["reviews"][0]["reply"]["verdict"], "accept");
+}

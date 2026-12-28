@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const MAX_APPLIED: usize = 512;
-const DIRS: [&str; 7] = ["states", "revisions", "imports", "derived", "exports", "work", "jobs"];
+const DIRS: [&str; 8] = ["states", "revisions", "imports", "derived", "exports", "work", "jobs", "reviews"];
 
 /// 障害注入の口。テストが処理の途中で失敗させるために使う。
 pub type FaultHook = Arc<dyn Fn(&str) -> std::io::Result<()> + Send + Sync>;

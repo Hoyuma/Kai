@@ -3,6 +3,7 @@
 use crate::blender::{self, EditSpec, Install, PartSpec, Report};
 use crate::job::{Job, JobStatus, Owner};
 use crate::model::*;
+use crate::review::{self, Review};
 use crate::solidcraft;
 use crate::store::{Edit, RevisionDraft, Store, build_recipe, lock_file, new_id};
 use crate::{KaiError, Result, paths, process, time};
@@ -47,6 +48,8 @@ pub struct PreviewRequest {
 pub trait PreviewRenderer: Send + Sync {
     /// PNG を返す
     fn render(&self, req: &PreviewRequest) -> Result<Vec<u8>>;
+    /// 描画に使っている WGSL。スマホの画面でも同じものを使う
+    fn shader(&self) -> &'static str;
 }
 
 #[derive(Clone)]
@@ -151,6 +154,38 @@ pub struct RenderParams {
     #[serde(default = "pitch")]
     pub pitch_deg: f32,
 }
+/// スマホのレビュー用 HTML の中身。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewParams {
+    /// 見せる版。1 つか 2 つ
+    pub revision_ids: Vec<String>,
+    /// Cycles で全周を撮る枚数。0 なら撮らず、Blender が無くても書き出せる
+    #[serde(default = "frames")]
+    pub frames: u32,
+    #[serde(default = "phone_w")]
+    pub width: u32,
+    #[serde(default = "phone_h")]
+    pub height: u32,
+    #[serde(default = "samples")]
+    pub samples: u32,
+    #[serde(default = "turn_pitch")]
+    pub pitch_deg: f32,
+}
+fn frames() -> u32 {
+    36
+}
+// iPhone 18 Pro の画面幅 (1206 px)。操作の列を除いた見え方より少し縦長にして、画面に合わせて切れるのを上下の余白だけにする
+fn phone_w() -> u32 {
+    1206
+}
+fn phone_h() -> u32 {
+    1800
+}
+fn turn_pitch() -> f32 {
+    18.0
+}
+
 fn w() -> u32 {
     960
 }
@@ -158,7 +193,7 @@ fn h() -> u32 {
     540
 }
 fn samples() -> u32 {
-    96
+    64
 }
 pub fn yaw() -> f32 {
     35.0
@@ -904,10 +939,105 @@ impl Kai {
         self.start_job(store, &old.engine, &old.kind, old.params, asset, JobOptions { request_id, retry_of: Some(id.into()) })
     }
 
+    /// スマホで見る HTML を書き出す。通信はしない。
+    pub fn export_review(&self, store: &Store, p: ReviewParams, opt: JobOptions) -> Result<Job> {
+        if let Some(job) = store.replay_job("blender", "review", &serde_json::to_value(&p).expect("json"), opt.request_id.as_deref())? {
+            return Ok(job);
+        }
+        if self.renderer.is_none() {
+            return Err(KaiError::new("unsupported", "この起動方法では書き出せません"));
+        }
+        if !(1..=2).contains(&p.revision_ids.len()) || p.revision_ids.first() == p.revision_ids.get(1) {
+            return Err(KaiError::invalid("revision_ids には、違う版を 1 つか 2 つ指定してください"));
+        }
+        let size = 256..=2048;
+        if p.frames > 72
+            || p.frames == 1
+            || !size.contains(&p.width)
+            || !size.contains(&p.height)
+            || !(1..=512).contains(&p.samples)
+            || !(-80.0..=80.0).contains(&p.pitch_deg)
+        {
+            return Err(KaiError::invalid(
+                "枚数は 0 か 2〜72、画像は 256〜2048 px、サンプルは 1〜512、見下ろす角度は ±80 度以内で指定してください",
+            ));
+        }
+        for id in &p.revision_ids {
+            store.revision(id)?;
+        }
+        // 撮影が無ければ Blender は要らない。再送と失敗の扱いを揃えるため、これもジョブとして記録する
+        let engine = if p.frames == 0 { "kai" } else { "blender" };
+        self.start_job(store, engine, "review", serde_json::to_value(&p).expect("json"), None, opt)
+    }
+
+    fn write_review(&self, store: &Store, p: &ReviewParams, frames: Vec<Vec<Vec<u8>>>) -> Result<Value> {
+        let shader = self.renderer.as_ref().ok_or_else(|| KaiError::new("unsupported", "この起動方法では書き出せません"))?.shader();
+        let revs = p.revision_ids.iter().map(|id| store.revision(id)).collect::<Result<Vec<_>>>()?;
+        let models = revs.iter().map(|r| store.load_model(r)).collect::<Result<Vec<_>>>()?;
+        let entries: Vec<_> = revs
+            .iter()
+            .zip(&models)
+            .zip(frames)
+            .map(|((revision, model), frames)| review::Entry { revision, model, frames, yaw_deg: yaw() })
+            .collect();
+        let name = store.load()?.project.name;
+        let page = review::html(&name, &entries, shader)?;
+        let path = self.write_new(store, "exports", &format!("review-{}.html", uuid::Uuid::new_v4().simple()), page.as_bytes())?;
+        Ok(json!({"path": path, "bytes": page.len(), "frames_per_revision": p.frames,
+            "contains": "表示用の形状・材質・寸法・検証結果・版の説明・レンダリング画像。原本と依頼文は含まない",
+            "next": "iPhone では https で開く必要がある。人に頼まれたときだけ、非公開の場所に置いて届ける"}))
+    }
+
+    /// 全周の画像を撮ってから HTML にまとめる。
+    fn run_review(&self, store: &Store, install: &Install, owner: &mut Owner, job: &Job, dir: &Path) -> Result<Value> {
+        let p: ReviewParams = from_params(&job.params)?;
+        let (cancel, stop, n) = (dir.join("cancel"), self.stopping.clone(), p.revision_ids.len());
+        let mut all = Vec::new();
+        for (k, id) in p.revision_ids.iter().enumerate() {
+            let m = store.load_model(&store.revision(id)?)?;
+            let node = ExportNode { name: "model".into(), parent: None, transform: Transform::default(), model: Some(&m) };
+            std::fs::write(dir.join("base.glb"), glb::write(&[node])?)?;
+            let request = json!({"mode": "render", "base": "base.glb", "width": p.width, "height": p.height, "samples": p.samples,
+                "yaw_deg": yaw(), "pitch_deg": p.pitch_deg, "frames": p.frames});
+            let step = |x: Option<f32>| x.map(|x| (k as f32 + x) / n as f32 * 0.95);
+            blender::run_worker(
+                install,
+                dir,
+                &request,
+                RENDER_TIMEOUT,
+                |x, m| owner.progress(step(x), m),
+                || cancel.exists() || stop.load(Ordering::Relaxed),
+            )?;
+            let mut frames = Vec::new();
+            for i in 0..p.frames {
+                let f = dir.join(format!("frame-{i:03}.webp"));
+                frames.push(std::fs::read(&f).map_err(|_| KaiError::new("engine_failed", "レンダリング画像が揃っていません"))?);
+                let _ = std::fs::remove_file(&f);
+            }
+            all.push(frames);
+        }
+        self.write_review(store, &p, all)
+    }
+
+    /// スマホの返事を受け取る。版と形状の指紋が合うものだけを、作品とは別に残す。
+    pub fn import_review(&self, store: &Store, text: &str) -> Result<Review> {
+        let reply = review::parse(text)?;
+        let rev =
+            store.revision(&reply.revision_id).map_err(|_| KaiError::not_found("この返事の対象の版が、このプロジェクトにありません"))?;
+        if review::fingerprint(&store.load_model(&rev)?) != reply.fingerprint {
+            return Err(KaiError::conflict("返事の対象の形が、この版の形と一致しません"));
+        }
+        store.add_review(reply, self.origin)
+    }
+
     fn start_job(&self, store: &Store, engine: &str, kind: &str, params: Value, asset: Option<String>, opt: JobOptions) -> Result<Job> {
         let base_revision = asset.map(|id| Ok::<_, KaiError>(find_asset(&store.load()?.state, &id)?.current.clone())).transpose()?;
         // 記録を作る前に、エンジンが無いことをはっきり返す。界の作品には何も起きない (INV-007)
-        let install = if engine == "solidcraft" { self.solidcraft()? } else { self.blender()? };
+        let install = match engine {
+            "solidcraft" => self.solidcraft()?,
+            "kai" => Install { exe: PathBuf::new(), version: env!("CARGO_PKG_VERSION").into() },
+            _ => self.blender()?,
+        };
         let (job, owner) = store.create_job(Job {
             id: String::new(),
             kind: kind.into(),
@@ -931,6 +1061,15 @@ impl Kai {
             warnings: vec![],
         })?;
         if let Some(mut owner) = owner {
+            if engine == "kai" {
+                // 外部プロセスを使わないので、順番を待たずにその場で終える
+                owner.set(JobStatus::Running)?;
+                let done = from_params::<ReviewParams>(&owner.job.params)
+                    .and_then(|p| self.write_review(store, &p, vec![vec![]; p.revision_ids.len()]));
+                owner.finish(done);
+                drop(owner);
+                return store.job(&job.id);
+            }
             let (kai, store) = (self.clone(), store.clone());
             let t = std::thread::spawn(move || {
                 let r = kai.run_job(&store, &install, &mut owner);
@@ -960,6 +1099,9 @@ impl Kai {
             return self.run_solidcraft(store, install, owner, &job, &dir);
         }
         owner.progress(Some(0.02), "Blender を起動しています");
+        if job.kind == "review" {
+            return self.run_review(store, install, owner, &job, &dir);
+        }
         let (request, timeout) = match job.kind.as_str() {
             "generate" => {
                 let p: GenerateParams = from_params(&job.params)?;

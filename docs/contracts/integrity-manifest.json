@@ -97,6 +97,14 @@
           "file": "crates/kai-app/src/ui_test.rs",
           "test": "e2e_ui_does_not_overwrite_an_edit_that_arrived_while_typing_or_dragging",
           "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/review.rs",
+          "test": "a_reply_is_kept_once_and_never_changes_the_project"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/review.rs",
+          "test": "unsent_comments_are_kept_per_revision"
         }
       ]
     },
@@ -122,12 +130,20 @@
           "test": "the_same_request_id_on_another_engine_is_another_job"
         },
         {
+          "file": "crates/kai-testkit/tests/it/review.rs",
+          "test": "a_reply_is_kept_once_and_never_changes_the_project"
+        },
+        {
           "file": "crates/kai-testkit/tests/it/storage.rs",
           "test": "a_request_lost_with_a_damaged_state_can_be_sent_again"
         },
         {
           "file": "crates/kai-testkit/tests/it/tools.rs",
           "test": "a_resent_request_gets_its_first_answer_even_after_the_target_is_gone"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/review.rs",
+          "test": "resending_an_export_without_pictures_returns_the_same_file"
         }
       ]
     },
@@ -363,6 +379,15 @@
         {
           "file": "crates/xtask/src/guard.rs",
           "test": "the_repository_passes"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/review.rs",
+          "test": "the_review_page_is_self_contained_and_leaves_out_private_data"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/e2e.rs",
+          "test": "e2e_review_page_has_a_turntable_and_accepts_the_reply",
+          "layer": "e2e"
         }
       ]
     },
@@ -389,6 +414,10 @@
         {
           "file": "crates/kai-testkit/tests/it/solid.rs",
           "test": "only_known_commands_are_sent_and_impossible_parts_are_refused"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/review.rs",
+          "test": "the_review_page_is_self_contained_and_leaves_out_private_data"
         }
       ]
     },

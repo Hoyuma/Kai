@@ -3,6 +3,8 @@
 AI と人が一緒に 3D を作り、**なぜ現実的なのかを測って確かめる**ための、Windows のローカルデスクトップアプリ。
 目的と範囲は [仕様](docs/spec/SPEC.md)、いま動くものと残りは [STATUS](docs/STATUS.md)、文書の地図は [docs/README.md](docs/README.md)。
 
+![スマホで回して確かめる](docs/design/screens/phone-3d.jpg) ![レンダリングを回す](docs/design/screens/phone-turn.jpg)
+
 ![試作車の 2 つの版を並べて比べる](docs/design/screens/compare.png)
 
 ## 必要なもの
@@ -41,6 +43,7 @@ cargo build --release
 | 外部エンジンで部品を作る | 左の「部品を作る…」で Blender か SolidCraft を選ぶ |
 | Blender で直す | 「Blender で開く」で複製を直し、保存して「取り込み」 |
 | 外で作ったものを入れる | 「取り込み」(.glb / .blend)、または `kai-cli import <作品> <ファイル>` |
+| スマホで見る | AI に「スマホで見せて」と頼む。または右の「スマホ用に書き出す」。返事は「返事を貼る」 |
 | 動きを付ける | 下の「動き」で時刻を選び、姿勢を記録して再生 |
 
 GLB で読めるもの・読めないものは [契約 §2](docs/contracts/CONTRACTS.md)。テクスチャは 0.1 では表示しない。

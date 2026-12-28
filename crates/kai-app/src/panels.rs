@@ -4,7 +4,7 @@ use kai_core::blender::{Bevel, PartSpec, Shape};
 use kai_core::geom::{CheckStatus, Keyframe, Material, Primitive, Transform, sample};
 use kai_core::job::{Job, JobStatus};
 use kai_core::model::{FileRole, Recipe, Revision};
-use kai_core::service::{About, GenerateParams, JobOptions, NodePatch, RenderParams};
+use kai_core::service::{About, GenerateParams, JobOptions, NodePatch, RenderParams, ReviewParams};
 use serde_json::json;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -39,6 +39,7 @@ pub fn job_name(j: &Job) -> &'static str {
         "generate" => "Blender 生成",
         "render" => "Blender レンダリング",
         "import" => "Blender ファイルの変換",
+        "review" => "スマホ用の書き出し",
         _ => "ジョブ",
     }
 }
@@ -342,6 +343,7 @@ impl App {
             }
             self.material_override(ui, &node, r);
             self.facts(ui, r);
+            self.reviews(ui, r);
         }
         ui.add_space(12.0);
         if ui.button(RichText::new("シーンから外す").color(BAD)).on_hover_text("モデルと履歴は残ります。「元に戻す」で戻せます").clicked()
@@ -537,6 +539,39 @@ impl App {
                 && let Some(v) = self.act("Blender で開く", |k, s, _| k.open_in_blender(s, &r.id)) {
                     self.say(format!("複製 {} を開きました", v["work_copy"].as_str().unwrap_or("")), GOOD);
                 }
+        });
+    }
+
+    fn reviews(&mut self, ui: &mut egui::Ui, r: &Revision) {
+        section(ui, "スマホのレビュー");
+        if let Some(o) = &self.open {
+            for v in o.reviews.iter().filter(|v| v.reply.revision_id == r.id) {
+                use kai_core::review::Verdict;
+                let (t, c) = match v.reply.verdict {
+                    Verdict::Accept => ("採用", GOOD),
+                    Verdict::Revise => ("直す", WARN),
+                    Verdict::Hold => ("保留", MUTED),
+                };
+                ui.label(RichText::new(t).color(c));
+                for (i, m) in v.reply.comments.iter().enumerate() {
+                    ui.add(egui::Label::new(format!("{}. {}", i + 1, m.text)).wrap());
+                }
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .button("スマホ用に書き出す")
+                .on_hover_text("この版 (比較中なら 2 つ) を、全周の画像付きの HTML にする。送信はしない")
+                .clicked()
+            {
+                let other = self.open.as_ref().and_then(|o| o.compare.as_ref()).map(|c| c.1.clone()).filter(|b| *b != r.id);
+                let ids: Vec<String> = std::iter::once(r.id.clone()).chain(other).collect();
+                let p: ReviewParams = serde_json::from_value(json!({"revision_ids": ids})).expect("defaults");
+                self.act("スマホ用に書き出す", |k, s, _| k.export_review(s, p, JobOptions::default()).map(drop));
+            }
+            if ui.button("返事を貼る").clicked() {
+                self.reply = Some(String::new());
+            }
         });
     }
 
@@ -751,6 +786,26 @@ impl App {
     pub fn dialogs(&mut self, ctx: &egui::Context) {
         let window =
             |t: &str| egui::Window::new(t.to_owned()).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, -40.0]);
+        if let Some(mut text) = self.reply.take() {
+            let (mut keep, mut go) = (true, false);
+            window("スマホの返事を貼る").show(ctx, |ui| {
+                ui.label(RichText::new("スマホの「返事をコピー」の文字を、そのまま貼ってください").color(MUTED));
+                egui::ScrollArea::vertical()
+                    .max_height(220.0)
+                    .show(ui, |ui| ui.add(egui::TextEdit::multiline(&mut text).desired_width(420.0).desired_rows(8)));
+                ui.horizontal(|ui| {
+                    go = ui.button("受け取る").clicked();
+                    keep = !ui.button("やめる").clicked();
+                });
+            });
+            if go && let Some(r) = self.act("返事を受け取る", |k, s, _| k.import_review(s, &text)) {
+                self.say(format!("コメント {} 件を受け取りました", r.reply.comments.len()), GOOD);
+                keep = false;
+            }
+            if keep {
+                self.reply = Some(text);
+            }
+        }
         if let Some(mut name) = self.new_name.take() {
             let (mut keep, mut go) = (true, false);
             window("新しいプロジェクト").show(ctx, |ui| {

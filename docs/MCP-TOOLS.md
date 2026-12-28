@@ -904,7 +904,7 @@ Blender を起動して部品を組み合わせたモデルを作り、原本 (.
             "type": "object"
           },
           "object": {
-            "description": "直す部品の名前 (revision_inspect の parts で確認)",
+            "description": "直す部品の名前 (revision_inspect の parts の object)",
             "type": "string"
           },
           "rotation_deg": {
@@ -1713,6 +1713,120 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
     "yaw_deg": {
       "description": "0 で正面 (+Z 側)、90 で +X 側から見る",
       "type": "number"
+    }
+  },
+  "required": [
+    "project"
+  ],
+  "type": "object"
+}
+```
+
+## review_export
+
+スマホ (iPhone) で見るレビュー用の HTML を 1 つ書き出す。指で回せる 3D、Cycles で全周を撮った画像、2 つの版の比較、寸法、コメント欄が入る。界は通信しないので、人に頼まれたら、path のファイルを非公開の場所 (非公開のアーティファクトなど) に置いて https のリンクを渡す。原本と依頼文は入らない
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "frames": {
+      "description": "全周を撮る枚数。0 なら撮らず Blender も使わない。1 は不可。既定 36",
+      "maximum": 72,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "height": {
+      "description": "px。既定 1800",
+      "maximum": 2048,
+      "minimum": 256,
+      "type": "integer"
+    },
+    "pitch_deg": {
+      "maximum": 80,
+      "minimum": -80,
+      "type": "number"
+    },
+    "project": {
+      "description": "プロジェクト名 (project_list で確認)",
+      "type": "string"
+    },
+    "request_id": {
+      "description": "再送しても二重に適用しないための依頼 ID。依頼ごとに新しい値を使い、再送のときだけ同じ値にする",
+      "type": "string"
+    },
+    "revision_ids": {
+      "description": "見せる版。2 つなら切り替えて比べられる",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 2,
+      "minItems": 1,
+      "type": "array"
+    },
+    "samples": {
+      "description": "既定 64",
+      "maximum": 512,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "wait_seconds": {
+      "description": "完了を待つ秒数。過ぎたら途中の状態を返す",
+      "maximum": 50,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "width": {
+      "description": "px。既定 1206",
+      "maximum": 2048,
+      "minimum": 256,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "project",
+    "revision_ids"
+  ],
+  "type": "object"
+}
+```
+
+## review_import
+
+人がスマホの「返事をコピー」で得た文字を受け取り、レビューとして残す。作品は変わらない。判定が revise なら、コメントを読んで新しい版を作る
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "project": {
+      "description": "プロジェクト名 (project_list で確認)",
+      "type": "string"
+    },
+    "reply": {
+      "description": "貼り付けられた文字をそのまま。前後の文が混ざっていてもよい",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "reply"
+  ],
+  "type": "object"
+}
+```
+
+## review_list
+
+受け取ったレビューの一覧。コメントは人の意見で、位置はモデルの座標 (m) (読み取りのみ)
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "project": {
+      "description": "プロジェクト名 (project_list で確認)",
+      "type": "string"
     }
   },
   "required": [

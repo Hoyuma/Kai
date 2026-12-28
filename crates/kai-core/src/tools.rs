@@ -488,6 +488,46 @@ pub fn all() -> Vec<Tool> {
                 Ok(Output { value, png: Some(png) })
             },
         ),
+        t(
+            "review_export",
+            false,
+            "スマホ (iPhone) で見るレビュー用の HTML を 1 つ書き出す。指で回せる 3D、Cycles で全周を撮った画像、2 つの版の比較、寸法、コメント欄が入る。界は通信しないので、人に頼まれたら、path のファイルを非公開の場所 (非公開のアーティファクトなど) に置いて https のリンクを渡す。原本と依頼文は入らない",
+            obj(
+                &["project", "revision_ids"],
+                with(
+                    with(project(), with(request(), wait())),
+                    json!({"revision_ids": {"type": "array", "minItems": 1, "maxItems": 2, "items": {"type": "string"}, "description": "見せる版。2 つなら切り替えて比べられる"},
+                        "frames": int("全周を撮る枚数。0 なら撮らず Blender も使わない。1 は不可。既定 36", 0, 72), "width": int("px。既定 1206", 256, 2048), "height": int("px。既定 1800", 256, 2048),
+                        "samples": int("既定 64", 1, 512), "pitch_deg": {"type": "number", "minimum": -80, "maximum": 80}}),
+                ),
+            ),
+            |k, mut v| {
+                let (wait, request_id) = take_job(&mut v)?;
+                let store = take_project(k, &mut v)?;
+                let j = k.export_review(&store, args(v)?, JobOptions { request_id, retry_of: None })?;
+                Ok(json!(k.wait_job(&store, &j.id, wait)?).into())
+            },
+        ),
+        t(
+            "review_import",
+            false,
+            "人がスマホの「返事をコピー」で得た文字を受け取り、レビューとして残す。作品は変わらない。判定が revise なら、コメントを読んで新しい版を作る",
+            obj(&["project", "reply"], with(project(), json!({"reply": s("貼り付けられた文字をそのまま。前後の文が混ざっていてもよい")}))),
+            |k, v| {
+                let a: ReplyArg = args(v)?;
+                Ok(json!(k.import_review(&k.open_project(&a.project)?, &a.reply)?).into())
+            },
+        ),
+        t(
+            "review_list",
+            true,
+            "受け取ったレビューの一覧。コメントは人の意見で、位置はモデルの座標 (m)",
+            obj(&["project"], project()),
+            |k, v| {
+                let a: ProjectArg = args(v)?;
+                Ok(json!({"reviews": k.open_project(&a.project)?.reviews()?}).into())
+            },
+        ),
     ]
 }
 
@@ -697,4 +737,10 @@ fn pw() -> u32 {
 }
 fn ph() -> u32 {
     600
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReplyArg {
+    project: String,
+    reply: String,
 }

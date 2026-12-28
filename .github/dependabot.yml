@@ -5,6 +5,10 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 3
+    ignore:
+      # wgpu は、egui が要求する系列に合わせて人が上げる。先に上げると 2 つの版が混ざり、GPU の装置を共有できない (ADR 0001)
+      - dependency-name: wgpu
+        update-types: ["version-update:semver-major"]
     groups:
       # egui が要求する wgpu の版と揃えて上げる (ADR 0001)
       ui-and-gpu:
