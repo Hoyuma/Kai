@@ -59,6 +59,8 @@ struct Material {
 @group(2) @binding(9) var<uniform> probes: array<vec4f, 8>;
 // 色と、撮った位置からの距離の逆数。粗さごとの段を持つ
 @group(2) @binding(10) var near_map: texture_cube_array<f32>;
+// 空の見え方を数えた、拡散の環境光。w は奥行き
+@group(2) @binding(11) var open_map: texture_2d<f32>;
 // 影のパスだけが使う
 @group(2) @binding(0) var<uniform> cascade: vec4u;
 
@@ -234,6 +236,26 @@ fn ao_at(clip: vec2f, depth: f32) -> f32 {
   return sum / weight;
 }
 
+// 半分の解像度なので、奥行きの近い画素だけを混ぜる。w が 0 なら使えない
+fn open_at(clip: vec2f, depth: f32) -> vec4f {
+  let top = vec2i(textureDimensions(open_map)) - 1;
+  if (top.x < 1) { return vec4f(0.0); }
+  let p = clip * 0.5 - 0.5;
+  let b = floor(p);
+  let t = p - b;
+  var sum = vec3f(0.0);
+  var weight = 0.0;
+  for (var k = 0; k < 4; k++) {
+    let o = vec2i(k & 1, k >> 1);
+    let v = textureLoad(open_map, clamp(vec2i(b) + o, vec2i(0), top), 0);
+    let near = select(1.0 - t, t, vec2<bool>(o.x == 1, o.y == 1));
+    let w = near.x * near.y * exp(-abs(v.w - depth) / (0.02 * depth + 0.01)) + 1e-5;
+    sum += v.rgb * w;
+    weight += w;
+  }
+  return vec4f(sum / weight, 1.0);
+}
+
 @fragment fn fs_mesh(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let base_t = textureSample(t_base, s_base, pick(0u, v.uv0, v.uv1));
   let rough_t = textureSample(t_rough, s_rough, pick(1u, v.uv0, v.uv1));
@@ -323,7 +345,12 @@ fn ao_at(clip: vec2f, depth: f32) -> f32 {
   let single = s.f0 * ab.x + ab.y;
   let favg = s.f0 + (1.0 - s.f0) / 21.0;
   let many = single * favg / (1.0 - (1.0 - ess) * favg) * (1.0 - ess);
-  let irradiance = sh_at(n);
+  var irradiance = sh_at(n);
+  let open_light = open_at(v.clip.xy, depth);
+  if (open_light.w > 0.0) {
+    // 法線マップの凹凸は、遮りのない空での明るさの比で掛ける
+    irradiance = open_light.rgb * clamp(irradiance / max(sh_at(ng), vec3f(1e-6)), vec3f(0.0), vec3f(4.0));
+  }
   let cf = s.coat * (0.04 + 0.96 * pow(1.0 - max(dot(ng, e), 0.0), 5.0));
   lit.diffuse += s.diffuse * (1.0 - single - many) * irradiance * bounce * (1.0 - cf);
   // 鏡のような面では、反射の向きが面の下へ潜らないようにする
@@ -488,6 +515,45 @@ fn face_dir(p: vec2f) -> vec3f {
     weight += l.z;
   }
   return vec4f(sum / weight, 0.0);
+}
+
+// ---- 空の見え方 (ADR 0023) ----
+const DOWN = 1.0;
+const HIDDEN = 0.0;
+struct Open { matrices: array<mat4x4f, 144>, dirs: array<vec4f, 48>, sky: array<vec4f, 48>, center: vec4f, bounce: vec4f };
+@group(1) @binding(1) var<uniform> open: Open;
+@group(1) @binding(2) var open_maps: texture_depth_2d_array;
+@group(1) @binding(3) var open_sampler: sampler_comparison;
+@fragment fn fs_open(q: Q) -> @location(0) vec4f {
+  let p = vec2i(q.clip.xy);
+  let size = vec2i(textureDimensions(gbuffer));
+  let g = textureLoad(gbuffer, p, 0);
+  if (g.w <= 0.0) { return vec4f(0.0, 0.0, 0.0, 1.0e5); }
+  let v = place_at(p, size).xyz;
+  let world = f.eye.xyz + f.right.xyz * v.x + f.up.xyz * v.y + f.forward.xyz * v.z;
+  let far = length(world - open.center.xyz);
+  var k = 0;
+  var reach = 12.0;
+  if (far > 11.4) { k = 1; reach = 60.0; }
+  if (far > 57.0) { k = 2; reach = 400.0; }
+  let n = g.xyz;
+  let texel = 2.0 * reach / 512.0;
+  var sky = vec3f(0.0);
+  var hidden = 0.0;
+  for (var i = 0; i < 48; i++) {
+    let d = open.dirs[i].xyz;
+    let c = dot(n, d);
+    if (c <= 0.0) { continue; }
+    let at = open.matrices[k * 48 + i] * vec4f(world + n * texel * (0.8 + 2.2 * (1.0 - c)), 1.0);
+    let s = textureSampleCompareLevel(open_maps, open_sampler, at.xy * vec2f(0.5, -0.5) + 0.5, k * 48 + i, at.z);
+    sky += open.sky[i].rgb * c * s;
+    hidden += c * (1.0 - s);
+  }
+  // 一様な明るさ 1 の空なら、上向きの面で 1 になる
+  let unit = 2.0 / 48.0;
+  let down = 0.5 - 0.5 * n.y;
+  let bounced = open.bounce.rgb * (down * DOWN + hidden * unit * HIDDEN);
+  return vec4f(sky * unit + bounced, g.w);
 }
 
 // ---- 露出と色の変換 ----

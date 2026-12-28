@@ -469,6 +469,13 @@ def world(req):
     device = use_cycles(scene, req["samples"])
     # 針葉の重なりで、切り抜きが黒くつぶれないようにする
     scene.cycles.transparent_max_bounces = 32
+    t = req.get("tmp", "")
+    if "0" in t:
+        scene.cycles.max_bounces = scene.cycles.diffuse_bounces = scene.cycles.glossy_bounces = 0
+    if "sky" in t:
+        sun.energy = 0
+    if "sun" in t:
+        bg.inputs["Strength"].default_value = 0
     view = scene.view_settings
     view.view_transform, view.look, view.exposure, view.gamma = "Khronos PBR Neutral", "None", req["exposure_ev"], 1.0
     progress(0.2, "レンダリング中 (%s)" % (device or "CPU"))

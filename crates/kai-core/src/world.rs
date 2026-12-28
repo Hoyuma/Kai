@@ -1536,7 +1536,7 @@ impl Kai {
         let request = json!({"mode": "world", "base": "base.glb", "sky": "sky.hdr", "width": p.width, "height": p.height, "samples": p.samples,
             "camera": {"location": translation.to_array(), "rotation": rotation.to_array(), "yfov": view.yfov, "near": view.near},
             "sun": {"direction": sun.direction, "irradiance": sun.irradiance, "angle": kai_geom::sky::SUN_RADIUS * 2.0},
-            "lights": frame.lights, "exposure_ev": view.exposure_ev});
+            "lights": frame.lights, "exposure_ev": view.exposure_ev, "tmp": std::env::var("KAI_TMP_MODE").unwrap_or_default()});
         let (cancel, stop) = (dir.join("cancel"), self.stopping.clone());
         let report = blender::run_worker(
             install,
@@ -1578,6 +1578,9 @@ impl Kai {
                 "霞: 両方で切った"
             ]);
         }
+        if let Ok(d) = std::env::var("KAI_TMP_REF") {
+            let _ = std::fs::copy(dir.join("linear.hdr"), format!("{d}/{}.hdr", camera.id));
+        } // TEMP
         for f in ["base.glb", "sky.hdr", "render.png", "linear.hdr"] {
             let _ = std::fs::remove_file(dir.join(f));
         }
