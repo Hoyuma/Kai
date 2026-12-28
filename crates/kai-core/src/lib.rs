@@ -17,6 +17,7 @@ pub mod solidcraft;
 pub mod store;
 pub mod time;
 pub mod tools;
+pub mod window;
 pub mod world;
 mod world_tools;
 

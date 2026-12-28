@@ -51,6 +51,10 @@ pub trait PreviewRenderer: Send + Sync {
     fn render(&self, req: &PreviewRequest) -> Result<Vec<u8>>;
     /// 世界を描く
     fn render_world(&self, req: &crate::world::WorldRequest) -> Result<crate::world::WorldImage>;
+    /// 場所ごとに、全周の 6 面と平らな 1 枚を描く。描けなかったものがあれば断る
+    fn panorama(&self, _: &crate::window::PanoramaRequest) -> Result<Vec<crate::window::Panorama>> {
+        Err(KaiError::new("unsupported", "この起動方法では、全周を描けません"))
+    }
     /// 描画に使っている WGSL。スマホの画面でも同じものを使う
     fn shader(&self) -> &'static str;
 }

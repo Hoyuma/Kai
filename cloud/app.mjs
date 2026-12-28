@@ -1,36 +1,50 @@
-// 棚の画面 (ADR 0016・0017)。作品の名前や説明は、必ず文字として入れる
-export const style=`:root{color-scheme:dark;--bg:#141b2b;--up:#202a40;--line:#36425c;--ink:#f1efec;--dim:#b3bbcb;--red:#d9322f;--snow:#e9e6e1}
+// 窓・棚・依頼・設定の画面 (ADR 0016・0017・0021)。作品の名前や説明は、必ず文字として入れる
+export const style=`:root{color-scheme:dark;--bg:#141b2b;--up:#202a40;--line:#36425c;--ink:#f1efec;--dim:#b3bbcb;--red:#d9322f;--snow:#e9e6e1;--l:max(env(safe-area-inset-left),16px);--r:max(env(safe-area-inset-right),16px);--nav:0px}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
-body{margin:0;min-height:100dvh;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif}
-h1,h2,nav button{font-family:"Hiragino Mincho ProN","Yu Mincho",serif}h1{font-size:30px;line-height:1.2;margin:0 0 4px}h2{font-size:25px;line-height:1.3;margin:14px 0 2px;overflow-wrap:anywhere}h3{font-size:16px;margin:24px 0 8px;overflow-wrap:anywhere}p{margin:4px 0}
-button,input{font:inherit;color:inherit}button{min-height:44px;border:0;background:none;padding:0 14px;border-radius:22px}[hidden]{display:none!important}
+body{margin:0;min-height:100dvh;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif;-webkit-text-size-adjust:100%}
+h1,h2,nav button{font-family:"Hiragino Mincho ProN","Yu Mincho",serif}h1{font-size:30px;line-height:1.2;margin:0}h2{font-size:25px;line-height:1.3;margin:14px 0 2px;overflow-wrap:anywhere}h3{font-size:16px;margin:26px 0 8px;overflow-wrap:anywhere}p{margin:4px 0;overflow-wrap:anywhere}
+button,input{font:inherit;color:inherit}button{min-height:44px;border:0;background:none;padding:0 14px;border-radius:22px;touch-action:manipulation}button:disabled{opacity:.55}[hidden]{display:none!important}
 :focus-visible{outline:2px solid var(--snow);outline-offset:2px}.dim{color:var(--dim);font-size:14px}.bad{color:#f0958b}
-main{max-width:720px;margin:auto;padding:calc(env(safe-area-inset-top) + 22px) 16px calc(env(safe-area-inset-bottom) + 90px)}
-nav{position:fixed;inset:auto 0 0;display:grid;grid-template-columns:repeat(3,1fr);background:var(--bg);border-top:1px solid var(--line);padding:0 8px env(safe-area-inset-bottom)}
-nav button{color:var(--dim);font-size:19px;min-height:54px;border-radius:0}nav button[aria-current=true]{color:var(--ink);box-shadow:inset 0 3px var(--red)}
-.row{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 4px}.chip{border:1px solid var(--line);background:var(--up)}.chip[aria-pressed=true]{background:var(--snow);color:#182036}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px 12px}.it{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;padding:0;border-radius:4px;text-align:left;line-height:1.4}
-.pic{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px;background:#2a2e31}.it strong,.it small{display:block;overflow-wrap:anywhere}.it strong{margin-top:7px}.it small{font-size:13px;color:var(--dim)}
-.li{display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid var(--line);min-height:52px;width:100%;text-align:left;border-radius:0;padding:8px 0;color:inherit;text-decoration:none}.li span{overflow-wrap:anywhere}.li span:last-child{color:var(--dim);font-size:14px;text-align:right}
-#back{position:fixed;inset:0;background:#0b101cb8;display:flex;align-items:flex-end;justify-content:center}#card{background:var(--up);width:100%;max-width:720px;max-height:90dvh;overflow-y:auto;border-radius:18px 18px 0 0;padding:18px 18px calc(env(safe-area-inset-bottom) + 22px)}
+main{max-width:760px;margin:auto;padding:calc(env(safe-area-inset-top) + 16px) var(--r) calc(env(safe-area-inset-bottom) + 90px) var(--l)}
+header{display:flex;align-items:center;justify-content:space-between;min-height:48px}header button{color:var(--dim);font-size:15px;margin-right:-14px}
+nav{position:fixed;z-index:1;inset:auto 0 0;display:grid;grid-template-columns:repeat(3,1fr);background:var(--bg);border-top:1px solid var(--line);padding:0 var(--r) env(safe-area-inset-bottom) var(--l)}
+nav button{color:var(--dim);font-size:19px;min-height:56px;border-radius:0}nav button[aria-current=true]{color:var(--ink);box-shadow:inset 0 3px var(--red)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}.slide{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-left:calc(var(--l)*-1);margin-right:calc(var(--r)*-1);padding:3px var(--r) 3px var(--l)}.slide::-webkit-scrollbar{display:none}
+.chip{flex:none;border:1px solid var(--line);background:var(--up)}.chip[aria-pressed=true]{background:var(--snow);color:#182036}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:20px 12px}.it{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;padding:0;border-radius:8px;text-align:left;line-height:1.4}.wide{grid-column:1/-1}
+.pic{position:relative;display:block;width:100%;aspect-ratio:4/3;border-radius:8px;background:#2a2e31;overflow:hidden}.wide .pic,#card .pic{aspect-ratio:16/10}.pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.pic b{position:absolute;left:8px;top:8px;font:700 13px/1 "Hiragino Mincho ProN","Yu Mincho",serif;background:var(--red);padding:6px 7px;border-radius:3px}.pic i{position:absolute;right:8px;bottom:8px;font:13px/1.6 -apple-system,sans-serif;background:#141b2be0;padding:0 8px;border-radius:4px}.pic i.new{background:var(--snow);color:#182036}
+.it strong,.it small{display:block;overflow-wrap:anywhere}.it strong{margin-top:8px}.it small{font-size:13px;color:var(--dim)}
+.li{display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid var(--line);min-height:52px;width:100%;text-align:left;border-radius:0;padding:8px 0;color:inherit;text-decoration:none}.li span{overflow-wrap:anywhere}.li span:first-child{flex:none;max-width:60%}.li span:last-child{color:var(--dim);font-size:14px;text-align:right}.li span:last-child.bad{color:#f0958b}
+.note{background:var(--up);border-radius:10px;padding:12px 14px;margin:12px 0}.note strong{display:block}.note .chip{margin-top:10px;background:var(--bg)}
+.hall{display:block;width:100%;padding:0;margin:14px 0 22px;border-radius:14px;overflow:hidden;position:relative;text-align:left;aspect-ratio:4/5;max-height:68dvh;background:#2a2e31}.hall>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.hall>span{position:absolute;inset:auto 0 0;padding:70px 18px 18px;background:linear-gradient(#141b2b00,#141b2bee 70%);display:grid;gap:2px}.hall strong{font:700 28px/1.25 "Hiragino Mincho ProN","Yu Mincho",serif;overflow-wrap:anywhere}.hall em{font-style:normal;justify-self:start;background:var(--red);font-weight:700;min-height:46px;border-radius:23px;padding:0 26px;margin-top:10px;display:grid;place-items:center}.hall em.off{background:var(--up)}
+#back{position:fixed;z-index:2;inset:0;background:#0b101cb8;display:flex;align-items:flex-end;justify-content:center}#card{background:var(--up);width:100%;max-width:760px;max-height:92dvh;overflow-y:auto;overscroll-behavior:contain;border-radius:18px 18px 0 0;padding:16px var(--r) 0 var(--l);outline:0}
+.shut{position:sticky;bottom:0;margin:14px 0 0;background:var(--up);padding:8px 0 calc(env(safe-area-inset-bottom) + 12px)}.shut button{width:100%;background:var(--bg)}
 dl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}dt{font-size:13px;color:var(--dim)}dd{margin:0;font-size:19px;font-variant-numeric:tabular-nums}
-.go{display:grid;place-items:center;width:100%;min-height:50px;border-radius:25px;margin:14px 0;background:var(--red);color:#fff;font-weight:700;text-decoration:none}
-input{width:100%;min-height:48px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg)}`;
+.go{display:grid;place-items:center;width:100%;min-height:50px;border-radius:25px;margin:14px 0;background:var(--red);color:#fff;font-weight:700;text-decoration:none}.go:not([href]){background:var(--bg);color:var(--dim)}
+input{width:100%;min-height:48px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg)}input[type=search]{background:var(--up);margin-top:12px;-webkit-appearance:none}
+.wait{background:linear-gradient(100deg,#202a40 40%,#2c3853 50%,#202a40 60%) 0 0/300% 100%;animation:wait 1.4s linear infinite}@keyframes wait{from{background-position:100% 0}to{background-position:0 0}}
+@media (orientation:landscape) and (max-height:520px){:root{--nav:76px}nav{inset:0 auto 0 0;width:calc(var(--nav) + env(safe-area-inset-left));grid-template:repeat(3,1fr)/1fr;border:0;border-right:1px solid var(--line);padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left)}nav button[aria-current=true]{box-shadow:inset 3px 0 var(--red)}
+main{max-width:none;margin:0;padding-left:calc(var(--nav) + env(safe-area-inset-left) + 16px);padding-bottom:calc(env(safe-area-inset-bottom) + 20px);--l:16px}.grid{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}.wide{grid-column:auto/span 2}.wide .pic{aspect-ratio:24/8.4}.hall{aspect-ratio:auto;height:62dvh}#card .pic{aspect-ratio:3}}
+@media (prefers-reduced-motion:reduce){.wait{animation:none}}`;
 
-export const script=`"use strict";
-const $=i=>document.getElementById(i),KEEP="kai-keep";
+export const script=String.raw`"use strict";
+const $=i=>document.getElementById(i),KEEP="kai-keep",SHELL="kai-shell",VERSION="2026-12-28";
 const el=(t,text,cls,...kids)=>{const e=document.createElement(t);if(text!=null)e.textContent=text;if(cls)e.className=cls;e.append(...kids);return e};
 const btn=(text,cls,f)=>{const b=el("button",text,cls);b.onclick=f;return b};
 const li=(a,b,f)=>{const x=f?btn(null,"li",f):el("div",null,"li");x.append(el("span",a),el("span",b));return x};
-const day=t=>new Date(t).toLocaleString("ja-JP",{dateStyle:"short",timeStyle:"short"});
+const day=t=>new Date(t).toLocaleString("ja-JP",{dateStyle:"short",timeStyle:"short"}),date=t=>new Date(t).toLocaleDateString("ja-JP");
+const mb=n=>n<1e5?(n?"0.1 MB 未満":"0 MB"):n>=1e9?(n/1e9).toFixed(1)+" GB":(n/1e6).toFixed(1)+" MB";
 const STATUS={pass:"検証 合格",fail:"検証 不合格",unverified:"一部未検証"};
-let D=null,kept={},saved=false,tab="tana",kind="すべて",now=null,trouble="";
+// D: 一覧。live: いま届いたものか。why: 届かなかった理由
+let D=null,live=false,why="",read=0,kept={},tab="tana",kind="すべて",find="",now=null,me=null;
 const can="serviceWorker" in navigator&&"caches" in self;
+const world=x=>x.about.kind==="world",note=k=>{try{return localStorage.getItem(k)}catch{return null}};
 
 // ---- 圏外用の写し ----
 const cache=()=>caches.open(KEEP),mark=item=>"/kept/"+item;
 async function readKept(){kept={};if(!can)return;const c=await cache();
-  for(const q of await c.keys()){const m=/^\\/kept\\/([0-9a-f]{64})$/.exec(new URL(q.url).pathname);if(m)kept[m[1]]=await (await c.match(q)).json()}}
+  for(const q of await c.keys()){const m=/^\/kept\/([0-9a-f]{64})$/.exec(new URL(q.url).pathname);if(m)kept[m[1]]=await (await c.match(q)).json()}}
 async function forget(item){const c=await cache(),k=kept[item];delete kept[item];await c.delete(mark(item));if(k)for(const p of ["","/cover"])await c.delete("/s/"+k.id+p)}
 // 棚に無くなったものを端末からも消す。必ず、いま届いた一覧だけで判断する
 async function prune(){for(const item of Object.keys(kept))if(!D.items.some(x=>x.item===item))await forget(item)}
@@ -42,73 +56,132 @@ async function keep(x){
     if(old&&old.id!==x.id)for(const p of ["","/cover"])await c.delete("/s/"+old.id+p);
     await navigator.storage?.persist?.()}
   catch(e){if(old?.id!==x.id)for(const p of ["","/cover"])await c.delete("/s/"+x.id+p);
-    throw Error(e.name==="QuotaExceededError"?"端末の空きが足りません":"保存できませんでした。電波のある所でもう一度押してください")}}
+    throw Error(e.name==="QuotaExceededError"?"端末の空きが足りません。「設定」で、使わない写しを消せます":"保存できませんでした。電波のある所でもう一度押してください")}}
+const wipe=()=>can?Promise.all([caches.delete(KEEP),caches.delete(SHELL)]):0;
 
 // 初めて開いたときは、部品 (sw) が動く前に読まれている。すぐ圏外になっても棚が開くよう、骨組みと一覧を残しておく
-async function first(r){const c=await caches.open("kai-shell");if(!await c.match("/api/shelf"))await c.put("/api/shelf",r);
+async function first(r){const c=await caches.open(SHELL);if(!await c.match("/api/shelf"))await c.put("/api/shelf",r);
   if(!await c.match("/")){const h=await fetch("/");if(h.ok)await c.put("/",h)}}
 
 // ---- 通信 ----
 async function load(){
   try{
-    const r=await fetch("/api/shelf");
-    if(r.status===401){if(can)await Promise.all([caches.delete(KEEP),caches.delete("kai-shell")]);location.reload();return}
-    if(!r.ok)throw 0;
-    const copy=r.clone();D=await r.json();saved=r.headers.has("x-kai-saved");if(can&&!saved)await first(copy).catch(()=>{});trouble="";await readKept();if(!saved)await prune()}
-  catch{await readKept();saved=true;trouble=D?"":"一覧を読めませんでした。電波を確かめてください";D??={shelf:true,items:Object.values(kept),reviews:[]}}
-  draw()}
+    let r;try{r=await fetch("/api/shelf")}catch{throw Error("電波が届いていないか、預かり先につながりません")}
+    // 登録の画面に戻す。前に使えていたことは、この端末だけが覚えている
+    if(r.status===401){await wipe();location.reload();return}
+    if(!r.ok)throw Error("預かり先が応答しませんでした (状態 "+r.status+")");
+    const copy=r.clone(),v=await r.json();D=v;live=!r.headers.has("x-kai-saved");read=Date.parse(r.headers.get("date"))||(live?Date.now():0);why=live?"":"電波が届いていないか、預かり先につながりません";
+    if(live){try{localStorage.setItem("kai-was","1")}catch{}if(can)await first(copy).catch(()=>{})}
+    await readKept();if(live)await prune()}
+  catch(e){why=e.message;live=false;await readKept().catch(()=>{});D??={shelf:true,items:Object.values(kept),reviews:[],lost:true}}
+  draw();if(now&&!$("card").querySelector("input"))detail(now)}
 async function change(method,path,body){
   let r;try{r=await fetch(path,{method,headers:{"content-type":"application/json"},body:JSON.stringify(body??{})})}catch{throw Error("つながりませんでした。電波のある所でもう一度押してください")}
+  if(r.status===401){await wipe();location.reload();throw Error("登録が切れました")}
   if(!r.ok)throw Error((await r.json().catch(()=>null))?.error?.message||"変えられませんでした")}
 
-// ---- 画面 ----
-const pic=x=>{if(!x.cover)return el("span",null,"pic");const i=el("img",null,"pic");i.alt="";i.loading="lazy";i.onerror=()=>i.replaceWith(el("span",null,"pic"));i.src="/s/"+x.id+"/cover";return i};
+// ---- 部品 ----
+const img=x=>{const i=el("img");i.alt="";i.decoding="async";i.onerror=()=>i.remove();i.src="/s/"+(live||!kept[x.item]?x.id:kept[x.item].id)+"/cover";return i};
+const pic=x=>{const p=el("span",null,"pic"),k=kept[x.item];if(x.cover)p.append(img(x));if(!world(x))p.append(el("b","決"));if(k)p.append(k.id===x.id?el("i","保存済み"):el("i","新しい版あり","new"));return p};
 const review=r=>{const a=li(r.title,day(r.expires)+" まで");const l=el("a",null,"li",...a.childNodes);l.href="/r/"+r.id;return l};
-const label=x=>"決定版 r"+x.about.number;
+const label=x=>world(x)?"世界 ・ "+x.about.places.length+" か所":"決定版 r"+x.about.number;
+const say=(title,text,...more)=>el("div",null,"note",el("strong",title),el("span",text,"dim"),...more);
+const again=()=>btn("もう一度読む","chip",async e=>{const b=e.currentTarget;b.disabled=true;b.textContent="読んでいます…";await load()});
+// 1 度目は聞き返し、2 度目で行う。失敗したら理由を出す
+function twice(name,hint,ask,f){let sure=false;const x=li(name,hint,async()=>{const s=x.lastChild;s.className="bad";if(!sure){sure=true;s.textContent=ask;return}
+  x.disabled=true;s.textContent="進めています…";try{await f()}catch(e){x.disabled=sure=false;s.textContent=e.message}});return x}
+const head=t=>{const g=btn("設定",null,()=>go("settei"));return el("header",null,null,el("h1",t),...(tab==="settei"?[]:[g]))};
+// 通信できていないときの知らせ。残してある物が使えるかも言う
+function link(){
+  if(live)return [];
+  const have=Object.keys(kept).length;
+  return [D.lost?say("一覧を読めませんでした",why+"。"+(have?"この端末に保存したものだけを出しています。":"電波の良い所で、もう一度読んでください。"),again())
+    :say("圏外です",(read?day(read)+" に読んだ一覧です。":"最後に読んだ一覧です。")+(have?"「保存済み」のものは開けます。":"保存したものが無いので、今は開けません。"),again())]}
+
+// ---- 画面 ----
+const go=t=>{tab=t;draw();scrollTo(0,0)};
 function draw(){
-  const m=$("main"),out=[];
   for(const b of $("nav").children)b.setAttribute("aria-current",b.dataset.t===tab);
-  if(tab!=="tana"){m.replaceChildren(el("h1",tab==="mado"?"窓":"依頼"),el("p","未実装です。",null),el("p",tab==="mado"?"世界の中を見回す画面を、次の段で作ります。":"PC に動画を頼む画面を、窓の後の段で作ります。","dim"));return}
-  out.push(el("h1","棚"),el("p","決定版だけが並ぶ。途中の版は PC にある。","dim"));
-  if(saved)out.push(el("p",trouble||"圏外です。最後に読んだ一覧を出しています。","dim"));
-  if(D.shelf===false)out.push(el("p","モデルの置き場所がまだ用意されていません。レビューは見られます。","dim"));
-  out.push(el("div",null,"row",...["すべて","モデル","レビュー"].map(k=>{const b=btn(k,"chip",()=>{kind=k;draw()});b.setAttribute("aria-pressed",k===kind);return b})));
-  const items=kind==="レビュー"?[]:D.items,reviews=kind==="モデル"?[]:D.reviews;
-  for(const g of [...new Set(items.map(x=>x.group))].sort((a,b)=>!a-!b||a.localeCompare(b,"ja")))
-    out.push(el("h3",g||"まとまりなし"),el("div",null,"grid",...items.filter(x=>x.group===g).map(x=>{const b=btn(null,"it",()=>detail(x.item));
-      b.append(pic(x),el("strong",x.about.model),el("small","モデル ・ "+label(x)),el("small",x.about.project+(kept[x.item]?" ・ 保存済み":"")));return b})));
-  if(reviews.length)out.push(el("h3","届いているレビュー"),...reviews.map(review));
-  if(!items.length&&!reviews.length)out.push(el("p","まだ何もありません。PC の界で決定版を決めて、棚へ送ってください。","dim"));
-  m.replaceChildren(...out)}
-const close=()=>{$("back").hidden=true;now=null;draw()};
-function show(...x){$("card").replaceChildren(...x);$("back").hidden=false}
+  const m=$("main");
+  if(!D){m.replaceChildren(head({mado:"窓",tana:"棚",irai:"依頼",settei:"設定"}[tab]),el("p","読み込んでいます…","dim"),el("div",null,"grid",...[1,2,3,4].map(()=>el("span",null,"pic wait"))));return}
+  m.replaceChildren(...{mado,tana,irai,settei}[tab]())}
+function mado(){
+  const all=D.items.filter(world);
+  return [head("窓"),...link(),...(all.length?all.map(x=>{
+    const k=kept[x.item],open=live||k,b=btn(null,"hall",()=>open?location.href="/s/"+(live?x.id:k.id):detail(x.item));
+    if(x.cover)b.append(img(x));
+    b.append(el("span",null,null,el("strong",x.about.model),el("span",x.about.places.join("・"),"dim"),el("em",open?"中に入る":"圏外では入れません",open?"":"off")));return b})
+    :[say("まだ世界がありません",live?"PC の界で世界を開き、「撮影」で場所にカメラを置いて「スマホの窓に出す」を押すと、ここから中に入れます。":"つながると、棚に出した世界がここに並びます。")])]}
+function tana(){
+  const list=el("div"),q=el("input"),kinds=["すべて","世界","モデル","レビュー","保存済み"];
+  q.type="search";q.placeholder="名前・作品・まとまりで探す";q.setAttribute("aria-label","棚の中を探す");q.value=find;q.enterKeyHint="search";q.oninput=()=>{find=q.value;fill()};q.onkeydown=e=>{if(e.key==="Enter")q.blur()};
+  const row=el("div",null,"row slide",...kinds.map(k=>{const b=btn(k,"chip",()=>{kind=k;for(const c of row.children)c.setAttribute("aria-pressed",c===b);fill()});b.setAttribute("aria-pressed",k===kind);return b}));
+  const plain=s=>s.normalize("NFKC").toLowerCase();
+  function fill(){
+    const words=plain(find).split(/\s+/).filter(Boolean),hit=(...s)=>{const t=plain(s.join(" "));return words.every(w=>t.includes(w))};
+    const items=D.items.filter(x=>(kind==="すべて"||kind===(world(x)?"世界":"モデル")||(kind==="保存済み"&&kept[x.item]))&&hit(x.about.model,x.about.project,x.group,x.about.note||"",...(x.about.places||[])));
+    const reviews=(kind==="すべて"||kind==="レビュー"?D.reviews:[]).filter(r=>hit(r.title)),out=[];
+    for(const g of [...new Set(items.map(x=>x.group))].sort((a,b)=>!a-!b||a.localeCompare(b,"ja")))
+      out.push(el("h3",g||"まとまりなし"),el("div",null,"grid",...items.filter(x=>x.group===g).sort((a,b)=>world(b)-world(a)).map(x=>{const b=btn(null,world(x)?"it wide":"it",()=>detail(x.item));
+        b.append(pic(x),el("strong",x.about.model),el("small",label(x)+" ・ "+x.about.project));return b})));
+    if(reviews.length)out.push(el("h3","届いているレビュー"),...reviews.map(review));
+    if(!out.length)out.push(words.length?say("見つかりません","「"+find.trim()+"」に合うものは、"+(kind==="すべて"?"棚":"「"+kind+"」の中")+"にありません。",btn("条件を消す","chip",()=>{find="";kind="すべて";draw()}))
+      :kind==="保存済み"?say("保存したものはありません","棚のものを開いて「圏外でも見る」を押すと、電波の無い所でも見られます。")
+      :kind==="レビュー"?say("届いているレビューはありません","PC の界から「スマホへ送る」と、期限までここに出ます。")
+      :kind==="世界"?say("世界はまだありません","PC の界の「撮影」で「スマホの窓に出す」を押すと、ここに並びます。")
+      :D.items.length||D.lost?say("ここには何もありません","ほかの種類を選んでください。"):say("棚は空です","PC の界で決定版を決めて「棚へ送る」と、ここに並びます。"));
+    list.replaceChildren(...out)}
+  fill();
+  return [head("棚"),el("p","人が決めた決定版と、棚に出した世界。","dim"),...link(),...(D.shelf===false?[say("棚の置き場所がまだありません","PC の人が、預かり先に R2 を用意する必要があります。レビューは見られます。")]:[]),q,row,list]}
+const irai=()=>[head("依頼"),say("未実装です","ここから PC に静止画や動画を頼む機能は、まだありません。今は、モデルを開いて付けたコメントだけが PC に届きます。")];
+
+// ---- 設定 ----
+const gl=(()=>{let v;return()=>v??=!!document.createElement("canvas").getContext("webgl2")})();
+function settei(){
+  const mine=el("div",null,null,li("登録の名前",live?"読んでいます…":"つながると見られます")),room=li("端末の空き","調べています…"),all=Object.values(kept),used=all.reduce((n,x)=>n+x.size,0);
+  const show=()=>mine.replaceChildren(li("登録の名前",me.name),li("登録した日",date(me.created)),li("使わないと切れる日",date(me.until)),
+    twice("この端末の登録を外す","保存した写しも消えます","もう一度押すと外します",async()=>{await change("DELETE","/api/device");await wipe();try{localStorage.removeItem("kai-was")}catch{}location.reload()}));
+  if(me&&live)show();
+  if(live)fetch("/api/device").then(r=>r.ok?r.json():Promise.reject()).then(v=>{me=v;show()}).catch(()=>{if(!me)mine.replaceChildren(li("登録の名前","読めませんでした"))});
+  (navigator.storage?.estimate?.()??Promise.reject()).then(e=>room.lastChild.textContent="界が使えるのは、あと約 "+mb(Math.max(0,e.quota-e.usage))).catch(()=>room.lastChild.textContent="この端末では分かりません");
+  return [head("設定"),
+    el("h3","この端末"),mine,
+    el("h3","接続"),li("預かり先",location.host),li("状態",live?"つながっています":"つながっていません"),...(read?[li("一覧を読んだ時刻",day(read))]:[]),again(),
+    el("h3","圏外で見るための保存"),...(can?[li("保存したもの",all.length+" 個 ・ "+mb(used)),room,...all.map(x=>twice(x.about.model,mb(x.size),"もう一度押すと、端末から消します",async()=>{await forget(x.item);draw()})),
+      ...(all.length?[twice("全部消す","棚には残ります","もう一度押すと、"+all.length+" 個を消します",async()=>{for(const x of all)await forget(x.item);draw()})]:[el("p","棚のものを開いて「圏外でも見る」を押すと、ここに並びます。","dim")])]:[el("p","この端末では、圏外用の保存を使えません。","dim")]),
+    el("h3","この端末でできること"),li("モデルを回す (WebGPU)",navigator.gpu?"使えます":"使えません。画像で見られます"),li("世界を見回す (WebGL2)",gl()?"使えます":"使えません。平らな画像で見られます"),li("傾きで見回す",window.DeviceOrientationEvent&&matchMedia("(pointer:coarse)").matches?"窓の中で押すと使えます":"使えません"),
+    el("h3","このアプリについて"),li("画面の版",VERSION),
+    el("p","作品の原本は PC にあり、ここにあるのは写しです。写しは、あなたの Cloudflare に置いた預かり先にあります。開けるのは登録した端末だけですが、中身は Cloudflare からは見える形で置かれます。","dim"),
+    el("p","傾きの値は、端末の外へ出しません。まだできないこと: PC への依頼、部屋に原寸で置くこと、動画。","dim")]}
+
+// ---- 詳細 ----
+const close=()=>{$("back").hidden=true;$("main").inert=$("nav").inert=false;now=null;draw()};
+function show(...x){const c=$("card"),hidden=$("back").hidden;c.replaceChildren(...x);$("back").hidden=false;$("main").inert=$("nav").inert=true;if(hidden){c.scrollTop=0;c.focus({preventScroll:true})}}
+const shut=(t,f)=>el("div",null,"shut",btn(t,null,f));
 function detail(item,bad){
   const x=D.items.find(v=>v.item===item);if(!x)return close();
-  const a=x.about,k=kept[item],same=k?.id===x.id,first=now!==item;now=item;
-  const act=f=>async e=>{const b=e.currentTarget;b.disabled=true;b.lastChild.textContent="進めています…";let why="";try{await f()}catch(z){why=z.message}if(now===item)detail(item,why)};
+  const a=x.about,k=kept[item],same=k?.id===x.id;now=item;
+  const act=f=>async e=>{const b=e.currentTarget;b.disabled=true;b.lastChild.textContent="進めています…";let z="";try{await f()}catch(e){z=e.message}if(now===item)detail(item,z)};
   // 圏外で古い写ししか無ければ、それを開く
-  const id=saved&&k?k.id:x.id,open=el("a",saved&&!k?"圏外では開けません":"開く・回す・コメント","go");if(!saved||k)open.href="/s/"+id;
-  let sure=false;
-  const off=li("スマホから外す","PC の原本は残る",async e=>{if(!sure){sure=true;off.lastChild.textContent="もう一度押すと外します";off.lastChild.className="bad";return}
-    e.currentTarget.disabled=true;try{await change("DELETE","/api/shelf/"+x.id);D.items=D.items.filter(v=>v!==x);if(can)await forget(item);close()}catch(z){await load();detail(item,z.message)}});
+  const open=el("a",live||k?(world(x)?"中に入る":"開く・回す・コメント"):"圏外では開けません。保存していません","go");if(live||k)open.href="/s/"+(live?x.id:k.id);
   const mine=D.reviews.filter(r=>r.item===item);
   show(pic(x),el("h2",a.model),el("p",a.project+" ・ "+label(x)+(a.note?" ・ "+a.note:""),"dim"),
-    el("dl",null,null,...["X","Y","Z"].map((n,i)=>el("div",null,null,el("dt",n),el("dd",a.size[i].toFixed(2)+" m")))),
-    el("p","三角形 "+a.triangles.toLocaleString()+" ・ "+(STATUS[a.status]||a.status),"dim"),
-    ...(k&&!same?[el("p","新しい決定版があります。この端末にあるのは r"+k.about.number+" です。","bad")]:[]),
+    ...(world(x)?[el("p","立てる場所: "+a.places.join("・"),"dim")]:[el("dl",null,null,...["X","Y","Z"].map((n,i)=>el("div",null,null,el("dt",n),el("dd",a.size[i].toFixed(2)+" m")))),
+      el("p","三角形 "+a.triangles.toLocaleString()+" ・ "+(STATUS[a.status]||a.status),"dim")]),
+    ...(k&&!same?[el("p",world(x)?"新しい姿が届いています。この端末にあるのは前の姿です。":"新しい決定版があります。この端末にあるのは r"+k.about.number+" です。","bad")]:[]),
     ...(bad?[el("p",bad,"bad")]:[]),open,
-    can?li("圏外でも見る",same?"この端末に保存済み。押すと消す":k?"新しい版を保存し直す":"保存する ("+(x.size/1e6).toFixed(1)+" MB)",act(()=>same?forget(item):keep(x))):li("圏外でも見る","この端末では使えません"),
-    li("まとまり",x.group||"なし",()=>group(x)),off,
-    ...(mine.length?[el("h3","このモデルのレビュー"),...mine.map(review)]:[]),btn("閉じる","chip",close));
-  if(first)$("card").scrollTop=0}
+    can?li("圏外でも見る",same?"保存済み。押すと端末から消す":k?"新しいほうを保存し直す ("+mb(x.size)+")":"保存する ("+mb(x.size)+")",act(()=>same?forget(item):keep(x))):li("圏外でも見る","この端末では使えません"),
+    li("まとまり",x.group||"なし",()=>group(x)),
+    twice("スマホから外す","PC の原本は残る","もう一度押すと外します",async()=>{try{await change("DELETE","/api/shelf/"+x.id)}catch(e){await load();if(now===item)detail(item,e.message);return}D.items=D.items.filter(v=>v!==x);if(can)await forget(item);close()}),
+    ...(mine.length?[el("h3","このモデルのレビュー"),...mine.map(review)]:[]),shut("閉じる",close))}
 function group(x){
   const i=el("input"),bad=el("p","","bad"),set=async g=>{try{await change("PUT","/api/shelf/"+x.id+"/group",{group:g});x.group=g.trim();detail(x.item)}catch(e){bad.textContent=e.message}};
-  i.maxLength=40;i.value=x.group;i.setAttribute("aria-label","まとまりの名前");i.placeholder="例: 車";
+  i.maxLength=40;i.value=x.group;i.setAttribute("aria-label","まとまりの名前");i.placeholder="例: 車";i.enterKeyHint="done";i.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)set(i.value)};
   show(el("h2","まとまり"),el("p",x.about.model,"dim"),el("div",null,"row",...[...new Set(D.items.map(v=>v.group).filter(Boolean))].map(g=>btn(g,"chip",()=>set(g)))),i,bad,
-    el("div",null,"row",btn("決める","chip",()=>set(i.value)),btn("まとまりから出す","chip",()=>set("")),btn("戻る","chip",()=>detail(x.item))))}
-$("nav").onclick=e=>{const t=e.target.dataset.t;if(t&&D){tab=t;draw()}};
+    el("div",null,"row",btn("決める","chip",()=>set(i.value)),btn("まとまりから出す","chip",()=>set(""))),shut("戻る",()=>detail(x.item)))}
+$("nav").onclick=e=>{const t=e.target.dataset.t;if(t)go(t)};
 $("back").onclick=e=>{if(e.target===$("back"))close()};
 addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("back").hidden)close()});
-addEventListener("online",load);document.addEventListener("visibilitychange",()=>{if(!document.hidden&&$("back").hidden)load()});
+addEventListener("online",load);addEventListener("offline",load);document.addEventListener("visibilitychange",()=>{if(!document.hidden&&$("back").hidden&&document.activeElement?.type!=="search")load()});
 if(can)navigator.serviceWorker.register("/sw.js").catch(()=>{}).finally(load);else load();
 `;

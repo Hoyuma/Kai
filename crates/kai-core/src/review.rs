@@ -60,7 +60,7 @@ pub fn fingerprint(model: &Model) -> String {
 }
 
 /// `<script>` の中に置いても、文字のまま扱われる JSON。
-fn inert(v: &Value) -> String {
+pub(crate) fn inert(v: &Value) -> String {
     v.to_string().replace('<', "\\u003c").replace('>', "\\u003e").replace('&', "\\u0026")
 }
 

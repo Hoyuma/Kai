@@ -26,6 +26,8 @@ pub struct Phone {
     /// 宛先が設定されているか
     pub on: bool,
     pub busy: bool,
+    /// 世界を描いて送っている
+    pub showing: bool,
     show: bool,
     url: String,
     settings: Value,
@@ -98,10 +100,31 @@ impl App {
         });
     }
 
-    /// 棚にある版が、いま開いている作品の決定版と違うときの知らせ。
+    /// 画面で見ている世界を描いて窓に出し、棚の一覧を読み直す。
+    pub fn show_world(&mut self, ctx: &egui::Context, id: String, seen: u64) {
+        let Some(store) = self.open.as_ref().map(|o| o.store.clone()) else { return };
+        let request = kai_core::store::new_id("req");
+        self.phone.showing = true;
+        self.phone_task(ctx, move |k| {
+            News::Shelved(k.send_world(&store, &id, seen, Some(&request)).and_then(|v| {
+                let name = v["title"].as_str().unwrap_or("世界");
+                let title = match v["left_out"].as_u64() {
+                    Some(n) if n > 0 => format!("「{name}」(場所は 8 か所まで。{n} か所は入れていません)"),
+                    _ => format!("「{name}」"),
+                };
+                Ok((title, k.relay_state()?))
+            }))
+        });
+    }
+
+    /// 棚にある版が、いま開いている作品の決定版や世界と違うときの知らせ。
     fn shelf_gap(&self, x: &Value) -> Option<String> {
         let o = self.open.as_ref()?;
         let project = &o.snap.project.id;
+        if x["about"]["kind"] == "world" {
+            let w = o.snap.project.worlds.iter().find(|w| x["item"] == kai_core::relay::shelf_item(project, &w.id))?;
+            return (x["seq"] != w.generation).then(|| "出した後に、世界が変わっています".into());
+        }
         let asset = o.snap.state.assets.iter().find(|a| x["item"] == kai_core::relay::shelf_item(project, &a.id))?;
         let last = o.finals.get(&asset.id)?.last.as_ref().ok()?;
         match last.as_ref().and_then(|f| f.revision_id.as_ref()).and_then(|id| o.revision(id)) {
@@ -116,6 +139,7 @@ impl App {
         // 裏で返事を待つ処理の知らせは、押したボタンの結果ではない
         if !matches!(n, News::Replies(_)) {
             p.busy = false;
+            p.showing = false;
         }
         let failed = match n {
             News::Settings(Ok(v)) => {
@@ -156,6 +180,8 @@ impl App {
             }
         };
         if let Some(e) = failed {
+            // 世界は「撮影」から送るので、理由が見えるよう窓を開く
+            self.phone.show = true;
             self.phone.trouble = e;
         }
     }
@@ -256,7 +282,12 @@ impl App {
             }
             for x in shelf.iter().flatten() {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("{} r{}", x["about"]["model"].as_str().unwrap_or(""), x["about"]["number"]));
+                    let name = x["about"]["model"].as_str().unwrap_or("");
+                    ui.label(if x["about"]["kind"] == "world" {
+                        format!("世界「{name}」")
+                    } else {
+                        format!("{name} r{}", x["about"]["number"])
+                    });
                     ui.label(RichText::new(x["about"]["project"].as_str().unwrap_or("")).color(MUTED).size(12.0));
                     if let Some(t) = self.shelf_gap(x) {
                         ui.label(RichText::new(t).color(WARN).size(12.0));

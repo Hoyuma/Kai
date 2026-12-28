@@ -183,6 +183,10 @@
         {
           "file": "crates/kai-testkit/tests/it/shelf.rs",
           "test": "only_a_person_decides_and_undo_leaves_the_decision_alone"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/window.rs",
+          "test": "only_a_person_puts_a_world_out_and_only_pictures_leave"
         }
       ]
     },
@@ -665,6 +669,10 @@
         {
           "file": "crates/kai-testkit/tests/it/shelf.rs",
           "test": "strangers_cannot_see_or_change_the_shelf"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/window.rs",
+          "test": "a_device_sees_and_removes_only_itself"
         }
       ]
     },
@@ -824,6 +832,35 @@
         {
           "file": "crates/kai-app/src/ui_test.rs",
           "test": "e2e_ui_takes_works_over_and_copies_the_settings_for_ai",
+          "layer": "e2e"
+        }
+      ]
+    },
+    {
+      "id": "INV-018",
+      "title": "世界をスマホへ出す・外すのは人だけで、送るのは見える画像と名前だけ",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "file": "crates/kai-core/src/window.rs",
+          "test": "the_window_faces_the_way_the_camera_does_and_covers_every_direction"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/window.rs",
+          "test": "only_a_person_puts_a_world_out_and_only_pictures_leave"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/window.rs",
+          "test": "a_world_taken_off_does_not_come_back_from_an_older_upload"
+        },
+        {
+          "file": "crates/kai-app/src/ui_test.rs",
+          "test": "e2e_ui_puts_a_world_in_the_window_only_when_asked",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_the_window_shows_each_side_where_it_is",
           "layer": "e2e"
         }
       ]
