@@ -1,4 +1,6 @@
-use crate::app::{ACCENT, App, BAD, Compare, GOOD, MUTED, Msg, WARN, origin_name};
+use crate::app::{ACCENT, App, BAD, Compare, GOOD, MUTED, WARN, origin_name};
+use crate::commands::{Cmd, entry};
+use crate::settings::Page;
 use crate::world::Stage;
 use eframe::egui::{self, Color32, DragValue, RichText};
 use kai_core::blender::{Bevel, PartSpec, Shape, outline};
@@ -12,7 +14,6 @@ use serde_json::json;
 pub enum Tab {
     Jobs,
     Motion,
-    Engines,
 }
 
 pub struct PartForm {
@@ -22,6 +23,30 @@ pub struct PartForm {
     size: [f32; 3],
     bevel: f32,
     material: Material,
+}
+
+impl Default for PartForm {
+    fn default() -> Self {
+        Self { solid: false, name: "部品".into(), shape: Shape::Box, size: [1.0; 3], bevel: 0.05, material: Material::default() }
+    }
+}
+
+/// 画面の中央に出す、小さな窓。
+pub fn window(title: &str) -> egui::Window<'static> {
+    egui::Window::new(title.to_owned()).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, -40.0])
+}
+
+/// 失敗した処理の、次の行動。
+fn next_step(code: &str) -> &'static str {
+    match code {
+        "engine_unavailable" => "設定の「エンジン」で、エンジンが見つかっているか確かめてください",
+        "timeout" => "部品や画像の大きさを減らすか、もう一度やり直してください",
+        "busy" => "ほかの処理が終わってから、やり直してください",
+        "interrupted" | "cancelled" => "同じ内容で、もう一度始められます",
+        "invalid_argument" | "unsupported" | "limit_exceeded" => "同じ内容ではまた失敗します。内容を直して、もう一度頼んでください",
+        "not_found" | "corrupt" => "使っているモデルやファイルが残っているか確かめてください",
+        _ => "一度やり直し、同じ所で失敗するなら内容を変えてください",
+    }
 }
 
 pub fn engine_name(e: &str) -> &str {
@@ -43,7 +68,7 @@ pub fn job_name(j: &Job) -> &'static str {
         "review" => "スマホ用の書き出し",
         "aero" => "空力の比較",
         "world_render" => "Cycles との比較",
-        _ => "ジョブ",
+        _ => "処理",
     }
 }
 
@@ -64,9 +89,11 @@ fn can_share(j: &kai_core::job::Job, revision: &str) -> bool {
         && j.result.as_ref().is_some_and(|r| r["sha256"].is_string())
 }
 
+/// 欄の見出し。
 pub fn section(ui: &mut egui::Ui, t: &str) {
-    ui.add_space(8.0);
-    ui.label(RichText::new(t).color(MUTED).size(12.0));
+    ui.add_space(12.0);
+    ui.label(RichText::new(t).color(Color32::from_rgb(236, 239, 242)).size(14.0).strong());
+    ui.add_space(1.0);
 }
 
 /// 3 つの数値。(値が変わった, 編集を終えた) を返す。
@@ -107,19 +134,22 @@ pub fn material_ui(ui: &mut egui::Ui, m: &mut Material) -> (bool, bool) {
 
 impl App {
     pub fn panels(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::top("top").exact_size(46.0).show(ui, |ui| self.top(ui));
-        if self.open.is_none() {
-            return;
+        if self.bottom {
+            egui::Panel::bottom("bottom").resizable(true).default_size(190.0).size_range(110.0..=420.0).show(ui, |ui| self.bottom(ui));
+        } else {
+            egui::Panel::bottom("bottom line").exact_size(34.0).show(ui, |ui| self.bottom_bar(ui));
         }
-        egui::Panel::bottom("bottom").resizable(true).default_size(176.0).size_range(90.0..=420.0).show(ui, |ui| self.bottom(ui));
-        egui::Panel::left("left").resizable(true).default_size(262.0).size_range(200.0..=420.0).show(ui, |ui| {
+        // 小さい窓では、3D ビューの場所を残す
+        let room = ui.available_width();
+        let (left, right) = ((room * 0.2).clamp(200.0, 262.0), (room * 0.24).clamp(280.0, 316.0));
+        egui::Panel::left("left").resizable(true).default_size(left).size_range(190.0..=420.0).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match self.stage {
                 Stage::Modeling => self.left(ui),
                 Stage::World => self.world_left(ui),
                 Stage::Cinema => self.cinema_left(ui),
             });
         });
-        egui::Panel::right("right").resizable(true).default_size(306.0).size_range(270.0..=460.0).show(ui, |ui| {
+        egui::Panel::right("right").resizable(true).default_size(right).size_range(270.0..=460.0).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match self.stage {
                 Stage::Modeling => self.inspector(ui),
                 _ => self.world_inspector(ui),
@@ -127,95 +157,103 @@ impl App {
         });
     }
 
-    fn top(&mut self, ui: &mut egui::Ui) {
+    /// 上の 2 段。1 段目はどこにいるか、2 段目は何をしているか。
+    pub fn top(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        ui.horizontal_centered(|ui| {
-            ui.label(RichText::new("界").size(24.0).strong());
-            let (title, can_undo, can_redo) = self.open.as_ref().map_or((String::new(), false, false), |o| {
-                (o.snap.project.name.clone(), o.snap.state.parent.is_some(), !o.snap.project.redo.is_empty())
-            });
-            ui.label(RichText::new(title).size(15.0));
-            ui.separator();
-            for (s, name, tip) in [
-                (Stage::Modeling, "造形", "モデルを作り、測り、版を比べる"),
-                (Stage::World, "世界", "モデルを地形に並べ、空と光を決める"),
-                (Stage::Cinema, "撮影", "カメラを置いて撮る"),
-            ] {
-                if ui.add_enabled(self.open.is_some(), egui::Button::selectable(self.stage == s, name)).on_hover_text(tip).clicked() {
-                    self.stage = s;
+        let working = self.open.is_some() && !self.home;
+        egui::Panel::top("menu").exact_size(32.0).show(ui, |ui| {
+            let roomy = |s: &mut egui::Style| {
+                egui::containers::menu::menu_style(s);
+                s.spacing.button_padding = egui::vec2(8.0, 4.0);
+            };
+            ui.add_space(3.0);
+            egui::MenuBar::new().style(roomy).ui(ui, |ui| {
+                if ui
+                    .add(egui::Button::selectable(self.home && self.page.is_none(), "ホーム"))
+                    .on_hover_text("作品の一覧に戻る (Ctrl+H)")
+                    .clicked()
+                {
+                    self.go_home(&ctx);
                 }
-            }
-            ui.separator();
-            if ui.button("新規").clicked() {
-                self.new_name = Some(String::new());
-            }
-            if ui.button("開く").clicked() {
-                self.show_open = Some(self.kai.list_projects().unwrap_or_default());
-            }
-            let open = self.open.is_some();
-            if ui.add_enabled(open, egui::Button::new("取り込み")).on_hover_text(".glb / .blend を複製して取り込む").clicked()
-            {
-                let (tx, ctx) = (self.tx.clone(), ctx.clone());
-                std::thread::spawn(move || {
-                    if let Some(p) = rfd::FileDialog::new().add_filter("3D モデル", &["glb", "blend"]).pick_file() {
-                        let _ = tx.send(Msg::Import(p));
-                        ctx.request_repaint();
+                self.menus(ui);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(egui::Button::selectable(self.page.is_some(), "設定")).on_hover_text("Ctrl+,").clicked() {
+                        self.page = if self.page.is_some() { None } else { Some(crate::settings::Page::General) };
+                    }
+                    if ui.button("操作を探す").on_hover_text("名前で探して、すぐ実行する (Ctrl+K)").clicked() {
+                        self.run(&ctx, Cmd::Palette);
+                    }
+                    if let Some(o) = self.open.as_ref().filter(|_| working) {
+                        ui.separator();
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(egui::Label::new(RichText::new(&o.snap.project.name).strong()).truncate());
+                            ui.label(RichText::new("保存済み").color(MUTED).size(11.5)).on_hover_text("変えるたびに自動で保存されます");
+                        });
                     }
                 });
-            }
-            if ui.add_enabled(open, egui::Button::new("書き出し")).on_hover_text("シーン全体を GLB で exports/ に書き出す").clicked()
-            {
-                let file = format!("scene-{}.glb", kai_core::time::now().replace(':', ""));
-                if let Some(v) = self.act("書き出し", |k, s, _| k.export_scene(s, &file)) {
-                    self.say(format!("{} に書き出しました", v["path"].as_str().unwrap_or("")), GOOD);
-                    for w in v["warnings"].as_array().into_iter().flatten().take(3) {
-                        self.say(w.as_str().unwrap_or("").to_string(), WARN);
+            });
+        });
+        if !working || self.page.is_some() {
+            return;
+        }
+        egui::Panel::top("tools").exact_size(44.0).show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                for (s, c, name, tip) in [
+                    (Stage::Modeling, Cmd::Modeling, "造形", "モデルを作り、測り、版を比べる (Ctrl+1)"),
+                    (Stage::World, Cmd::World, "世界", "モデルを地形に並べ、空と光を決める (Ctrl+2)"),
+                    (Stage::Cinema, Cmd::Cinema, "撮影", "カメラを置いて撮る (Ctrl+3)"),
+                ] {
+                    let b = egui::Button::selectable(self.stage == s, RichText::new(name).size(15.0)).min_size(egui::vec2(66.0, 30.0));
+                    if ui.add(b.frame_when_inactive(true)).on_hover_text(tip).clicked() {
+                        self.run(&ctx, c);
                     }
                 }
-            }
-            if ui.button("スマホ").on_hover_text("自分用の預かり先と、登録したスマホ").clicked() {
-                self.open_phone(&ctx);
-            }
-            ui.separator();
-            let (can_undo, can_redo) = if self.stage == Stage::Modeling { (can_undo, can_redo) } else { self.world_can_step() };
-            let key = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, k)) && !ctx.egui_wants_keyboard_input();
-            let (z, y) = (key(egui::Key::Z), key(egui::Key::Y));
-            if ui.add_enabled(can_undo, egui::Button::new("元に戻す")).clicked() || (z && can_undo) {
-                match self.stage {
-                    Stage::Modeling => drop(self.act("元に戻す", |k, s, e| k.undo(s, e.base_generation))),
-                    _ => self.world_undo(),
+                ui.separator();
+                for c in [Cmd::Undo, Cmd::Redo] {
+                    let (e, why) = (entry(c), self.blocked(c));
+                    let r = ui.add_enabled(why.is_none(), egui::Button::new(e.name));
+                    if r.on_hover_text(e.key_text()).on_disabled_hover_text(why.unwrap_or("")).clicked() {
+                        self.run(&ctx, c);
+                    }
                 }
-            }
-            if ui.add_enabled(can_redo, egui::Button::new("やり直す")).clicked() || (y && can_redo) {
-                match self.stage {
-                    Stage::Modeling => drop(self.act("やり直す", |k, s, e| k.redo(s, e.base_generation))),
-                    _ => self.world_redo(),
-                }
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                for e in self.engines.as_array().into_iter().flatten().rev() {
-                    let (c, note) = match e["status"].as_str() {
-                        Some("available") => (GOOD, e["version"].as_str().unwrap_or("")),
-                        Some("unavailable") => (BAD, "使えません"),
-                        _ => (MUTED, "未実装"),
-                    };
-                    ui.label(RichText::new(format!("{} {note}", e["name"].as_str().unwrap_or(""))).color(c).size(12.0))
-                        .on_hover_text(e["reason"].as_str().unwrap_or("使えます"));
-                    ui.add_space(4.0);
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("スマホへ送る").on_hover_text("選んだモデルを送る。預けたものと、登録したスマホも見られる").clicked()
+                    {
+                        self.run(&ctx, Cmd::Phone);
+                    }
+                });
             });
         });
     }
 
+    /// 処理の一覧を広げて見せる。
+    pub fn show_jobs(&mut self) {
+        self.tab = Tab::Jobs;
+        self.bottom = true;
+    }
+
+    pub fn add_primitive(&mut self, p: Primitive) {
+        self.stage = Stage::Modeling;
+        let t = Transform { translation: [0.0, p.nominal_size()[1] / 2.0, 0.0], ..Default::default() };
+        let made = self.act(&format!("{}を追加", p.label()), |k, s, e| {
+            k.create_primitive(s, e, p.label(), Recipe { primitive: p, material: Material::default() }, t, About::note("基本形状を作成"))
+        });
+        if let (Some(c), Some(o)) = (made, &mut self.open) {
+            o.selected = c.node_id;
+            self.view.fit = o.snap.state.nodes.len() == 1;
+        }
+    }
+
     fn left(&mut self, ui: &mut egui::Ui) {
-        section(ui, "シーン");
+        section(ui, "モデル");
         let Some(o) = &self.open else { return };
         let nodes = o.snap.state.nodes.clone();
         if nodes.is_empty() {
-            ui.label(RichText::new("まだ何もありません。下の「追加」から形を置くか、AI に頼んでください。").color(MUTED));
+            ui.label(RichText::new("まだ何もありません。下の「形を足す」から始めるか、.glb / .blend を窓に落としてください。AI にも頼めます (ヘルプ → AI とつなぐ)。").color(MUTED));
         }
         let mut click = None;
         let mut toggle = None;
+        let mut menu = None;
         let mut stack: Vec<(usize, usize)> =
             nodes.iter().enumerate().rev().filter(|(_, n)| n.parent.is_none()).map(|(i, _)| (i, 0)).collect();
         while let Some((i, depth)) = stack.pop() {
@@ -226,9 +264,18 @@ impl App {
                 if ui.checkbox(&mut v, "").on_hover_text("表示").changed() {
                     toggle = Some((n.id.clone(), v));
                 }
-                if ui.selectable_label(o.selected.as_ref() == Some(&n.id), &n.name).clicked() {
+                let r = ui.selectable_label(o.selected.as_ref() == Some(&n.id), &n.name);
+                if r.clicked() || r.secondary_clicked() {
                     click = Some(n.id.clone());
                 }
+                r.context_menu(|ui| {
+                    for c in [Cmd::Fit, Cmd::Final, Cmd::Phone, Cmd::Remove] {
+                        if ui.button(entry(c).name).clicked() {
+                            menu = Some(c);
+                            ui.close();
+                        }
+                    }
+                });
                 if let Some(r) = o.current(n) {
                     ui.label(RichText::new(format!("{} r{}", engine_name(&r.provenance.engine), r.number)).color(MUTED).size(11.5));
                 }
@@ -241,59 +288,38 @@ impl App {
             }
             o.selected = Some(id);
         }
+        if let Some(c) = menu {
+            self.run(&ui.ctx().clone(), c);
+        }
         if let Some((id, v)) = toggle {
             self.patch(if v { "表示" } else { "非表示" }, &id, NodePatch { visible: Some(v), ..Default::default() });
         }
 
-        section(ui, "追加 (界のエンジン)");
-        let mut add = None;
+        section(ui, "形を足す");
         ui.horizontal_wrapped(|ui| {
-            for p in [
-                Primitive::Box { size: [1.0; 3] },
-                Primitive::Sphere { radius: 0.5, segments: 48 },
-                Primitive::Cylinder { radius: 0.5, height: 1.0, segments: 48 },
-                Primitive::Plane { size: [4.0, 4.0] },
-            ] {
-                if ui.button(p.label()).clicked() {
-                    add = Some(p);
+            for (c, name) in [(Cmd::AddBox, "箱"), (Cmd::AddSphere, "球"), (Cmd::AddCylinder, "円柱"), (Cmd::AddPlane, "平面")] {
+                if ui.button(name).clicked() {
+                    self.run(&ui.ctx().clone(), c);
                 }
             }
         });
-        if let Some(p) = add {
-            let t = Transform { translation: [0.0, p.nominal_size()[1] / 2.0, 0.0], ..Default::default() };
-            let made = self.act(&format!("{}を追加", p.label()), |k, s, e| {
-                k.create_primitive(
-                    s,
-                    e,
-                    p.label(),
-                    Recipe { primitive: p, material: Material::default() },
-                    t,
-                    About::note("基本形状を作成"),
-                )
-            });
-            if let (Some(c), Some(o)) = (made, &mut self.open) {
-                o.selected = c.node_id;
-                self.view.fit = o.snap.state.nodes.len() == 1;
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("部品を作る…").on_hover_text("Blender か SolidCraft で、角の丸い部品や厳密な寸法の部品を作る").clicked()
+            {
+                self.run(&ui.ctx().clone(), Cmd::Part);
             }
-        }
-        section(ui, "追加 (外部エンジン)");
-        if ui.button("部品を作る…").clicked() {
-            self.part_form = Some(PartForm {
-                solid: false,
-                name: "部品".into(),
-                shape: Shape::Box,
-                size: [1.0; 3],
-                bevel: 0.05,
-                material: Material::default(),
-            });
-        }
+            if ui.button("取り込む…").on_hover_text(".glb / .blend を複製して取り込む (Ctrl+I)").clicked() {
+                self.run(&ui.ctx().clone(), Cmd::Import);
+            }
+        });
         self.revisions(ui);
     }
 
     fn revisions(&mut self, ui: &mut egui::Ui) {
         let Some(o) = &self.open else { return };
         let Some(asset) = o.node().and_then(|n| o.asset(n.asset.as_ref()?)) else { return };
-        section(ui, "リビジョン (元の版は消えません)");
+        section(ui, "版");
+        ui.label(RichText::new("直すたびに増えます。元の版は消えません。").color(MUTED).size(11.5));
         let revs: Vec<Revision> = o.revisions.get(&asset.id).cloned().unwrap_or_default();
         let (asset_id, current) = (asset.id.clone(), asset.current.clone());
         let (mut use_rev, mut compare) = (None, None);
@@ -316,15 +342,9 @@ impl App {
                     }
                     let s = r.measurement.size;
                     ui.label(
-                        RichText::new(format!(
-                            "{:.3} × {:.3} × {:.3} m　{}",
-                            s[0],
-                            s[1],
-                            s[2],
-                            r.created_at.replace('T', " ").replace('Z', " UTC")
-                        ))
-                        .color(MUTED)
-                        .size(11.5),
+                        RichText::new(format!("{:.3} × {:.3} × {:.3} m　{}", s[0], s[1], s[2], kai_core::time::local(&r.created_at)))
+                            .color(MUTED)
+                            .size(11.5),
                     );
                     ui.horizontal(|ui| {
                         if here {
@@ -341,7 +361,7 @@ impl App {
                 });
         }
         if let Some(id) = use_rev {
-            self.act("リビジョンを切り替え", |k, s, e| k.set_current(s, e, &asset_id, &id));
+            self.act("版を切り替え", |k, s, e| k.set_current(s, e, &asset_id, &id));
             if let Some(o) = &mut self.open {
                 o.compare = None;
                 o.draft_recipe = None;
@@ -357,23 +377,41 @@ impl App {
     fn inspector(&mut self, ui: &mut egui::Ui) {
         let Some(o) = &self.open else { return };
         let Some(node) = o.node().cloned() else {
-            section(ui, "インスペクター");
-            ui.label(RichText::new("モデルを選ぶと、寸法・材質・由来・検証結果を確認できます。").color(MUTED));
-            section(ui, "操作");
-            for l in [
-                "左ドラッグ: 回転",
-                "右・中ドラッグ: 平行移動",
-                "ホイール: 拡大・縮小",
-                "F: 全体を表示　W: ワイヤー",
-                "1 / 3 / 7: 正面 / 右 / 上　G: 移動",
-            ] {
-                ui.label(l);
+            section(ui, "選んだもの");
+            ui.label(RichText::new("左の一覧か 3D ビューでモデルを選ぶと、寸法・材質・検証・スマホへの送信がここに出ます。").color(MUTED));
+            section(ui, "3D ビューの操作");
+            egui::Grid::new("mouse").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
+                for (a, b) in crate::settings::MOUSE.iter().take(4) {
+                    ui.label(RichText::new(*a).color(MUTED));
+                    ui.label(*b);
+                    ui.end_row();
+                }
+            });
+            if ui.button("ショートカットを全部見る").clicked() {
+                self.run(&ui.ctx().clone(), Cmd::Keys);
             }
             return;
         };
         let rev = o.current(&node).cloned();
-        if o.compare.is_some() {
+        let comparing = o.compare.is_some();
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(&node.name).size(18.0).strong());
+            if let Some(r) = &rev {
+                ui.label(RichText::new(format!("{} r{}", engine_name(&r.provenance.engine), r.number)).color(MUTED));
+                let (t, c) = status(r.status);
+                ui.label(RichText::new(t).color(c).size(12.0));
+            }
+        });
+        if comparing {
             self.compare_ui(ui);
+        }
+        if let Some(r) = &rev {
+            egui::Frame::NONE.fill(Color32::from_rgb(38, 43, 49)).corner_radius(6.0).inner_margin(10.0).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new("決定してスマホへ").size(14.0).strong());
+                self.final_ui(ui, r);
+            });
         }
         self.name_and_place(ui, &node);
         if let Some(r) = &rev {
@@ -382,17 +420,15 @@ impl App {
             }
             self.material_override(ui, &node, r);
             self.facts(ui, r);
-            self.final_ui(ui, r);
             self.reviews(ui, r);
         }
         ui.add_space(12.0);
-        if ui.button(RichText::new("シーンから外す").color(BAD)).on_hover_text("モデルと履歴は残ります。「元に戻す」で戻せます").clicked()
+        if ui
+            .button(RichText::new("シーンから外す").color(BAD))
+            .on_hover_text("モデルと版は残ります。「元に戻す」で戻せます (Delete)")
+            .clicked()
         {
-            self.act("シーンから外す", |k, s, e| k.remove_node(s, e, &node.id));
-            if let Some(o) = &mut self.open {
-                o.selected = None;
-                o.compare = None;
-            }
+            self.run(&ui.ctx().clone(), Cmd::Remove);
         }
         ui.add_space(12.0);
     }
@@ -441,7 +477,7 @@ impl App {
 
     fn recipe_ui(&mut self, ui: &mut egui::Ui, asset: &str, rev: &str, recipe: &Recipe) {
         let Some(o) = &mut self.open else { return };
-        section(ui, "形状の寸法 (m)");
+        section(ui, "形の寸法 (m)");
         let mut d = o.draft_recipe.as_ref().filter(|(id, _)| id == rev).map_or(recipe.clone(), |d| d.1.clone());
         let num = |ui: &mut egui::Ui, name: &str, v: &mut f32| {
             ui.horizontal(|ui| {
@@ -558,7 +594,7 @@ impl App {
         for w in &r.warnings {
             ui.label(RichText::new(w).color(WARN).size(12.0));
         }
-        section(ui, "由来");
+        section(ui, "作られ方");
         ui.label(format!("{} {}　r{}", engine_name(&r.provenance.engine), r.provenance.engine_version, r.number));
         if let Some(p) = &r.provenance.prompt {
             ui.label(RichText::new(format!("依頼: {p}")).size(12.5));
@@ -587,72 +623,118 @@ impl App {
                 let p: RenderParams = serde_json::from_value(json!({"revision_id": r.id, "yaw_deg": self.view.camera.yaw.to_degrees(), "pitch_deg": self.view.camera.pitch.to_degrees().clamp(-89.0, 89.0)})).expect("defaults");
                 self.act("描画", |k, s, _| k.render(s, p, JobOptions::default()));
             }
-            if r.files.iter().any(|f| f.name.ends_with(".blend")) && ui.button("Blender で開く").on_hover_text("原本の複製を開く。直したものは「取り込み」で戻せる").clicked()
+            if r.files.iter().any(|f| f.name.ends_with(".blend")) && ui.button("Blender で開く").on_hover_text("原本の複製を開く。直したものは「取り込む」で戻せる").clicked()
                 && let Some(v) = self.act("Blender で開く", |k, s, _| k.open_in_blender(s, &r.id)) {
                     self.say(format!("複製 {} を開きました", v["work_copy"].as_str().unwrap_or("")), GOOD);
                 }
         });
     }
 
-    /// 決定版と棚 (ADR 0017)。決めても送らない。送るのは「棚へ送る」を押したときだけ。
-    fn final_ui(&mut self, ui: &mut egui::Ui, r: &Revision) {
-        section(ui, "決定版");
+    /// 決めて、書き出して、棚へ送るまで (ADR 0017)。決めても送らない。送るのは「棚へ送る」を押したときだけ。
+    pub fn final_ui(&mut self, ui: &mut egui::Ui, r: &Revision) {
         let Some(o) = &self.open else { return };
         let Some(d) = o.finals.get(&r.asset_id).cloned() else { return };
         let mut mine = false;
+        let (mut text, mut color) = ("まだ決めていません".to_string(), MUTED);
         match &d.last {
-            Err(e) => {
-                ui.add(egui::Label::new(RichText::new(&e.message).color(BAD)).wrap());
-            }
-            Ok(f) => match f.as_ref().and_then(|f| f.revision_id.as_ref()) {
-                Some(id) => {
+            Err(e) => (text, color) = (e.message.clone(), BAD),
+            Ok(f) => {
+                if let Some(id) = f.as_ref().and_then(|f| f.revision_id.as_ref()) {
                     mine = *id == r.id;
                     let name = o.revision(id).map_or("記録にない版".into(), |x| format!("r{}", x.number));
-                    ui.label(RichText::new(format!("決定版は {name}")).color(if mine { GOOD } else { WARN }));
+                    (text, color) = (format!("決定版は {name}"), if mine { GOOD } else { WARN });
                 }
-                None => {
-                    ui.label(RichText::new("まだ決めていません").color(MUTED));
-                }
-            },
+            }
         }
-        let job = o
-            .jobs
-            .iter()
-            .filter(|j| can_share(j, &r.id) && j.params["revision_ids"][0] == r.id.as_str())
-            .max_by(|a, b| a.created_at.cmp(&b.created_at))
-            .map(|j| j.id.clone());
-        let (mut set, mut send) = (None, None);
+        let first = |j: &&Job| j.kind == "review" && j.params["revision_ids"][0] == r.id.as_str();
+        let running = o.jobs.iter().filter(first).any(|j| !j.status.is_done());
+        let job =
+            o.jobs.iter().filter(|j| can_share(j, &r.id) && first(j)).max_by(|a, b| a.created_at.cmp(&b.created_at)).map(|j| j.id.clone());
+        let on_shelf = self.on_shelf(&r.asset_id);
+        let number = |ui: &mut egui::Ui, n: &str, done: bool| {
+            ui.label(RichText::new(n).color(if done { GOOD } else { ACCENT }).strong());
+        };
+
         ui.horizontal_wrapped(|ui| {
+            number(ui, "1", mine);
+            ui.label(RichText::new(text).color(color));
             if mine {
-                if ui.button("決定版を外す").on_hover_text("棚へ送ったものは残ります。棚からは「スマホ」の窓で外せます").clicked()
+                if ui
+                    .small_button("決定版を外す")
+                    .on_hover_text("棚へ送ったものは残ります。棚からは「スマホへ送る」の窓で外せます")
+                    .clicked()
                 {
-                    set = Some(None);
+                    self.decide(false);
                 }
             } else if ui.button("この版を決定版にする").on_hover_text("1 モデルに 1 つ。決めるだけで、送信はしない").clicked()
             {
-                set = Some(Some(r.id.clone()));
+                self.decide(true);
             }
-            if mine && self.phone.on {
-                let b = ui.add_enabled(!self.phone.busy && job.is_some(), egui::Button::new("棚へ送る"));
-                let b = b.on_disabled_hover_text("先に、この版を「スマホ用に書き出す」で書き出してください");
-                if b.on_hover_text("人が外すまで、スマホの棚に置く").clicked() {
-                    send = job;
+        });
+        ui.horizontal_wrapped(|ui| {
+            number(ui, "2", job.is_some());
+            if running {
+                ui.spinner();
+                ui.label("書き出しています");
+            } else if job.is_some() {
+                ui.label(RichText::new("書き出し済み").color(GOOD));
+            } else if ui
+                .add_enabled(mine, egui::Button::new("スマホ用に書き出す"))
+                .on_hover_text("全周の画像と回せる 3D を 1 つのファイルにする。送信はしない")
+                .on_disabled_hover_text("先に、この版を決定版にしてください")
+                .clicked()
+            {
+                self.export_for_phone(vec![r.id.clone()]);
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            number(ui, "3", on_shelf == Some(r.number.into()));
+            if self.phone.on {
+                let why = if !mine {
+                    "先に、この版を決定版にしてください"
+                } else {
+                    "先に「スマホ用に書き出す」で書き出してください"
+                };
+                let b = ui.add_enabled(!self.phone.busy && mine && job.is_some(), egui::Button::new("棚へ送る"));
+                if b.on_disabled_hover_text(why).on_hover_text("人が外すまで、スマホの棚に置く").clicked()
+                    && let Some(job) = job
+                {
+                    self.shelve(ui.ctx(), job);
+                }
+                if let Some(n) = on_shelf {
+                    ui.label(RichText::new(format!("棚には r{n}")).color(MUTED).size(12.0));
+                }
+            } else {
+                ui.label("棚へ送る");
+                if ui.button("宛先を設定する").on_hover_text("自分の預かり先を登録すると、送れるようになる").clicked()
+                {
+                    self.page = Some(Page::Phone);
                 }
             }
         });
-        if let Some(rev) = set
-            && let Some(f) = self.act("決定版", |k, s, _| k.set_final(s, &r.asset_id, rev.as_deref(), d.seq))
+    }
+
+    /// 選んでいるモデルの今の版を、決定版にする・外す。
+    pub fn decide(&mut self, on: bool) {
+        let Some(o) = &self.open else { return };
+        let Some((asset, rev)) = o.node().and_then(|n| o.current(n)).map(|r| (r.asset_id.clone(), r.id.clone())) else { return };
+        let Some(seq) = o.finals.get(&asset).map(|d| d.seq) else { return };
+        if let Some(f) = self.act("決定版", |k, s, _| k.set_final(s, &asset, on.then_some(rev.as_str()), seq))
             && let Some(o) = &mut self.open
         {
-            o.finals.insert(r.asset_id.clone(), crate::watch::Decision { seq: f.seq, last: Ok(Some(f)) });
-        }
-        if let Some(job) = send {
-            self.shelve(ui.ctx(), job);
+            o.finals.insert(asset, crate::watch::Decision { seq: f.seq, last: Ok(Some(f)) });
         }
     }
 
+    fn export_for_phone(&mut self, ids: Vec<String>) {
+        let p: ReviewParams = serde_json::from_value(json!({"revision_ids": ids})).expect("defaults");
+        self.act("スマホ用に書き出す", |k, s, _| k.export_review(s, p, JobOptions::default()).map(drop));
+    }
+
+    /// 期限付きで見せて、返事をもらう。
     fn reviews(&mut self, ui: &mut egui::Ui, r: &Revision) {
-        section(ui, "スマホのレビュー");
+        section(ui, "期限付きのレビュー");
+        ui.label(RichText::new("決める前の版を 7 日だけ見せて、コメントをもらいます。").color(MUTED).size(12.0));
         if let Some(o) = &self.open {
             for v in o.reviews.iter().filter(|v| v.reply.revision_id == r.id) {
                 use kai_core::review::Verdict;
@@ -669,14 +751,12 @@ impl App {
         }
         ui.horizontal_wrapped(|ui| {
             if ui
-                .button("スマホ用に書き出す")
+                .button("レビュー用に書き出す")
                 .on_hover_text("この版 (比較中なら 2 つ) を、全周の画像付きの HTML にする。送信はしない")
                 .clicked()
             {
                 let other = self.open.as_ref().and_then(|o| o.compare.as_ref()).map(|c| c.1.clone()).filter(|b| *b != r.id);
-                let ids: Vec<String> = std::iter::once(r.id.clone()).chain(other).collect();
-                let p: ReviewParams = serde_json::from_value(json!({"revision_ids": ids})).expect("defaults");
-                self.act("スマホ用に書き出す", |k, s, _| k.export_review(s, p, JobOptions::default()).map(drop));
+                self.export_for_phone(std::iter::once(r.id.clone()).chain(other).collect());
             }
             let ready = self
                 .phone
@@ -685,7 +765,7 @@ impl App {
                 .flatten();
             if let Some(job) = ready.map(|j| j.id.clone())
                 && ui
-                    .add_enabled(!self.phone.busy, egui::Button::new("スマホへ送る"))
+                    .add_enabled(!self.phone.busy, egui::Button::new("レビューを送る"))
                     .on_hover_text("この版の最新の書き出しを、自分用の預かり先へ送る")
                     .clicked()
             {
@@ -749,42 +829,63 @@ impl App {
         }
     }
 
-    fn bottom(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            let running = self.open.as_ref().map_or(0, |o| o.jobs.iter().filter(|j| !j.status.is_done()).count());
-            ui.selectable_value(&mut self.tab, Tab::Jobs, if running > 0 { format!("ジョブ ({running} 実行中)") } else { "ジョブ".into() });
-            ui.selectable_value(&mut self.tab, Tab::Motion, "動き");
-            ui.selectable_value(&mut self.tab, Tab::Engines, "エンジン・AI 接続");
+    /// 縮めているときも、広げているときも出る 1 行。
+    fn bottom_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_centered(|ui| {
+            let empty = vec![];
+            let jobs = self.open.as_ref().map_or(&empty, |o| &o.jobs);
+            let running = jobs.iter().filter(|j| !j.status.is_done()).count();
+            let tab = if running > 0 { format!("処理 ({running} 実行中)") } else { "処理".into() };
+            let (text, color) = match (jobs.iter().find(|j| !j.status.is_done()), jobs.first()) {
+                (Some(j), _) => {
+                    let done = j.progress.map_or(String::new(), |p| format!(" {:.0} %", p * 100.0));
+                    (format!("{}{done}　{}", job_name(j), j.message), ACCENT)
+                }
+                (None, Some(j)) if j.status == JobStatus::Failed => (format!("{} が失敗しました: {}", job_name(j), j.message), BAD),
+                _ => ("動いている処理はありません".into(), MUTED),
+            };
+            for (t, name) in [(Tab::Jobs, tab.as_str()), (Tab::Motion, "動き")] {
+                if ui.add(egui::Button::selectable(self.bottom && self.tab == t, name)).clicked() {
+                    // 開いているものをもう一度押すと縮む
+                    self.bottom = !(self.bottom && self.tab == t);
+                    self.tab = t;
+                }
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let s = self.view.stats();
-                let mem = self.memory.1.map_or("-".into(), |m| format!("{} MB", m / 1024 / 1024));
-                let t = format!(
-                    "三角形 {}　描画 {}　形状の GPU メモリ {:.1} MB　界の RAM {mem}　描画の準備 {:.1} ms",
-                    s.triangles,
-                    s.draws,
-                    s.geometry_bytes as f64 / 1048576.0,
-                    self.view.cpu_ms
-                );
-                ui.label(RichText::new(t).color(MUTED).size(11.5));
+                if ui.button(if self.bottom { "縮める" } else { "広げる" }).on_hover_text("Ctrl+J").clicked() {
+                    self.bottom ^= true;
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(text).color(color).size(12.5)).truncate());
+                });
             });
         });
+    }
+
+    fn bottom(&mut self, ui: &mut egui::Ui) {
+        ui.allocate_ui(egui::vec2(ui.available_width(), 28.0), |ui| self.bottom_bar(ui));
         ui.separator();
         egui::ScrollArea::vertical().id_salt("bottom").auto_shrink(false).show(ui, |ui| match self.tab {
             Tab::Jobs => self.jobs(ui),
             Tab::Motion if self.stage != Stage::Modeling => self.world_motion(ui),
             Tab::Motion => self.motion(ui),
-            Tab::Engines => self.engine_info(ui),
         });
     }
 
     fn jobs(&mut self, ui: &mut egui::Ui) {
         let Some(o) = &self.open else { return };
         if o.jobs.is_empty() {
-            ui.label(RichText::new("外部エンジンのジョブはまだありません。").color(MUTED));
+            ui.label(
+                RichText::new(
+                    "まだ処理はありません。部品の生成、.blend の取り込み、スマホ用の書き出しなど、時間のかかる仕事がここに並びます。",
+                )
+                .color(MUTED),
+            );
         }
-        let (mut cancel, mut retry) = (None, None);
+        let (mut cancel, mut retry, mut show, mut engines) = (None, None, None, false);
         for j in o.jobs.iter().take(50) {
-            ui.horizontal(|ui| {
+            let failed = j.status.is_done() && j.status != JobStatus::Succeeded;
+            ui.horizontal_wrapped(|ui| {
                 let (t, c) = match j.status {
                     JobStatus::Queued => ("待機", MUTED),
                     JobStatus::Running => ("実行中", ACCENT),
@@ -795,39 +896,56 @@ impl App {
                 };
                 ui.add_sized([48.0, 20.0], egui::Label::new(RichText::new(t).color(c)));
                 ui.label(job_name(j));
-                ui.label(RichText::new(origin_name(&j.origin)).color(MUTED).size(12.0));
-                if j.status.is_done() {
-                    if let Some(ms) = j.elapsed_ms {
-                        ui.label(RichText::new(format!("{:.1} 秒", ms as f64 / 1000.0)).color(MUTED));
-                    }
-                    let text = j.result.as_ref().and_then(|r| r["path"].as_str()).unwrap_or(if j.status == JobStatus::Succeeded {
-                        ""
-                    } else {
-                        &j.message
-                    });
-                    ui.add(egui::Label::new(text).truncate()).on_hover_text(text);
-                    if j.status != JobStatus::Succeeded && ui.small_button("やり直す").clicked() {
-                        retry = Some(j.id.clone());
-                    }
-                } else {
-                    ui.add(
-                        egui::ProgressBar::new(j.progress.unwrap_or(0.0))
-                            .desired_width(180.0)
-                            .fill(Color32::from_rgb(60, 126, 143))
-                            .show_percentage(),
-                    );
+                let took =
+                    j.elapsed_ms.filter(|_| j.status.is_done()).map_or(String::new(), |ms| format!("　{:.1} 秒", ms as f64 / 1000.0));
+                let when = kai_core::time::local(&j.created_at);
+                ui.label(RichText::new(format!("{}　{when}{took}", origin_name(&j.origin))).color(MUTED).size(12.0));
+                if !j.status.is_done() {
+                    let bar = egui::ProgressBar::new(j.progress.unwrap_or(0.0)).desired_width(160.0).fill(Color32::from_rgb(60, 126, 143));
+                    ui.add(bar.show_percentage());
                     if ui.small_button("中止").clicked() {
                         cancel = Some(j.id.clone());
                     }
                     ui.label(&j.message);
                 }
+                if failed && ui.small_button("処理をやり直す").on_hover_text("同じ内容で、新しい処理として始める").clicked()
+                {
+                    retry = Some(j.id.clone());
+                }
+                if failed && j.error.as_ref().is_some_and(|e| e.code == "engine_unavailable") && ui.small_button("エンジンの設定").clicked()
+                {
+                    engines = true;
+                }
+                if let Some(path) = j.result.as_ref().and_then(|r| r["path"].as_str())
+                    && ui.small_button("場所を開く").on_hover_text(path).clicked()
+                {
+                    show = Some(path.to_string());
+                }
             });
+            if failed {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(56.0);
+                    ui.label(RichText::new(&j.message).size(12.5));
+                    let code = match j.status {
+                        JobStatus::Interrupted => "interrupted",
+                        JobStatus::Cancelled => "cancelled",
+                        _ => j.error.as_ref().map_or("", |e| e.code.as_str()),
+                    };
+                    ui.label(RichText::new(format!("→ {}", next_step(code))).color(ACCENT).size(12.5));
+                });
+            }
         }
         if let Some(id) = cancel {
             self.act("中止", |_, s, _| s.request_cancel(&id));
         }
         if let Some(id) = retry {
             self.act("やり直し", |k, s, _| k.retry(s, &id, None));
+        }
+        if let Some(p) = show {
+            self.act("場所を開く", |k, s, _| k.show_file(s, &p));
+        }
+        if engines {
+            self.page = Some(Page::Engines);
         }
     }
 
@@ -853,12 +971,12 @@ impl App {
         let mut commit = false;
         let mut settle = None;
         ui.horizontal(|ui| {
-            if ui.button(format!("{time:.2} 秒に、インスペクターの姿勢を記録")).clicked() {
+            if ui.button(format!("{time:.2} 秒に、右の欄の姿勢を記録")).clicked() {
                 keys.push(Keyframe { time, transform: node.transform });
                 commit = true;
             }
             if !keys.is_empty()
-                && ui.button("この時刻の姿勢をインスペクターへ").clicked()
+                && ui.button("この時刻の姿勢を右の欄へ").clicked()
                 && let Some(t) = sample(&keys, time)
             {
                 settle = Some(t);
@@ -885,25 +1003,7 @@ impl App {
         }
     }
 
-    /// 下の欄は低いので、左右に分けて、スクロールしなくても AI の設定まで見えるようにする。
-    fn engine_info(&mut self, ui: &mut egui::Ui) {
-        ui.columns(2, |c| {
-            for e in self.engines.as_array().into_iter().flatten() {
-                c[0].horizontal(|ui| {
-                    ui.strong(e["name"].as_str().unwrap_or(""));
-                    ui.label(e["version"].as_str().or(e["reason"].as_str()).unwrap_or(""));
-                });
-            }
-            if c[0].button("エンジンを探し直す").clicked() {
-                self.background(c[0].ctx(), |k| Msg::Engines(k.engines()));
-            }
-            self.connect_info(&mut c[1]);
-        });
-    }
-
     pub fn dialogs(&mut self, ctx: &egui::Context) {
-        let window =
-            |t: &str| egui::Window::new(t.to_owned()).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, -40.0]);
         if let Some(mut text) = self.reply.take() {
             let (mut keep, mut go) = (true, false);
             window("スマホの返事を貼る").show(ctx, |ui| {
@@ -926,7 +1026,7 @@ impl App {
         }
         if let Some(mut name) = self.new_name.take() {
             let (mut keep, mut go) = (true, false);
-            window("新しいプロジェクト").show(ctx, |ui| {
+            window("新しい作品").show(ctx, |ui| {
                 ui.label(RichText::new(format!("保存先: {}", kai_core::relocate::short(&self.kai.workspace))).color(MUTED));
                 let r = ui.add(egui::TextEdit::singleline(&mut name).hint_text("名前").desired_width(360.0));
                 if name.is_empty() {
@@ -946,69 +1046,18 @@ impl App {
                 self.open_store(ctx, r);
             }
         }
-        if let Some(list) = self.show_open.take().filter(|_| self.new_name.is_none()) {
-            let mut keep = true;
-            let mut pick = None;
-            window("プロジェクトを開く").show(ctx, |ui| {
-                ui.set_min_width(420.0);
-                match self.kai.workspace_problem() {
-                    Some(e) => {
-                        ui.colored_label(WARN, e.message);
-                    }
-                    None if list.is_empty() => {
-                        ui.label("まだプロジェクトがありません。");
-                    }
-                    None => {}
-                }
-                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                    for p in &list {
-                        let name = p["project"].as_str().unwrap_or("");
-                        ui.horizontal(|ui| {
-                            if ui.add_enabled(p["error"].is_null(), egui::Button::new(name)).clicked() {
-                                pick = Some(name.to_string());
-                            }
-                            let note = p["error"]["message"]
-                                .as_str()
-                                .map_or_else(|| format!("モデル {}　{}", p["nodes"], p["updated_at"].as_str().unwrap_or("")), String::from);
-                            ui.label(RichText::new(note).color(MUTED).size(12.0));
-                        });
-                    }
-                });
-                self.takeover_ui(ui);
-                ui.separator();
-                ui.horizontal(|ui| {
-                    if ui.button("新しく作る").clicked() {
-                        self.new_name = Some(String::new());
-                    }
-                    if ui.button("ほかのフォルダ…").clicked() {
-                        let (tx, ctx) = (self.tx.clone(), ctx.clone());
-                        std::thread::spawn(move || {
-                            if let Some(p) = rfd::FileDialog::new().pick_folder() {
-                                let _ = tx.send(Msg::OpenFolder(p));
-                                ctx.request_repaint();
-                            }
-                        });
-                    }
-                    if self.open.is_some() && ui.button("閉じる").clicked() {
-                        keep = false;
-                    }
-                });
-            });
-            if keep {
-                self.show_open = Some(list);
-            }
-            if let Some(n) = pick {
-                let r = self.kai.open_project(&n);
-                self.open_store(ctx, r);
-            }
-        }
         if let Some(mut f) = self.part_form.take() {
             let (mut keep, mut go) = (true, false);
-            window("外部エンジンで部品を作る").show(ctx, |ui| {
+            window("部品を作る").show(ctx, |ui| {
+                let ready =
+                    |id: &str| self.engines.as_array().is_none_or(|a| a.iter().any(|e| e["id"] == id && e["status"] == "available"));
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut f.solid, false, "Blender").on_hover_text("自由な形と材質。編集できる .blend が残る");
                     ui.selectable_value(&mut f.solid, true, "SolidCraft").on_hover_text("厳密な寸法のソリッド。CAD の原本と STEP が残る");
                 });
+                if !ready(if f.solid { "solidcraft" } else { "blender" }) {
+                    ui.colored_label(WARN, "このエンジンが見つかりません。設定の「エンジン」に理由が出ています");
+                }
                 ui.text_edit_singleline(&mut f.name);
                 ui.horizontal(|ui| {
                     for (s, n) in [
@@ -1056,7 +1105,7 @@ impl App {
                     })
                     .is_some()
                 {
-                    self.tab = Tab::Jobs;
+                    self.show_jobs();
                     keep = false;
                 }
             }
@@ -1071,7 +1120,7 @@ impl App {
         if self.notes.is_empty() {
             return;
         }
-        egui::Area::new(egui::Id::unique("toasts")).anchor(egui::Align2::CENTER_TOP, [0.0, 100.0]).interactable(false).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("toasts")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -56.0]).interactable(false).show(ctx, |ui| {
             for n in &self.notes {
                 egui::Frame::popup(ui.style()).stroke((1.0, n.color)).show(ui, |ui| {
                     ui.set_max_width(520.0);

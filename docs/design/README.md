@@ -1,18 +1,21 @@
 # 画面
 
-- モック (構成の正本): [mock.html](mock.html)
+- モック (構成の正本): [mock-desktop.html](mock-desktop.html) — ホーム・造形・世界・撮影・設定 ([ADR 0020](../adr/0020-desktop-ux.md))
+- 入口: [ホーム](screens/home.png)・[操作を探す](screens/palette.png)・[見本の造形](screens/main-sample.png)・[一番小さい窓](screens/small.png)・[失敗した処理](screens/jobs.png)・設定の [描画と GPU](screens/settings-gpu.png) と [ショートカット](screens/settings-keys.png) と [エンジン](screens/settings-engines.png)
 - 実装の画面: [試作車](screens/main.png)・[2 つの版の比較](screens/compare.png)・[部品を作る窓](screens/part-dialog.png)・[スマホの窓](screens/phone-window.png)・[決定版と棚](screens/phone-shelf-window.png)・スマホの[棚](screens/phone-shelf.png) (402 × 874。中身は仮)・スマホの [3D](screens/phone-3d.jpg) と [レンダリング](screens/phone-turn.jpg) (402 × 780 で撮影)
 - 置き場と接続: [前の置き場からの引き継ぎ](screens/takeover.png)・[AI の設定](screens/ai-connect.png)
 - 世界と撮影: [世界](screens/world.png)・[空と太陽](screens/world-sky.png)・[撮影](screens/cinema.png)、モックは [mock-world.html](mock-world.html)
 - 画面は E2E テストが試作車 (`fixtures/screens/car.json`) を作って撮る。画面を変えたら撮り直す:
 
 ```powershell
-$env:KAI_UI_SHOTS="$PWD\docs\design\screens"; cargo test -p kai-app -- --ignored compares phone golden_world takes_works
+$env:KAI_UI_SHOTS="$PWD\docs\design\screens"; cargo xtask cargo test -p kai-app -- --ignored compares phone golden_world takes_works home_shows first_time smallest
 ```
 
 ## 方針
 
-- 3D ビューが主役。左は「何があるか」、右は「選んだものの中身」、下は「いま動いている処理」。
+- 3D ビューが主役。左は「何があるか」、右は「選んだものの中身」、下は「いま動いている処理」で、普段は 1 行。
+- 上の 1 段目は「どこにいるか」(ホーム・メニュー・探す・設定)、2 段目は「何をしているか」(モード・元に戻す・送る)。
+- 操作は `commands.rs` の一覧に足す。メニュー・パレット・ショートカットの表には、そこから出る。使えないときは隠さず、理由を出す。
 - 暗いグレーの上で、色は意味にだけ使う: 水色 = 選択・進行中、緑 = 合格・完了、黄 = 未検証・注意、赤 = 失敗。
 - 生成したエンジンと表示しているエンジンを、ビューの左下にいつも出す。
 - 選択中のモデルは枠で示し、材質の色を変えない。材質の判断を誤らせないため。
@@ -20,7 +23,7 @@ $env:KAI_UI_SHOTS="$PWD\docs\design\screens"; cargo test -p kai-app -- --ignored
 
 ## 世界と撮影
 
-- 上部で「造形」「世界」「撮影」を切り替える。左・右・下の役割は造形と同じ。
+- 2 段目で「造形」「世界」「撮影」を切り替える。左・右・下の役割は造形と同じ。
 - 右には、選んだものの設定だけを出す。全部を並べた設定画面は作らない。
 - スライダーを動かしている間は保存せず、離したときに 1 回の編集として保存する。「元に戻す」も世界ごとに 1 回分ずつ戻る。
 - 空と散布は動かしながら見え方が変わる。地形と道路は作り直しに 1〜2 秒かかるので、離してから変わる。
@@ -35,5 +38,5 @@ $env:KAI_UI_SHOTS="$PWD\docs\design\screens"; cargo test -p kai-app -- --ignored
 
 ## モックとの差
 
-- 「開く」の窓の「引き継ぐ」は、既定の置き場を使っていて、前の置き場に作品があるときだけ出る ([ADR 0018](../adr/0018-installer-and-workspace.md))。「エンジン」の欄には、界の版、AI の設定をコピーするボタン、「保存先を開く」がある。
+- 「引き継ぐ」は、既定の置き場を使っていて、前の置き場に作品があるときだけ、ホームと設定の「保存先」に出る ([ADR 0018](../adr/0018-installer-and-workspace.md))。
 - 部品の寸法は「この寸法で新しい版を作る」を押して確定する。動かすたびに版が増えるのを避けるため。

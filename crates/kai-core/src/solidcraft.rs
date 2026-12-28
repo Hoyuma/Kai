@@ -293,7 +293,7 @@ pub fn run(install: &Install, dir: &Path, plan: &Plan, timeout: Duration, cancel
             "engine_failed",
             match result["error"]["error"].as_str() {
                 Some(e) => format!("SolidCraft が形状を作れませんでした: {}", e.chars().take(300).collect::<String>()),
-                None => format!("SolidCraft が異常終了しました (終了コード {c})。ジョブのログを確認してください"),
+                None => format!("SolidCraft が異常終了しました (終了コード {c})。処理のログを確認してください"),
             },
         )),
     }

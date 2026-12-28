@@ -3,6 +3,7 @@ use crate::watch::{self, News, Watch};
 use eframe::egui::{self, Color32};
 use kai_core::geom::{Model, Transform};
 use kai_core::job::Job;
+use kai_core::library::SCALES;
 use kai_core::model::{Asset, Node, Recipe, Revision};
 use kai_core::service::{ImportParams, JobOptions, NodePatch, world_matrix};
 use kai_core::store::Snapshot;
@@ -25,6 +26,12 @@ pub enum Msg {
     Engines(Value),
     Import(PathBuf),
     OpenFolder(PathBuf),
+    /// 裏で作った作品
+    Opened(Result<Store, KaiError>),
+    /// 何回目に読んだ一覧か
+    Works(u64, Result<Vec<Value>, KaiError>),
+    /// 作品の場所と表紙
+    Cover(PathBuf, Option<egui::IconData>),
     Done(Result<String, KaiError>),
     Phone(crate::phone::News),
     World(crate::world::News),
@@ -76,7 +83,23 @@ pub struct App {
     pub tx: Sender<Msg>,
     rx: Receiver<Msg>,
     pub new_name: Option<String>,
-    pub show_open: Option<Vec<Value>>,
+    /// 見本を作っている
+    pub making: bool,
+    /// ホームを出している。作品は開いたままのことがある
+    pub home: bool,
+    /// ホームに並べる作品。読み終わるまで None
+    pub works: Option<Result<Vec<Value>, KaiError>>,
+    pub round: u64,
+    pub covers: HashMap<PathBuf, Option<egui::TextureHandle>>,
+    /// 開いている設定のページ
+    pub page: Option<crate::settings::Page>,
+    pub palette: Option<crate::commands::Palette>,
+    pub prefs: kai_core::library::Settings,
+    /// 下の欄を広げている
+    pub bottom: bool,
+    /// 処理の途中で閉じてよいかを聞いている
+    pub closing: bool,
+    leave: bool,
     pub part_form: Option<crate::panels::PartForm>,
     /// 前の置き場からの引き継ぎ
     pub takeover: crate::takeover::Takeover,
@@ -98,8 +121,12 @@ impl App {
         style(&cc.egui_ctx);
         let rs = cc.wgpu_render_state.as_ref().ok_or("GPU を初期化できませんでした")?;
         let (tx, rx) = channel();
+        let (prefs, trouble) = kai.settings();
+        cc.egui_ctx.set_zoom_factor(prefs.scale);
+        let mut view = Viewport::new(rs);
+        view.grid = prefs.grid;
         let mut app = Self {
-            view: Viewport::new(rs),
+            view,
             takeover: crate::takeover::Takeover::new(&kai),
             kai,
             open: None,
@@ -108,21 +135,36 @@ impl App {
             tx,
             rx,
             new_name: None,
-            show_open: None,
+            making: false,
+            home: true,
+            works: None,
+            round: 0,
+            covers: HashMap::new(),
+            page: None,
+            palette: None,
+            bottom: false,
+            closing: false,
+            leave: false,
             part_form: None,
             reply: None,
             phone: Default::default(),
             tab: crate::panels::Tab::Jobs,
             memory: (Instant::now(), None),
             stage: crate::world::Stage::Modeling,
-            studio: Default::default(),
+            studio: crate::world::Studio::new(prefs.quality),
             names: HashMap::new(),
+            prefs,
         };
+        if let Some(e) = trouble {
+            app.say(e.message, WARN);
+        }
         app.background(&cc.egui_ctx, |kai| Msg::Engines(kai.engines()));
         crate::phone::watch(&app.kai, &app.tx, &cc.egui_ctx, app.phone.opened.clone());
-        match project {
-            Some(p) => app.open_folder(&cc.egui_ctx, p),
-            None => app.show_open = Some(app.kai.list_projects().unwrap_or_default()),
+        if let Some(p) = project {
+            app.open_folder(&cc.egui_ctx, p);
+        }
+        if app.home {
+            app.read_works(&cc.egui_ctx);
         }
         Ok(app)
     }
@@ -154,10 +196,16 @@ impl App {
                 }
                 self.view.reset();
                 // 裏で動いている仕事の結果は、前の作品のものなので受け取らない
-                self.studio = Default::default();
+                self.studio = crate::world::Studio::new(self.prefs.quality);
                 self.names.clear();
-                self.show_open = None;
+                self.home = false;
+                self.page = None;
                 self.new_name = None;
+                let before = self.prefs.clone();
+                self.kai.remember(&mut self.prefs, &store);
+                if self.prefs != before {
+                    self.keep_prefs();
+                }
                 *self.phone.opened.lock().unwrap() = Some(store.clone());
                 self.open = Some(Open {
                     watch: watch::start(self.kai.clone(), store.clone(), ctx.clone()),
@@ -215,12 +263,30 @@ impl App {
             match m {
                 Msg::Engines(v) => self.engines = v,
                 Msg::OpenFolder(p) => self.open_folder(ctx, p),
+                Msg::Import(p) if self.home || self.open.is_none() => self.import_as_new(ctx, p),
                 Msg::Import(p) => self.import(ctx, p),
+                Msg::Opened(r) => {
+                    self.making = false;
+                    let ok = r.is_ok();
+                    self.open_store(ctx, r);
+                    if ok {
+                        self.say("見本を作りました。上の「世界」を押すと、雪の峠に置いた様子を見られます", GOOD);
+                    }
+                }
+                Msg::Works(round, r) if round == self.round => self.works = Some(r),
+                Msg::Works(..) => {}
+                Msg::Cover(at, picture) => {
+                    let texture = picture.map(|p| {
+                        let image = egui::ColorImage::from_rgba_unmultiplied([p.width as usize, p.height as usize], &p.rgba);
+                        ctx.load_texture(format!("cover {}", at.display()), image, egui::TextureOptions::LINEAR)
+                    });
+                    self.covers.insert(at, texture);
+                }
                 Msg::Done(Ok(s)) => self.say(s, GOOD),
                 Msg::Done(Err(e)) => self.say(e.message, BAD),
                 Msg::Phone(n) => self.phone_news(n),
                 Msg::World(n) => self.studio_news(n),
-                Msg::Takeover(n) => self.takeover_news(n),
+                Msg::Takeover(n) => self.takeover_news(ctx, n),
                 Msg::Nothing => {}
             }
         }
@@ -302,7 +368,7 @@ impl App {
     }
 
     /// 人が選んだファイルを複製して取り込む。
-    fn import(&mut self, ctx: &egui::Context, p: PathBuf) {
+    pub fn import(&mut self, ctx: &egui::Context, p: PathBuf) {
         let Some(open) = &self.open else { return };
         let store = open.store.clone();
         self.background(ctx, move |kai| {
@@ -326,6 +392,52 @@ impl App {
                 )?;
                 Ok("取り込みを受け付けました".into())
             })())
+        });
+    }
+}
+
+impl App {
+    /// 窓に落としたファイルを取り込む。
+    fn dropped(&mut self, ctx: &egui::Context) {
+        let files: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        for p in files {
+            let kind = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+            if ["glb", "blend"].contains(&kind.as_str()) {
+                let _ = self.tx.send(Msg::Import(p));
+            } else {
+                self.say("取り込めるのは .glb と .blend です。HDRI は「世界」の「空と太陽」から選べます", WARN);
+            }
+        }
+        if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+            egui::Area::new(egui::Id::unique("drop")).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).inner_margin(24.0).stroke((2.0, ACCENT)).show(ui, |ui| {
+                    ui.label(egui::RichText::new("ここに離すと取り込みます (.glb / .blend)").size(16.0));
+                });
+            });
+        }
+    }
+
+    /// 自分が始めた処理は、閉じると止まる。黙って止めない。
+    fn before_closing(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.leave && self.kai.working() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.closing = true;
+        }
+        if !self.closing {
+            return;
+        }
+        crate::panels::window("処理が動いています").show(ctx, |ui| {
+            ui.label("いま閉じると、動いている処理は止まります。作品は保存済みです。");
+            ui.horizontal(|ui| {
+                if ui.button("閉じずに待つ").clicked() {
+                    self.closing = false;
+                }
+                if ui.button(egui::RichText::new("処理を止めて閉じる").color(BAD)).clicked() {
+                    self.closing = false;
+                    self.leave = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
         });
     }
 }
@@ -407,11 +519,29 @@ impl eframe::App for App {
             ctx.request_repaint();
         }
         self.studio_step(&ctx);
-        self.panels(ui);
-        self.viewport(ui, frame);
+        self.dropped(&ctx);
+        self.before_closing(&ctx);
+        // 拡大率は egui のキー (Ctrl と + / -) でも変わる。どちらで変えても覚える
+        let scale = ctx.zoom_factor().clamp(*SCALES.start(), *SCALES.end());
+        if (scale - self.prefs.scale).abs() > 0.001 {
+            self.prefs.scale = scale;
+            ctx.set_zoom_factor(scale);
+            self.keep_prefs();
+        }
+        self.shortcuts(&ctx);
+        self.top(ui);
+        if let Some(page) = self.page {
+            self.settings_ui(ui, page);
+        } else if self.home || self.open.is_none() {
+            egui::CentralPanel::default().show(ui, |ui| self.home_ui(ui));
+        } else {
+            self.panels(ui);
+            self.viewport(ui, frame);
+        }
         self.dialogs(&ctx);
         self.phone_window(&ctx);
         self.world_window(&ctx);
+        self.palette_window(&ctx);
         self.toasts(&ctx);
     }
 
@@ -453,6 +583,11 @@ fn style(ctx: &egui::Context) {
         v.widgets.inactive.bg_fill = Color32::from_rgb(48, 53, 59);
         v.widgets.hovered.weak_bg_fill = Color32::from_rgb(60, 67, 74);
         v.widgets.active.weak_bg_fill = Color32::from_rgb(42, 84, 98);
+        for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+            w.corner_radius = 5.0.into();
+        }
+        v.window_corner_radius = 8.0.into();
+        v.menu_corner_radius = 6.0.into();
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
         s.spacing.button_padding = egui::vec2(9.0, 4.0);
         for (style, size) in [

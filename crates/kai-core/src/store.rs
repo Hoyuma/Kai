@@ -151,7 +151,7 @@ impl Store {
             parent: None,
             created_at: time::now(),
             origin: "kai".into(),
-            label: "プロジェクトを作成".into(),
+            label: "作品を作成".into(),
             assets: vec![],
             nodes: vec![],
         };
@@ -175,7 +175,7 @@ impl Store {
 
     pub fn open(root: &Path) -> Result<Store> {
         if !root.join("project.json").is_file() && !root.join("project.json.bak").is_file() {
-            return Err(KaiError::not_found("界のプロジェクトではありません (project.json がありません)"));
+            return Err(KaiError::not_found("界の作品ではありません (project.json がありません)"));
         }
         let store = Store { root: root.to_path_buf(), fault: None };
         // 内部のフォルダがリンクだと、中を読むつもりで外へ出てしまう。読む前に断る (INV-006)
@@ -223,11 +223,11 @@ impl Store {
         let read = |name: &str| -> Result<ProjectFile> {
             let v: Value = parse(&fs::read(self.path(name)?)?, name)?;
             if v["format"] != FORMAT {
-                return Err(KaiError::corrupt("界のプロジェクトの形式ではありません"));
+                return Err(KaiError::corrupt("界の作品の形式ではありません"));
             }
             // 新しい版で作られたものは、欠けた情報に気づけないので触らない
             if v["format_version"].as_u64().is_none_or(|n| n > u64::from(FORMAT_VERSION)) {
-                return Err(KaiError::new("unsupported", "新しい版の界で作られたプロジェクトです。界を更新してください"));
+                return Err(KaiError::new("unsupported", "新しい版の界で作られた作品です。界を更新してください"));
             }
             serde_json::from_value(v).map_err(|e| KaiError::corrupt(e.to_string()))
         };
@@ -356,7 +356,7 @@ impl Store {
 
     pub fn begin(&self) -> Result<Tx<'_>> {
         let lock = lock_file(&self.path(".lock")?, Duration::from_secs(10))?
-            .ok_or_else(|| KaiError::new("busy", "ほかの界がこのプロジェクトに書き込み中です。少し待ってやり直してください"))?;
+            .ok_or_else(|| KaiError::new("busy", "ほかの界がこの作品に書き込み中です。少し待ってやり直してください"))?;
         Ok(Tx { store: self, _lock: lock, snap: self.load()?, format_2: false })
     }
 
@@ -364,11 +364,11 @@ impl Store {
 
     pub fn revision(&self, id: &str) -> Result<Revision> {
         if !valid_id(id, "rev") {
-            return Err(KaiError::invalid("リビジョン ID の形式が不正です"));
+            return Err(KaiError::invalid("版 ID の形式が不正です"));
         }
         let p = self.path(&format!("revisions/{id}/revision.json"))?;
-        let bytes = fs::read(&p).map_err(|_| KaiError::not_found(format!("リビジョン {id} がありません")))?;
-        parse(&bytes, "リビジョン")
+        let bytes = fs::read(&p).map_err(|_| KaiError::not_found(format!("版 {id} がありません")))?;
+        parse(&bytes, "版")
     }
 
     /// あるモデルの全リビジョン。Undo した版も消えずに残る。
@@ -388,7 +388,7 @@ impl Store {
 
     /// 記録したハッシュと照合したうえで、原本や表示用ファイルの場所を返す。
     pub fn revision_file(&self, rev: &Revision, role: FileRole) -> Result<PathBuf> {
-        let f = rev.file(role).ok_or_else(|| KaiError::not_found("このリビジョンに該当するファイルはありません"))?;
+        let f = rev.file(role).ok_or_else(|| KaiError::not_found("この版に該当するファイルはありません"))?;
         let path = self.path(&format!("revisions/{}/{}", rev.id, f.name))?;
         let (sha, _) = sha256_file(&path).map_err(|e| KaiError::corrupt(format!("{} を読めません: {}", f.name, e.message)))?;
         if sha != f.sha256 {

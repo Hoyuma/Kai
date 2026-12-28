@@ -361,8 +361,8 @@ impl Kai {
             if !e.path().join("project.json").is_file() {
                 continue;
             }
-            out.push(match self.open_project(&name).and_then(|s| s.load()) {
-                Ok(s) => json!({"project": name, "id": s.project.id, "generation": s.project.generation, "nodes": s.state.nodes.len(), "worlds": s.project.worlds.len(), "updated_at": s.state.created_at}),
+            out.push(match self.open_project(&name).and_then(|s| Ok((s.load()?, s))) {
+                Ok((snap, store)) => crate::library::summary(&name, &store, &snap),
                 Err(e) => json!({"project": name, "error": e}),
             });
         }
@@ -449,7 +449,7 @@ impl Kai {
         let current = tx.snap.state.assets.iter().find(|a| a.id == asset_id).map(|a| a.current.clone());
         let activated = inc.asset_id.is_none() || (current.is_some() && current == inc.base_revision);
         if !activated {
-            warnings.push("作成中にモデルが変更されたため、表示は切り替えていません。リビジョン一覧から選べます".into());
+            warnings.push("作成中にモデルが変更されたため、表示は切り替えていません。版の一覧から選べます".into());
         }
         if inc.recipe.as_ref().is_some_and(|r| r.primitive.is_natural()) || measurement.materials.iter().any(crate::store::newer_material) {
             tx.need_format_2();
@@ -519,7 +519,7 @@ impl Kai {
                     cur = find_node(nodes, &c)?.parent.clone();
                 }
             }
-            let n = nodes.iter_mut().find(|n| n.id == id).ok_or_else(|| KaiError::not_found(format!("ノード {id} がありません")))?;
+            let n = nodes.iter_mut().find(|n| n.id == id).ok_or_else(|| KaiError::not_found(format!("配置 {id} がありません")))?;
             if let Some(v) = p.name {
                 if v.trim().is_empty() || v.chars().count() > 80 {
                     return Err(KaiError::invalid("名前は 1〜80 文字で指定してください"));
@@ -601,7 +601,7 @@ impl Kai {
     pub fn set_current(&self, store: &Store, edit: &Edit, asset_id: &str, revision_id: &str) -> Result<u64> {
         let rev = store.revision(revision_id)?;
         if rev.asset_id != asset_id {
-            return Err(KaiError::invalid("このモデルのリビジョンではありません"));
+            return Err(KaiError::invalid("このモデルの版ではありません"));
         }
         self.change(store, edit, |assets, _| {
             assets.iter_mut().find(|a| a.id == asset_id).ok_or_else(|| KaiError::not_found("モデルがありません"))?.current = rev.id.clone();
@@ -964,7 +964,7 @@ impl Kai {
             return Err(KaiError::new("busy", "まだ実行中です"));
         }
         if old.status == JobStatus::Succeeded {
-            return Err(KaiError::invalid("成功したジョブは再試行できません"));
+            return Err(KaiError::invalid("成功した処理は再試行できません"));
         }
         let asset = old.params["asset_id"].as_str().map(String::from);
         self.start_job(store, &old.engine, &old.kind, old.params, asset, JobOptions { request_id, retry_of: Some(id.into()) })
@@ -1016,7 +1016,7 @@ impl Kai {
         let path = self.write_new(store, "exports", &format!("review-{}.html", uuid::Uuid::new_v4().simple()), page.as_bytes())?;
         Ok(json!({"path": path, "bytes": page.len(), "sha256": crate::store::sha256(page.as_bytes()), "frames_per_revision": p.frames,
             "contains": "表示用の形状・材質・寸法・検証結果・版の説明・レンダリング画像。原本と依頼文は含まない",
-            "next": "人に頼まれたときだけ届ける。review_share にこのジョブの id を渡すか、非公開の場所に https で置く"}))
+            "next": "人に頼まれたときだけ届ける。review_share にこの処理の id を渡すか、非公開の場所に https で置く"}))
     }
 
     /// 全周の画像を撮ってから HTML にまとめる。
@@ -1053,8 +1053,7 @@ impl Kai {
     /// スマホの返事を受け取る。版と形状の指紋が合うものだけを、作品とは別に残す。
     pub fn import_review(&self, store: &Store, text: &str) -> Result<Review> {
         let reply = review::parse(text)?;
-        let rev =
-            store.revision(&reply.revision_id).map_err(|_| KaiError::not_found("この返事の対象の版が、このプロジェクトにありません"))?;
+        let rev = store.revision(&reply.revision_id).map_err(|_| KaiError::not_found("この返事の対象の版が、この作品にありません"))?;
         if review::fingerprint(&store.load_model(&rev)?) != reply.fingerprint {
             return Err(KaiError::conflict("返事の対象の形が、この版の形と一致しません"));
         }
@@ -1222,7 +1221,7 @@ impl Kai {
                 r["base"] = json!("base.glb");
                 (r, RENDER_TIMEOUT)
             }
-            k => return Err(KaiError::new("unsupported", format!("未対応のジョブです: {k}"))),
+            k => return Err(KaiError::new("unsupported", format!("未対応の処理です: {k}"))),
         };
         let cancel = dir.join("cancel");
         let report = blender::run_worker(
@@ -1434,6 +1433,11 @@ impl Kai {
     }
 
     /// 終了時に、自分が始めたジョブだけを止めて片付ける。
+    /// この界が始めて、まだ終わっていない処理があるか。どの作品のものでも、閉じると止まる。
+    pub fn working(&self) -> bool {
+        self.threads.lock().unwrap().iter().any(|t| !t.is_finished())
+    }
+
     pub fn shutdown(&self) {
         self.stopping.store(true, Ordering::Relaxed);
         for t in std::mem::take(&mut *self.threads.lock().unwrap()) {
@@ -1453,7 +1457,7 @@ impl Kai {
         let copy = store.path(&rel)?;
         std::fs::copy(src, &copy)?;
         process::open_gui(&install.exe, &["--disable-autoexec".into(), copy.to_string_lossy().into_owned()], store.root())?;
-        Ok(json!({"work_copy": rel, "note": "保存したら asset_import でこのファイルを取り込むと、新しいリビジョンになります"}))
+        Ok(json!({"work_copy": rel, "note": "保存したら asset_import でこのファイルを取り込むと、新しい版になります"}))
     }
 
     pub fn engines(&self) -> Value {
@@ -1499,7 +1503,7 @@ fn companion(store: &Store, rel: &str, role: FileRole) -> Result<(PathBuf, Strin
 }
 
 pub(crate) fn from_params<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T> {
-    serde_json::from_value(v.clone()).map_err(|e| KaiError::corrupt(format!("ジョブの内容を読めません: {e}")))
+    serde_json::from_value(v.clone()).map_err(|e| KaiError::corrupt(format!("処理の内容を読めません: {e}")))
 }
 
 fn recipe_incoming(
@@ -1559,7 +1563,7 @@ pub fn find_asset<'a>(s: &'a SceneState, id: &str) -> Result<&'a Asset> {
 }
 
 pub(crate) fn find_node<'a>(nodes: &'a [Node], id: &str) -> Result<&'a Node> {
-    nodes.iter().find(|n| n.id == id).ok_or_else(|| KaiError::not_found(format!("ノード {id} がありません")))
+    nodes.iter().find(|n| n.id == id).ok_or_else(|| KaiError::not_found(format!("配置 {id} がありません")))
 }
 
 /// 親をたどったワールド変換。`time` があればキーフレームで動かす。

@@ -11,7 +11,7 @@ pub fn resolve(root: &Path, rel: &str) -> Result<PathBuf> {
     }
     let normalized = rel.replace('\\', "/");
     if normalized.starts_with('/') {
-        return Err(KaiError::denied("プロジェクトの中の相対パスで指定してください"));
+        return Err(KaiError::denied("作品の中の相対パスで指定してください"));
     }
     let mut out = root.to_path_buf();
     for seg in normalized.split('/') {
@@ -30,7 +30,7 @@ pub fn resolve(root: &Path, rel: &str) -> Result<PathBuf> {
         probe = probe.parent().ok_or_else(|| KaiError::denied("パスを確認できません"))?;
     }
     if !probe.canonicalize()?.starts_with(&real_root) {
-        return Err(KaiError::denied("プロジェクトの外は扱いません"));
+        return Err(KaiError::denied("作品の外は扱いません"));
     }
     Ok(out)
 }

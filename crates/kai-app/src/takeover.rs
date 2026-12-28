@@ -31,15 +31,13 @@ impl Takeover {
 }
 
 impl App {
-    pub fn takeover_news(&mut self, n: News) {
+    pub fn takeover_news(&mut self, ctx: &egui::Context, n: News) {
         match n {
             News::Step(name) => self.takeover.now = Some(name),
             News::Done(r) => {
                 self.takeover.now = None;
                 self.takeover.result = Some(r);
-                if self.show_open.is_some() {
-                    self.show_open = Some(self.kai.list_projects().unwrap_or_default());
-                }
+                self.read_works(ctx);
             }
         }
     }
@@ -62,9 +60,10 @@ impl App {
         });
     }
 
-    /// 「開く」の窓の中に出す。前の置き場に作品が無ければ、何も出さない。
+    /// ホームと、設定の「保存先」に出す。前の置き場に作品が無ければ、何も出さない。
     pub fn takeover_ui(&mut self, ui: &mut egui::Ui) {
         let Some(from) = self.takeover.from.clone() else { return };
+        ui.add_space(18.0);
         ui.separator();
         ui.label(format!("前の置き場に作品があります: {}", short(&from)));
         ui.label(RichText::new("複製して、全ファイルを照合してから開けるようにします。元の作品は変えません。").color(MUTED));
@@ -99,10 +98,14 @@ impl App {
 
     /// 界の版・保存先と、AI アプリに貼る設定。ファイルは書き換えない。
     pub fn connect_info(&mut self, ui: &mut egui::Ui) {
-        ui.label(format!("界の版: {}", kai_core::version()));
+        ui.label(
+            RichText::new("Claude や Codex から、この界の作品を作る・直す・測ることができます。使う AI の設定を写して貼ってください。")
+                .color(MUTED),
+        );
+        ui.add_space(8.0);
         match self.takeover.cli.clone() {
             Some(exe) => {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     for (client, label, place) in [
                         ("claude", "Claude Code の設定をコピー", "作業フォルダの .mcp.json の kai を、これに置き換えます"),
                         ("codex", "Codex の設定をコピー", "<ユーザー>\\.codex\\config.toml の [mcp_servers.kai] を、これに置き換えます"),
@@ -126,14 +129,7 @@ impl App {
                 ui.colored_label(WARN, "kai.exe と同じフォルダに kai-cli.exe がないため、AI の接続設定を出せません");
             }
         }
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("AI が見られるのは、この保存先だけです: {}", short(&self.kai.workspace))).color(MUTED));
-            if ui.button("保存先を開く").clicked()
-                && let Err(e) = self.kai.show_workspace()
-            {
-                self.say(e.message, BAD);
-            }
-        });
+        ui.label(RichText::new(format!("AI が見られるのは、この保存先だけです: {}", short(&self.kai.workspace))).color(MUTED));
     }
 }
 
@@ -142,7 +138,7 @@ fn describe(c: &Carried) -> (String, egui::Color32) {
     let n = &c.project;
     match (c.outcome, &c.contents) {
         (Outcome::Copied, Some(k)) => {
-            (format!("{n}: 引き継ぎました。全ファイル一致 ({size})。版 {}、リビジョン {}、世界 {}", k.scenes, k.revisions, k.worlds), GOOD)
+            (format!("{n}: 引き継ぎました。全ファイル一致 ({size})。造形の履歴 {}、版 {}、世界 {}", k.scenes, k.revisions, k.worlds), GOOD)
         }
         (Outcome::Unchanged, _) => (format!("{n}: 引き継ぎ済み。元はそのときのままです ({size})"), GOOD),
         (Outcome::Changed, _) => (format!("{n}: 引き継いだ後に、元が {} か所変わっています", c.changes.len()), WARN),

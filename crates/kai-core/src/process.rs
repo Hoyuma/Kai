@@ -149,6 +149,12 @@ pub fn open_gui(exe: &Path, args: &[String], cwd: &Path) -> Result<()> {
         .map_err(|e| KaiError::new("engine_unavailable", format!("アプリを起動できません: {e}")))
 }
 
+/// フォルダをエクスプローラーで開く。
+pub fn explore(dir: &Path) -> Result<()> {
+    let windows = std::env::var_os("SystemRoot").map_or_else(|| std::path::PathBuf::from("C:\\Windows"), Into::into);
+    open_gui(&windows.join("explorer.exe"), &[dir.to_string_lossy().into_owned()], dir)
+}
+
 #[cfg(windows)]
 fn no_window(cmd: &mut Command) {
     use std::os::windows::process::CommandExt;

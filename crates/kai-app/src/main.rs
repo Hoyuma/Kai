@@ -2,8 +2,11 @@
 //! 界の画面。作品の読み書きはすべて kai-core の Application Service に頼む (INV-009)。
 
 mod app;
+mod commands;
+mod home;
 mod panels;
 mod phone;
+mod settings;
 mod takeover;
 #[cfg(test)]
 mod ui_test;
@@ -36,7 +39,7 @@ fn main() -> eframe::Result {
             .with_title("界 - kai -")
             .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("同梱のアイコン"))
             .with_inner_size([1480.0, 900.0])
-            .with_min_inner_size([960.0, 600.0]),
+            .with_min_inner_size([900.0, 600.0]),
         ..Default::default()
     };
     use_gpu(&mut options.wgpu_options.wgpu_setup);

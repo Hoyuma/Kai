@@ -6,7 +6,7 @@
 
 ## project_create
 
-界のプロジェクトを新しく作る
+界の作品を新しく作る
 
 ```json
 {
@@ -15,6 +15,10 @@
     "project": {
       "description": "80 文字以内の名前",
       "type": "string"
+    },
+    "sample": {
+      "description": "true なら、山小屋と雪の峠の見本を入れて始める",
+      "type": "boolean"
     }
   },
   "required": [
@@ -26,7 +30,7 @@
 
 ## project_list
 
-プロジェクトの一覧 (読み取りのみ)
+作品の一覧 (読み取りのみ)
 
 ```json
 {
@@ -39,14 +43,14 @@
 
 ## scene_inspect
 
-シーンの階層・位置・寸法・使っているリビジョンと、編集に必要な generation を返す (読み取りのみ)
+シーンの階層・位置・寸法・使っている版と、編集に必要な generation を返す (読み取りのみ)
 
 ```json
 {
   "additionalProperties": false,
   "properties": {
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     }
   },
@@ -299,7 +303,7 @@
       ]
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "prompt": {
@@ -340,7 +344,7 @@
 
 ## mesh_revise_primitive
 
-界の基本形状の寸法・材質を変えた新しいリビジョンを作る。元の版は残る
+界の基本形状の寸法・材質を変えた新しい版を作る。元の版は残る
 
 ```json
 {
@@ -576,7 +580,7 @@
       ]
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "prompt": {
@@ -743,11 +747,11 @@
       "type": "string"
     },
     "parent": {
-      "description": "親のノード ID",
+      "description": "親の配置 ID",
       "type": "string"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "request_id": {
@@ -803,7 +807,7 @@
       "type": "string"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "request_id": {
@@ -834,7 +838,7 @@
       "type": "integer"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     }
   },
@@ -860,7 +864,7 @@
       "type": "integer"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     }
   },
@@ -874,14 +878,14 @@
 
 ## asset_import
 
-プロジェクトの中 (ふつうは imports/) に置いた .glb / .blend を取り込む。プロジェクトの外は読めない。.blend は埋め込みスクリプトを実行せずに Blender で変換するジョブになる
+作品の中 (ふつうは imports/) に置いた .glb / .blend を取り込む。作品の外は読めない。.blend は埋め込みスクリプトを実行せずに Blender で変換する処理になる
 
 ```json
 {
   "additionalProperties": false,
   "properties": {
     "asset_id": {
-      "description": "指定すると、そのモデルの新しいリビジョンになる",
+      "description": "指定すると、そのモデルの新しい版になる",
       "type": "string"
     },
     "made_with": {
@@ -901,7 +905,7 @@
       "type": "string"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "prompt": {
@@ -948,7 +952,7 @@ exports/ へ書き出す。同じ名前があれば上書きせず失敗する�
       "type": "string"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "revision_id": {
@@ -987,7 +991,7 @@ exports/ へ書き出す。同じ名前があれば上書きせず失敗する�
 
 ## blender_generate
 
-Blender を起動して部品を組み合わせたモデルを作り (箱などの基本の形と、断面をつないだ滑らかな曲面 loft)、原本 (.blend) と表示用 (GLB) を界に登録するジョブ。新しく作るときは name と parts、既存モデルの修正版は asset_id と edits (部品を足すなら parts も) を渡す。元の版は残る。新しいモデルは原点を基準に置かれるので、並べるときは node_update で動かす。wait_seconds で完了を待つか、job_status で確認する
+Blender を起動して部品を組み合わせたモデルを作り (箱などの基本の形と、断面をつないだ滑らかな曲面 loft)、原本 (.blend) と表示用 (GLB) を界に登録する処理。新しく作るときは name と parts、既存モデルの修正版は asset_id と edits (部品を足すなら parts も) を渡す。元の版は残る。新しいモデルは原点を基準に置かれるので、並べるときは node_update で動かす。wait_seconds で完了を待つか、job_status で確認する
 
 ```json
 {
@@ -1618,7 +1622,7 @@ Blender を起動して部品を組み合わせたモデルを作り (箱など�
       "type": "array"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "prompt": {
@@ -1645,7 +1649,7 @@ Blender を起動して部品を組み合わせたモデルを作り (箱など�
 
 ## solidcraft_generate
 
-SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッドを作り、原本 (.sc)・STEP・表示用 GLB を界に登録するジョブ。寸法精度の要る機械部品や、同じ形を Blender と比べたいときに使う。楕円の球・円柱、球・ドーナツの角の丸め、滑らかな曲面 (loft) は作れない。segments (bevel の中も) は使わない。新しく作るときは name と parts を渡す。部品ごとの修正 (edits) はできないので、既存モデルを直すときは asset_id と、作り直す parts の全部を渡す
+SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッドを作り、原本 (.sc)・STEP・表示用 GLB を界に登録する処理。寸法精度の要る機械部品や、同じ形を Blender と比べたいときに使う。楕円の球・円柱、球・ドーナツの角の丸め、滑らかな曲面 (loft) は作れない。segments (bevel の中も) は使わない。新しく作るときは name と parts を渡す。部品ごとの修正 (edits) はできないので、既存モデルを直すときは asset_id と、作り直す parts の全部を渡す
 
 ```json
 {
@@ -1864,7 +1868,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "type": "array"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "prompt": {
@@ -1892,7 +1896,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## blender_render
 
-リビジョンを Blender の Cycles で描くジョブ。画像は derived/ に置く
+版を Blender の Cycles で描く処理。画像は derived/ に置く
 
 ```json
 {
@@ -1908,7 +1912,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "type": "number"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "request_id": {
@@ -1958,7 +1962,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
   "additionalProperties": false,
   "properties": {
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "revision_id": {
@@ -1976,7 +1980,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## aero_analyze
 
-1 つのリビジョンのまわりの気流を GPU で解き、抵抗と上下の力、空気の速さの断面図を返すジョブ。形どうしを比べるための値で、実物の値ではない (流線形では抵抗が大きめに出る)。比べるときは front・ground・cells をそろえる。作品は変えない。車 1 台で 1〜3 分かかるので、job_status で待つ
+1 つの版のまわりの気流を GPU で解き、抵抗と上下の力、空気の速さの断面図を返す処理。形どうしを比べるための値で、実物の値ではない (流線形では抵抗が大きめに出る)。比べるときは front・ground・cells をそろえる。作品は変えない。車 1 台で 1〜3 分かかるので、job_status で待つ
 
 ```json
 {
@@ -2002,7 +2006,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "type": "boolean"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "request_id": {
@@ -2053,7 +2057,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## job_status
 
-ジョブの状態・進み具合・結果・失敗の理由。job_id が無ければ新しい順の一覧 (読み取りのみ)
+処理の状態・進み具合・結果・失敗の理由。job_id が無ければ新しい順の一覧 (読み取りのみ)
 
 ```json
 {
@@ -2068,7 +2072,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "type": "string"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "wait_seconds": {
@@ -2087,7 +2091,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## job_cancel
 
-待機中・実行中のジョブを止める。界が起動したプロセスだけが止まる
+待機中・実行中の処理を止める。界が起動したプロセスだけが止まる
 
 ```json
 {
@@ -2098,7 +2102,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "type": "string"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     }
   },
@@ -2112,7 +2116,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## job_retry
 
-失敗・中止・中断したジョブを同じ内容でやり直す。新しいジョブになる
+失敗・中止・中断した処理を同じ内容でやり直す。新しい処理になる
 
 ```json
 {
@@ -2123,7 +2127,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "type": "string"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "request_id": {
@@ -2147,7 +2151,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## revision_list
 
-モデルのリビジョン一覧。取り消した版も残っている (読み取りのみ)
+モデルの版の一覧。取り消した版も残っている (読み取りのみ)
 
 ```json
 {
@@ -2158,7 +2162,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "type": "string"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     }
   },
@@ -2172,14 +2176,14 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## revision_inspect
 
-リビジョンの由来・パラメーター・検証結果・部品。界が今測り直した値も返す (読み取りのみ)
+版の由来・パラメーター・検証結果・部品。界が今測り直した値も返す (読み取りのみ)
 
 ```json
 {
   "additionalProperties": false,
   "properties": {
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "revision_id": {
@@ -2197,22 +2201,22 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## revision_compare
 
-2 つのリビジョンの寸法・面積・体積・材質の差 (読み取りのみ)
+2 つの版の寸法・面積・体積・材質の差 (読み取りのみ)
 
 ```json
 {
   "additionalProperties": false,
   "properties": {
     "a": {
-      "description": "リビジョン ID",
+      "description": "版 ID",
       "type": "string"
     },
     "b": {
-      "description": "リビジョン ID",
+      "description": "版 ID",
       "type": "string"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     }
   },
@@ -2227,7 +2231,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## revision_activate
 
-表示に使うリビジョンを切り替える
+表示に使う版を切り替える
 
 ```json
 {
@@ -2243,7 +2247,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "type": "integer"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "request_id": {
@@ -2267,7 +2271,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## preview_capture
 
-界のエンジンでシーン、または 1 つのリビジョンを描いた画像を返す。path はプロジェクトのフォルダからの相対パス (読み取りのみ)
+界のエンジンでシーン、または 1 つの版を描いた画像を返す。path は作品のフォルダからの相対パス (読み取りのみ)
 
 ```json
 {
@@ -2285,7 +2289,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "type": "number"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "revision_id": {
@@ -2315,7 +2319,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## review_export
 
-スマホ (iPhone) で見るレビュー用の HTML を 1 つ書き出す。指で回せる 3D、Cycles で全周を撮った画像、2 つの版の比較、寸法、コメント欄が入る。書き出すだけで送信はしない。人に頼まれたら、このジョブの id を review_share に渡して届ける。未設定なら、path のファイルを非公開の場所 (非公開のアーティファクトなど) に置いて https のリンクを渡す。原本と依頼文は入らない
+スマホ (iPhone) で見るレビュー用の HTML を 1 つ書き出す。指で回せる 3D、Cycles で全周を撮った画像、2 つの版の比較、寸法、コメント欄が入る。書き出すだけで送信はしない。人に頼まれたら、この処理の id を review_share に渡して届ける。未設定なら、path のファイルを非公開の場所 (非公開のアーティファクトなど) に置いて https のリンクを渡す。原本と依頼文は入らない
 
 ```json
 {
@@ -2339,7 +2343,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "type": "number"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "request_id": {
@@ -2391,7 +2395,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
   "additionalProperties": false,
   "properties": {
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "reply": {
@@ -2416,7 +2420,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
   "additionalProperties": false,
   "properties": {
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     }
   },
@@ -2442,11 +2446,11 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "type": "integer"
     },
     "job_id": {
-      "description": "完了した review_export のジョブの id",
+      "description": "完了した review_export の処理の id",
       "type": "string"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "request_id": {
@@ -2464,18 +2468,18 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## shelf_send
 
-人が PC の画面で決めた決定版を、スマホの棚へ送る。job_id は、その版を先頭にした、完了した review_export のジョブの id。人に頼まれたときだけ使う。決定版を決める・外す・棚から外すことは人だけができ、ツールは無い。決定版は scene_inspect の finals で分かる。送信が許可されていなければ not_allowed、決定版でなければ not_final
+人が PC の画面で決めた決定版を、スマホの棚へ送る。job_id は、その版を先頭にした、完了した review_export の処理の id。人に頼まれたときだけ使う。決定版を決める・外す・棚から外すことは人だけができ、ツールは無い。決定版は scene_inspect の finals で分かる。送信が許可されていなければ not_allowed、決定版でなければ not_final
 
 ```json
 {
   "additionalProperties": false,
   "properties": {
     "job_id": {
-      "description": "完了した review_export のジョブの id",
+      "description": "完了した review_export の処理の id",
       "type": "string"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "request_id": {
@@ -2526,7 +2530,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## review_receive
 
-スマホから送られた返事を受け取り、対象の版があるプロジェクトに残す。作品は変わらない。受け取れなかったものは waiting に理由が出る
+スマホから送られた返事を受け取り、対象の版がある作品に残す。作品は変わらない。受け取れなかったものは waiting に理由が出る
 
 ```json
 {
@@ -2550,7 +2554,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "type": "string"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "request_id": {
@@ -2575,7 +2579,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
   "additionalProperties": false,
   "properties": {
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     }
   },
@@ -2595,7 +2599,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
   "additionalProperties": false,
   "properties": {
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "world_id": {
@@ -2673,7 +2677,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
                 "const": "place"
               },
               "parent": {
-                "description": "まとまりのノード ID",
+                "description": "まとまりの配置 ID",
                 "type": "string"
               },
               "revision_id": {
@@ -2882,7 +2886,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
                 "const": "update"
               },
               "parent": {
-                "description": "まとまりのノード ID",
+                "description": "まとまりの配置 ID",
                 "type": "string"
               },
               "revision_id": {
@@ -2954,7 +2958,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
             "additionalProperties": false,
             "properties": {
               "id": {
-                "description": "ノード・道路・散布・ライト・カメラの ID。モデルと履歴は消えない",
+                "description": "配置・道路・散布・ライト・カメラの ID。モデルと履歴は消えない",
                 "type": "string"
               },
               "op": {
@@ -3824,7 +3828,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "type": "array"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "request_id": {
@@ -3860,7 +3864,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "type": "integer"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "world_id": {
@@ -3891,7 +3895,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "type": "integer"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "world_id": {
@@ -3931,7 +3935,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "type": "array"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "world_id": {
@@ -3985,7 +3989,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "type": "array"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "quality": {
@@ -4022,7 +4026,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## world_render
 
-同じ世界を Blender の Cycles で描き、界の描画と数値で比べるジョブ。形・材質・空・太陽・カメラ・露出を揃え、揃えられないものは結果に書く。2 枚の画像は derived/ に置く
+同じ世界を Blender の Cycles で描き、界の描画と数値で比べる処理。形・材質・空・太陽・カメラ・露出を揃え、揃えられないものは結果に書く。2 枚の画像は derived/ に置く
 
 ```json
 {
@@ -4039,7 +4043,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "type": "integer"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "request_id": {
@@ -4096,7 +4100,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "type": "string"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "world_id": {
@@ -4126,7 +4130,7 @@ imports/ に置いた HDRI (.hdr、横縦 2:1) か高さマップ (.png) を、�
       "type": "string"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     }
   },
@@ -4140,7 +4144,7 @@ imports/ に置いた HDRI (.hdr、横縦 2:1) か高さマップ (.png) を、�
 
 ## asset_copy
 
-同じ保存先にある別のプロジェクトから、モデルの 1 つの版を原本ごと複製する。元のプロジェクトは変わらない。由来と SHA-256 が残る
+同じ保存先にある別の作品から、モデルの 1 つの版を原本ごと複製する。元の作品は変わらない。由来と SHA-256 が残る
 
 ```json
 {
@@ -4151,11 +4155,11 @@ imports/ に置いた HDRI (.hdr、横縦 2:1) か高さマップ (.png) を、�
       "type": "string"
     },
     "from_project": {
-      "description": "複製元のプロジェクト",
+      "description": "複製元の作品",
       "type": "string"
     },
     "project": {
-      "description": "プロジェクト名 (project_list で確認)",
+      "description": "作品名 (project_list で確認)",
       "type": "string"
     },
     "request_id": {
