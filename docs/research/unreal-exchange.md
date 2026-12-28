@@ -1,0 +1,36 @@
+# Unreal との世界の受け渡し実験
+
+2026-12-29。[ADR 0035](../adr/0035-unreal-exchange.md)、[契約](../contracts/unreal.md)。Editor の動作、所要時間、メモリー、照合結果は実機未確認。
+
+## 調べた範囲
+
+- Epic [Interchange Import Reference](https://dev.epicgames.com/documentation/en-us/unreal-engine/interchange-import-reference-in-unreal-engine) のレベル取り込み部分。GLB のシーンを取り込める。材質の組み立て、Nanite、ライトマップ等の各設定は個別に検証が必要。
+- Epic [Editor での Python](https://dev.epicgames.com/documentation/en-us/unreal-engine/scripting-the-unreal-editor-using-python) の起動方法。ここではレベルを扱うため、完全な Editor を開く ExecutePythonScript を使う。
+- Epic Python 5.6 リファレンスの [InterchangeManager](https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/InterchangeManager?application_version=5.6)、[ImportAssetParameters](https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/ImportAssetParameters?application_version=5.6)、[LevelEditorSubsystem](https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/LevelEditorSubsystem?application_version=5.6)、[EditorAssetSubsystem](https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/EditorAssetSubsystem?application_version=5.6)、[Actor](https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/Actor?application_version=5.6) の該当関数。新しい版での API 互換性は未検証。既存のレベルを閉じる操作があるため、別プロセスの実験用プロジェクトに限る。
+- Epic [座標系](https://dev.epicgames.com/documentation/en-us/unreal-engine/coordinate-system-and-spaces-in-unreal-engine) の軸の定義を参照。照合ではカメラの正面方向を基準にする。Interchange の標準変換が一致するかは非対称な箱で確認する。
+- Epic [USD](https://dev.epicgames.com/documentation/en-us/unreal-engine/universal-scene-description-in-unreal-engine) の Stage、レベル取り込み、シーケンスの部分。構造を保ちやすいが Beta。まず同じ GLB を既存の Cycles と比較でき、SDK 依存の増えない方式を採った。スクリプトは界で書き、エンジンのコードと素材は含めない。
+
+## 再現
+
+1. 検証用作品で原点から離した幅 2・高さ 1・奥行き 4 m の箱、親、カメラを置く。world_inspect の world_id と generation を使い `world_unreal_export` に project・world_id・base_generation・time を渡す。台帳と GLB は同じフォルダーに残す。time は秒。省くと保存姿勢、0 なら時刻 0 のキーを採用する。
+2. UE の無い PC でも次の入力照合はできる。シェル変数はこの作業中だけ使う。transfer_id は界の返り値を控え、受け取ったファイルから作り直さない。
+
+```powershell
+$env:KAI_UNREAL_MANIFEST = (Resolve-Path -LiteralPath '<作品>/exports/unreal-<transfer_id>/manifest.json').Path
+$env:KAI_UNREAL_ID = '<transfer_id>'
+python -B -c "from adapters.unreal.kai_import import load_exchange; from pathlib import Path; import os; print(len(load_exchange(Path(os.environ['KAI_UNREAL_MANIFEST']), os.environ['KAI_UNREAL_ID'])[1]['actors']))"
+```
+
+3. 契約と利用許諾を確認済みの UE 環境で、空の専用プロジェクトに Python Editor Script Plugin、Editor Scripting Utilities、Interchange の GLB 読込を用意する。既存作品・配布用プロジェクトを指定しない。UE に渡すスクリプトはリポジトリの [kai_import.py](../../adapters/unreal/kai_import.py) に固定する。作品フォルダーのスクリプトを指定してはいけない。
+
+```powershell
+$adapter = (Resolve-Path -LiteralPath 'adapters/unreal/kai_import.py').Path
+& '<UE>/Engine/Binaries/Win64/UnrealEditor-Cmd.exe' '<専用プロジェクト>.uproject' "-ExecutePythonScript=$adapter" -unattended
+```
+
+4. 新規マップ /Game/Kai/Transfer_…/KaiScene と result.json を確認する。終了コードだけで成功と判断しない。中断時に生成途中のアセットが残る場合がある。再実行は新たに書き出して別 ID で行う。
+5. `world_unreal_inspect` に project・world_id・transfer_id を渡す。matched は UE の Actor ラベルが一意に対応した件数。同じ名前が複数ある、結合された、改名されたものは推測しない。unmatched が残れば全体の一致は判断できない。差分は UE の報告値から台帳の目標を引いた cm。メッシュのローカル外接箱を変換した箱と Actor Bounds は、結合や回転で差が出うる。0 でも光学設定・回転・材質・動きの一致を示さない。次はカメラ、骨格、キーの対照データを追加し、Sequencer と MRQ で画を比べる。
+
+## 手元での結果
+
+Python の標準ライブラリで台帳と GLB のヘッダーを合成し、転送 ID、GLB のヘッダー、台帳の改変、外部画像・バッファの URI、ノード名の不一致をそれぞれ拒否した。Actor を模したデータで外接箱の半径を 2 倍した寸法と、一意に対応しないラベルの除外を確認した。UE 本体は使用していない。界の回帰試験は `cargo xtask cargo test -p kai-testkit --test it unreal_`。

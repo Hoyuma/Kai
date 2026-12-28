@@ -1407,13 +1407,22 @@ impl Kai {
 
     /// 世界を 1 つの GLB にする。(中身, 揃えられなかったこと)
     fn world_glb(&self, frame: &Frame, cameras: &[ExportCamera]) -> Result<(Vec<u8>, Vec<String>)> {
+        self.world_glb_named(frame, cameras, |b, i| if b.worlds.len() == 1 { b.name.clone() } else { format!("{} {}", b.name, i + 1) })
+    }
+
+    pub(crate) fn world_glb_named(
+        &self,
+        frame: &Frame,
+        cameras: &[ExportCamera],
+        mut name: impl FnMut(&Batch, usize) -> String,
+    ) -> Result<(Vec<u8>, Vec<String>)> {
         let models: Vec<Arc<Model>> = frame.batches.iter().map(|b| resolved(&b.model, &b.materials)).collect();
         let mut nodes = Vec::new();
         for (b, m) in frame.batches.iter().zip(&models) {
             for (i, w) in b.worlds.iter().enumerate() {
                 let (scale, rotation, translation) = w.to_scale_rotation_translation();
                 nodes.push(ExportNode {
-                    name: if b.worlds.len() == 1 { b.name.clone() } else { format!("{} {}", b.name, i + 1) },
+                    name: name(b, i),
                     parent: None,
                     transform: Transform { translation: translation.to_array(), rotation: rotation.to_array(), scale: scale.to_array() },
                     model: Some(m),

@@ -7,12 +7,15 @@ pub struct Rule {
     pub title: &'static str,
 }
 
-pub const RULES: [Rule; 9] = [
+pub const RULES: [Rule; 10] = [
     Rule { id: "AG-DEP-01", title: "クレートの依存は ADR 0002 の向きだけ" },
     Rule { id: "AG-NET-01", title: "通信は crates/kai-net の WinHTTP だけ。HTTP のクレートとソケットは置かない" },
     Rule { id: "AG-PROC-01", title: "外部プロセスの起動は kai-core/src/process.rs だけ" },
     Rule { id: "AG-UI-01", title: "UI・CLI・描画は保存を直接書き換えず Application Service を通す" },
     Rule { id: "AG-GEOM-01", title: "形状エンジンはファイル・プロセス・GPU を知らない" },
+    Rule {
+        id: "AG-UE-01", title: "UE の固定取り込みスクリプトは通信・任意実行・既存地図の上書きをしない"
+    },
     Rule { id: "AG-PY-01", title: "Blender で動くのは界のワーカーだけで、任意のコードを実行しない" },
     Rule { id: "AG-LOG-01", title: "コアは標準出力・標準エラーへ書かない" },
     Rule {
@@ -61,6 +64,20 @@ pub fn run(root: &Path) -> Result<String, String> {
         let Ok(text) = std::fs::read_to_string(&f) else { continue };
         n += 1;
         bad.extend(check(&rel, &text));
+    }
+    let adapter = "adapters/unreal/kai_import.py";
+    if !root.join(adapter).is_file() {
+        bad.push(format!("AG-UE-01 {adapter} がありません"));
+    }
+    for f in files(&root.join("adapters/unreal")) {
+        let rel = f.strip_prefix(root).expect("inside").to_string_lossy().replace('\\', "/");
+        match std::fs::read_to_string(&f) {
+            Ok(text) => {
+                n += 1;
+                bad.extend(check(&rel, &text));
+            }
+            Err(_) => bad.push(format!("AG-UE-01 {rel} を読み取れません")),
+        }
     }
     if n < 20 {
         bad.push(format!("検査したファイルが {n} 件しかありません"));
@@ -119,6 +136,31 @@ pub fn check(rel: &str, text: &str) -> Vec<String> {
             }
             if !section.contains("dev-dependencies") && name.starts_with("kai-") && l.contains("workspace") && !ok.contains(&name) {
                 hit("AG-DEP-01", name);
+            }
+        }
+        return bad;
+    }
+    if rel.starts_with("adapters/unreal/") {
+        if rel != "adapters/unreal/kai_import.py" {
+            hit("AG-UE-01", "未登録のファイル");
+        }
+        let compact: String = text.split_whitespace().collect();
+        for token in [
+            "exec(",
+            "eval(",
+            "subprocess",
+            "socket",
+            "urllib",
+            "requests",
+            "os.system",
+            "__import__",
+            "importlib",
+            "execute_console_command",
+            "replace_existing=True",
+            "save_all_dirty_levels",
+        ] {
+            if compact.contains(token) {
+                hit("AG-UE-01", token);
             }
         }
         return bad;
@@ -246,6 +288,9 @@ mod tests {
             ("AG-UI-01", "crates/kai-app/src/x.rs", "std::fs::write(p, b)"),
             ("AG-UI-01", "crates/kai-cli/src/x.rs", "store.begin()?"),
             ("AG-GEOM-01", "crates/kai-geom/src/x.rs", "std::fs::read(p)"),
+            ("AG-UE-01", "adapters/unreal/untrusted.py", ""),
+            ("AG-UE-01", "adapters/unreal/kai_import.py", "exec (source)"),
+            ("AG-UE-01", "adapters/unreal/kai_import.py", "replace_existing = True"),
             ("AG-PY-01", "crates/kai-core/worker/other.py", ""),
             ("AG-PY-01", "crates/kai-core/worker/kai_worker.py", "exec(req['code'])"),
             ("AG-PY-01", "crates/kai-core/src/blender.rs", "\"--background\""),

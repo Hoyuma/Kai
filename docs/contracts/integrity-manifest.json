@@ -14,6 +14,10 @@
         },
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "unreal_transfer_pins_the_pose_and_measures_without_changing_the_world"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "history_bounds_and_checks_the_records_it_reads"
         },
         {
@@ -159,6 +163,10 @@
       "title": "古い AI の結果で、新しい人の編集を暗黙に上書きしない",
       "status": "enforced",
       "enforcedBy": [
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "unreal_transfer_pins_the_pose_and_measures_without_changing_the_world"
+        },
         {
           "file": "crates/kai-testkit/tests/it/jobs.rs",
           "test": "a_late_ai_result_does_not_replace_a_newer_human_edit"
@@ -308,6 +316,10 @@
       "status": "enforced",
       "enforcedBy": [
         {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "unreal_transfer_pins_the_pose_and_measures_without_changing_the_world"
+        },
+        {
           "file": "crates/kai-cli/tests/it/e2e.rs",
           "test": "e2e_four_views_use_one_revision_and_one_scale",
           "layer": "e2e"
@@ -420,6 +432,10 @@
       "status": "enforced",
       "enforcedBy": [
         {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "unreal_check_refuses_paths_and_altered_packages"
+        },
+        {
           "file": "crates/kai-geom/tests/it/glb.rs",
           "test": "malformed_and_external_files_are_rejected"
         },
@@ -475,6 +491,10 @@
       "status": "enforced",
       "enforcedBy": [
         {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "unreal_transfer_pins_the_pose_and_measures_without_changing_the_world"
+        },
+        {
           "guard": "AG-DEP-01"
         },
         {
@@ -499,6 +519,10 @@
       "title": "確かめていない結果を、確かめたものとして扱わない",
       "status": "enforced",
       "enforcedBy": [
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "unreal_check_refuses_paths_and_altered_packages"
+        },
         {
           "guard": "AG-TEST-01"
         },
@@ -786,6 +810,9 @@
       "status": "enforced",
       "enforcedBy": [
         {
+          "guard": "AG-UE-01"
+        },
+        {
           "guard": "AG-PY-01"
         },
         {
@@ -833,6 +860,10 @@
       "title": "世界は、置いたモデルの版を固定し、頼まれずに変えない",
       "status": "enforced",
       "enforcedBy": [
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "unreal_transfer_pins_the_pose_and_measures_without_changing_the_world"
+        },
         {
           "file": "crates/kai-app/src/ui_test.rs",
           "test": "e2e_ui_context_menu_shows_the_pinned_model_and_each_edit_history",

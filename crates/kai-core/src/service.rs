@@ -1536,7 +1536,9 @@ impl Kai {
              "capabilities": {"primitives": ["box", "sphere", "cylinder", "plane", "conifer", "rock"], "measure": true, "validate": true, "import": ["glb"], "export": ["glb"], "preview": self.renderer.is_some(), "keyframes": true, "world": crate::world::capabilities(), "aero_comparison": self.flow.is_some()}},
             blender,
             cad,
-            {"id": "unreal", "name": "Unreal Engine", "status": "not_implemented", "reason": "ADR 0007 の計画の段階です", "capabilities": {}},
+            {"id": "unreal", "name": "Unreal Engine", "status": "not_implemented",
+             "reason": "GLB と台帳の受け渡しと検査に対応。Editor の自動起動・撮影は未実装。導入状態は検出しません",
+             "capabilities": {"exchange": ["world_unreal_export", "world_unreal_inspect"], "launch": false, "render": false}},
         ])
     }
 }

@@ -285,6 +285,32 @@ pub(crate) fn all() -> Vec<Tool> {
             },
         ),
         t(
+            "world_unreal_export",
+            false,
+            "Unreal 用に世代を固定し GLB と台帳を新規出力。指定時刻の姿勢を描き、キーは台帳に残す。Editor の起動・送信はしない。transfer_id は検査に使う",
+            obj(
+                &["project", "world_id", "base_generation"],
+                with(with(with(project(), world()), world_base()), json!({"time": num("秒。省くと静止姿勢", 0.0, 86400.0)})),
+            ),
+            |k, v| {
+                let a: ExportUnreal = args(v)?;
+                Ok(k.export_unreal(&k.open_project(&a.project)?, &a.world_id, a.base_generation, a.time)?.into())
+            },
+        ),
+        t(
+            "world_unreal_inspect",
+            true,
+            "Unreal 側の result.json と元の世界を照合し、位置・外接箱の差と未照合数を返す。作品には反映しない",
+            obj(
+                &["project", "world_id", "transfer_id"],
+                with(with(project(), world()), json!({"transfer_id": s("world_unreal_export で返った ID")})),
+            ),
+            |k, v| {
+                let a: InspectUnreal = args(v)?;
+                Ok(k.inspect_unreal(&k.open_project(&a.project)?, &a.world_id, &a.transfer_id)?.into())
+            },
+        ),
+        t(
             "world_export",
             false,
             "世界の形・材質・テクスチャ・カメラを 1 つの GLB にして exports/ へ書く。空と光は入らない。同じ名前があれば上書きせず失敗する",
@@ -368,6 +394,21 @@ struct ProbeWorld {
     project: String,
     world_id: String,
     points: Vec<[f32; 2]>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportUnreal {
+    project: String,
+    world_id: String,
+    base_generation: u64,
+    time: Option<f32>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InspectUnreal {
+    project: String,
+    world_id: String,
+    transfer_id: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

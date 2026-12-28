@@ -17,7 +17,7 @@
 3. Editor の側は、Blender と同じく界が持つ決まったスクリプトだけを動かす。任意の Python を通す口は作らない (INV-011)。
 4. 散布が増えて GLB のノードが重くなったら、USD の `PointInstancer` を書く。
 
-**どれも未実装で、Unreal では何も確かめていない。** 界が世界を編集・表示できることは、Unreal の有無に関係しない ([ADR 0007](../adr/0007-unreal-plan.md))。
+GLB と対応表の書き出し、UE 側の固定スクリプト、結果照合は [受け渡し実験](unreal-exchange.md) に進んだ。Unreal 本体での動作は未確認。 界が世界を編集・表示できることは、Unreal の有無に関係しない ([ADR 0007](../adr/0007-unreal-plan.md))。
 
 ## 保存の形を変えた影響
 

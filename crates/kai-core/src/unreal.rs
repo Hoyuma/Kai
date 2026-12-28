@@ -1,0 +1,256 @@
+//! UE とのファイル交換 (ADR 0035)。Editor の起動や作品内のスクリプト実行は行わない。
+
+use crate::model::{HeadRef, WorldRef};
+use crate::service::visible_nodes;
+use crate::store::{new_id, sha256, sha256_file};
+use crate::world::{Frame, WorldState};
+use crate::{Kai, KaiError, Result, Store};
+use glam::{Mat4, Vec3};
+use kai_geom::{Transform, glb, measure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::HashSet;
+use std::fs;
+use std::io::Read;
+
+const MANIFEST: usize = 32 << 20;
+const REPORT: usize = 8 << 20;
+
+fn snapshot(store: &Store, id: &str) -> Result<(String, WorldRef, WorldState)> {
+    let snap = store.load()?;
+    let (at, state, warnings) = store.load_world(&snap.project, id)?;
+    if !snap.warnings.is_empty() || !warnings.is_empty() {
+        return Err(KaiError::corrupt("復旧した版です。元の作品を確認してから書き出してください"));
+    }
+    Ok((snap.project.id, at, state))
+}
+
+#[derive(Serialize, Deserialize)]
+struct Target {
+    label: String,
+    owner: String,
+    instance: usize,
+    origin_cm: [f32; 3],
+    size_cm: Option<[f32; 3]>,
+}
+
+// 界のカメラ正面 -Z を UE の +X としたときの照合目標。GLB 自体は変換しない。
+fn expected(p: [f32; 3]) -> [f32; 3] {
+    [-p[2] * 100.0, p[0] * 100.0, p[1] * 100.0]
+}
+
+fn targets(frame: &Frame, cameras: &[glb::ExportCamera]) -> Result<Vec<Target>> {
+    let mut out = Vec::with_capacity(frame.instances + cameras.len());
+    for b in &frame.batches {
+        // UE の Actor Bounds との比較用。共有するメッシュの頂点は一度だけ調べる。
+        let base = measure::model_bounds(&b.model, Mat4::IDENTITY).ok_or_else(|| KaiError::invalid("外形を計測できません"))?;
+        for (i, (m, owner)) in b.worlds.iter().zip(&b.owners).enumerate() {
+            let (lo, hi) = base.corners().into_iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| {
+                let v = m.transform_point3(p);
+                (lo.min(v), hi.max(v))
+            });
+            out.push(Target {
+                label: format!("KaiMesh{:06}", out.len()),
+                owner: owner.clone(),
+                instance: i,
+                origin_cm: expected(m.w_axis.truncate().to_array()),
+                size_cm: Some(expected((hi - lo).to_array()).map(f32::abs)),
+            });
+        }
+    }
+    for c in cameras {
+        out.push(Target {
+            label: c.name.clone(),
+            owner: String::new(),
+            instance: 0,
+            origin_cm: expected(c.transform.translation),
+            size_cm: None,
+        });
+    }
+    Ok(out)
+}
+
+#[derive(Deserialize)]
+struct Source {
+    format: String,
+    project_id: String,
+    world_id: String,
+    head: HeadRef,
+    generation: u64,
+    glb_sha256: String,
+    actors: Vec<Target>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Report {
+    format: String,
+    transfer_id: String,
+    glb_sha256: String,
+    actors: Vec<Observation>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Observation {
+    index: usize,
+    label: String,
+    origin_cm: [f32; 3],
+    size_cm: Option<[f32; 3]>,
+}
+
+fn bounded_read(store: &Store, name: &str, limit: usize) -> Result<Vec<u8>> {
+    let path = store.path(name)?;
+    if !path.is_file() {
+        return Err(KaiError::not_found(format!("{name} がありません")));
+    }
+    let mut data = Vec::new();
+    fs::File::open(path)?.take((limit + 1) as u64).read_to_end(&mut data)?;
+    if data.len() > limit {
+        return Err(KaiError::new("limit_exceeded", "Unreal の照合用ファイルが大きすぎます"));
+    }
+    Ok(data)
+}
+
+impl Kai {
+    /// 作品とは別に、書き出しごとに新しいフォルダーを作る。
+    pub fn export_unreal(&self, store: &Store, id: &str, generation: u64, time: Option<f32>) -> Result<Value> {
+        if time.is_some_and(|v| !(0.0..=86400.0).contains(&v)) {
+            return Err(KaiError::invalid("時刻は 0〜86400 秒です"));
+        }
+        let (project_id, at, mut state) = snapshot(store, id)?;
+        if generation != at.generation {
+            return Err(KaiError::conflict("世界が変わりました。再読込してから書き出してください"));
+        }
+        let shown: HashSet<String> = visible_nodes(&state.nodes).into_iter().map(str::to_owned).collect();
+        state.nodes.retain(|n| shown.contains(&n.id));
+        state.scatters.retain(|s| s.visible);
+        state.lights.retain(|l| l.visible);
+        for (asset, rev) in state.revisions() {
+            let r = store.revision(rev)?;
+            if r.id != rev || r.asset_id != asset {
+                return Err(KaiError::corrupt("配置先の資産と版が一致しません"));
+            }
+        }
+        // 別の作品や差し替え前の表示キャッシュを使わず、Store で改めて SHA-256 を照合する。
+        let frame = Kai::new(self.workspace.clone(), self.origin).frame(store, &state, time)?;
+        if let Some(w) = frame.warnings.first() {
+            return Err(KaiError::new("incomplete", format!("書き出せない配置があります。{w}")));
+        }
+        let cameras: Vec<_> = state
+            .cameras
+            .iter()
+            .enumerate()
+            .map(|(i, c)| glb::ExportCamera {
+                name: format!("KaiCamera{i:06}"),
+                transform: Transform { scale: [1.0; 3], ..c.pose(time) },
+                yfov: c.yfov(),
+                znear: c.near_m,
+            })
+            .collect();
+        let mut actors = targets(&frame, &cameras)?;
+        for (target, c) in actors[frame.instances..].iter_mut().zip(&state.cameras) {
+            target.owner = c.id.clone();
+        }
+        let mut labels = actors.iter();
+        let (bytes, mut warnings) = self.world_glb_named(&frame, &cameras, |_, _| labels.next().expect("配置の順").label.clone())?;
+        if bytes.len() > glb::MAX_BYTES {
+            return Err(KaiError::new("limit_exceeded", "GLB が 512 MiB を超えます。世界を分けてください"));
+        }
+        if actors.len() > glb::MAX_NODES {
+            warnings.push("この GLB は界で読み戻せる配置数を超えています".into());
+        }
+        for b in &frame.batches {
+            warnings.extend(b.model.warnings.iter().map(|s| format!("{}　{s}", b.name)));
+        }
+        warnings.push("GLB は指定姿勢の静止画用。親子関係・キー・光・空・露出・霞は台帳のみ。HDRI と骨格の元データは含みません".into());
+        warnings.push("GLB の発光色は最大 1。材質とカメラの再現、軸と寸法は Unreal 上で検証が必要です".into());
+        let digest = sha256(&bytes);
+        let data = json!({
+            "format":"kai.unreal.v1","nonce":new_id("ue"),"project_id":project_id,"world_id":id,"generation":generation,
+            "head":at.head,"glb_sha256":digest,"time":time,"duration":state.duration(),
+            "glb_space":"m RH +Y up, camera -Z","target_space":"cm LH +Z up, (-z,x,y)*100",
+            "actors":actors,"nodes":state.nodes,"scatters":state.scatters,"cameras":state.cameras,
+            "active_camera":state.active_camera,"lights":state.lights,"environment":state.environment,
+            "terrain":state.terrain,"roads":state.roads,"warnings":warnings
+        });
+        let manifest = serde_json::to_vec(&data).map_err(|_| KaiError::invalid("Unreal の台帳を作れません"))?;
+        if manifest.len() > MANIFEST {
+            return Err(KaiError::new("limit_exceeded", "台帳が 32 MiB を超えます。世界を分けてください"));
+        }
+        let transfer = sha256(&manifest);
+        let dir = format!("exports/unreal-{transfer}");
+        fs::create_dir(store.path(&dir)?)?;
+        let glb = self.write_new(store, &dir, "scene.glb", &bytes)?;
+        // 台帳を最後に置く。中断時は不完全な GLB を読み込まない。
+        let path = self.write_new(store, &dir, "manifest.json", &manifest)?;
+        Ok(json!({"path":path,"glb":glb,"transfer_id":transfer,"sha256":digest,"generation":generation,
+            "world_id":id,"bytes":bytes.len(),"instances":frame.instances,"cameras":cameras.len(),"warnings":warnings}))
+    }
+
+    /// UE の出力は比較資料。読み取るのは数値と照合用の識別子だけで、編集には変換しない。
+    pub fn inspect_unreal(&self, store: &Store, id: &str, transfer: &str) -> Result<Value> {
+        if transfer.len() != 64 || !transfer.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
+            return Err(KaiError::invalid("transfer_id は書き出したときの英小文字と数字の 64 桁です"));
+        }
+        let dir = format!("exports/unreal-{transfer}");
+        let manifest = bounded_read(store, &format!("{dir}/manifest.json"), MANIFEST)?;
+        if sha256(&manifest) != transfer {
+            return Err(KaiError::corrupt("台帳が変わっています"));
+        }
+        let source: Source = serde_json::from_slice(&manifest).map_err(|_| KaiError::corrupt("台帳を読み取れません"))?;
+        let (project, at, _) = snapshot(store, id)?;
+        if source.format != "kai.unreal.v1"
+            || source.project_id != project
+            || source.world_id != id
+            || source.generation != at.generation
+            || source.head != at.head
+        {
+            return Err(KaiError::conflict("作品・世界・版が書き出したときと違います"));
+        }
+        let path = store.path(&format!("{dir}/scene.glb"))?;
+        if !path.is_file() || path.metadata()?.len() > glb::MAX_BYTES as u64 || sha256_file(&path)?.0 != source.glb_sha256 {
+            return Err(KaiError::corrupt("GLB が変わっています"));
+        }
+        let data = bounded_read(store, &format!("{dir}/result.json"), REPORT)?;
+        let report: Report = serde_json::from_slice(&data).map_err(|_| KaiError::corrupt("Unreal の測定記録を読み取れません"))?;
+        if report.format != "kai.unreal.result.v1" || report.transfer_id != transfer || report.glb_sha256 != source.glb_sha256 {
+            return Err(KaiError::conflict("別の書き出しに対する結果です"));
+        }
+        discrepancies(&source, report)
+    }
+}
+
+fn discrepancies(source: &Source, report: Report) -> Result<Value> {
+    let mut seen = HashSet::new();
+    let mut rows = Vec::new();
+    for observed in report.actors {
+        let target = source.actors.get(observed.index).ok_or_else(|| KaiError::corrupt("未登録の配置です"))?;
+        if target.label != observed.label
+            || !seen.insert(observed.index)
+            || observed.size_cm.is_some() != target.size_cm.is_some()
+            || observed.size_cm.is_some_and(|size| size.iter().any(|v| *v < 0.0))
+        {
+            return Err(KaiError::corrupt("測定した配置の種類・名前が違うか、重複しています"));
+        }
+        let delta = |a: [f32; 3], b: [f32; 3]| Vec3::from(a) - Vec3::from(b);
+        let offset = delta(observed.origin_cm, target.origin_cm);
+        let size = observed.size_cm.zip(target.size_cm).map(|(a, b)| delta(a, b));
+        let largest = offset.abs().max_element().max(size.unwrap_or_default().abs().max_element());
+        if !largest.is_finite() {
+            return Err(KaiError::corrupt("測定範囲を超えています"));
+        }
+        rows.push((largest, observed.index, offset, size));
+    }
+    rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let worst: Vec<_> = rows
+        .iter()
+        .take(20)
+        .map(|(_, i, o, s)| {
+            let t = &source.actors[*i];
+            json!({"index":i,"owner":t.owner,"instance":t.instance,"origin_delta_cm":o.to_array(),"size_delta_cm":s.map(|v|v.to_array())})
+        })
+        .collect();
+    Ok(json!({"generation":source.generation,"matched":rows.len(),"unmatched":source.actors.len()-rows.len(),
+      "max_axis_delta_cm":rows.first().map(|v|v.0),"largest":worst,"limitations":"UE の報告値。回転・材質・光・キーの一致は未確認です"}))
+}

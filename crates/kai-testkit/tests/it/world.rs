@@ -732,3 +732,89 @@ fn cine_frame_pins_the_world_and_replays_only_the_same_shot() {
     assert_eq!(result["bytes"], bytes.len());
     assert_eq!(b.store.jobs().unwrap().len(), 1);
 }
+
+// Integrity: INV-001, INV-003, INV-005, INV-007, INV-013
+#[test]
+fn unreal_transfer_pins_the_pose_and_measures_without_changing_the_world() {
+    let b = bench();
+    let asset = cube(&b.kai, "石");
+    let w = new_world(&b.kai);
+    let ids = edit(
+        &b.kai,
+        &w,
+        1,
+        json!([
+            {"op":"place","asset_id":asset["asset_id"], "location":[1,2,3]},
+            {"op":"set_camera","name":"望遠","location":[0,2,10],"focal_length_mm":85},
+            {"op":"group","name":"親","location":[0,1,0]}
+        ]),
+    )
+    .unwrap()["ids"]
+        .clone();
+    edit(
+        &b.kai,
+        &w,
+        2,
+        json!([{"op":"update","node_id":ids[0],"parent":ids[2],"keyframes":[
+        {"time":0,"location":[1,2,3]},{"time":2,"location":[3,2,3]}]}]),
+    )
+    .unwrap();
+    let before = b.store.load().unwrap().project;
+    let export = |g| call(&b.kai, "world_unreal_export", json!({"project":"試作","world_id":w,"base_generation":g,"time":1.0}));
+    assert_eq!(export(2).unwrap_err().code, "conflict");
+    assert!(b.kai.export_unreal(&b.store, &w, 3, Some(f32::NAN)).is_err());
+    let r = export(3).unwrap();
+    assert_ne!(r["path"], export(3).unwrap()["path"]);
+    let manifest = b.store.path(r["path"].as_str().unwrap()).unwrap();
+    let data = std::fs::read(&manifest).unwrap();
+    assert_eq!(kai_core::store::sha256(&data), r["transfer_id"].as_str().unwrap());
+    let m: Value = serde_json::from_slice(&data).unwrap();
+    assert_eq!(m["nodes"][0]["parent"], ids[2]);
+    assert_eq!(m["nodes"][0]["revision"], asset["revision_id"]);
+    assert_eq!(m["nodes"][0]["keyframes"].as_array().unwrap().len(), 2);
+    assert_eq!(m["cameras"][0]["focal_length_mm"], 85.0);
+    assert_eq!(m["actors"][1]["owner"], ids[1]);
+    let a = &m["actors"][0];
+    assert_eq!(a["owner"], ids[0]);
+    assert_eq!(a["origin_cm"], json!([-300.0, 200.0, 300.0]));
+    assert_eq!(a["size_cm"], json!([400.0, 200.0, 100.0]));
+    let glb = std::fs::read(b.store.path(r["glb"].as_str().unwrap()).unwrap()).unwrap();
+    let model = kai_core::geom::glb::read(&glb).unwrap();
+    let bounds = kai_core::geom::measure::measure(&model).bounds.unwrap();
+    assert_eq!(bounds.center().to_array(), [2.0, 3.0, 3.0]);
+    let result = manifest.with_file_name("result.json");
+    let report = json!({"format":"kai.unreal.result.v1","transfer_id":r["transfer_id"],"glb_sha256":r["sha256"],
+        "actors":[{"index":0,"label":a["label"],"origin_cm":[-300,202,300],"size_cm":[400,200,100]}]});
+    std::fs::write(&result, report.to_string()).unwrap();
+    let inspect = || call(&b.kai, "world_unreal_inspect", json!({"project":"試作","world_id":w,"transfer_id":r["transfer_id"]}));
+    let check = inspect().unwrap();
+    assert_eq!(check["matched"], 1);
+    assert_eq!(check["unmatched"], 1);
+    assert_eq!(check["max_axis_delta_cm"], 2.0);
+    let mut repeated = report.clone();
+    repeated["actors"].as_array_mut().unwrap().push(report["actors"][0].clone());
+    std::fs::write(&result, repeated.to_string()).unwrap();
+    assert_eq!(inspect().unwrap_err().code, "corrupt");
+    std::fs::write(&result, report.to_string()).unwrap();
+    assert_eq!(b.store.load().unwrap().project, before);
+    edit(&b.kai, &w, 3, json!([{"op":"group","name":"追加"}])).unwrap();
+    assert_eq!(inspect().unwrap_err().code, "conflict");
+}
+
+// Integrity: INV-006, INV-008
+#[test]
+fn unreal_check_refuses_paths_and_altered_packages() {
+    let b = bench();
+    let asset = cube(&b.kai, "石");
+    let w = new_world(&b.kai);
+    edit(&b.kai, &w, 1, json!([{"op":"place","asset_id":asset["asset_id"]}])).unwrap();
+    let r = b.kai.export_unreal(&b.store, &w, 2, None).unwrap();
+    let inspect = |id| b.kai.inspect_unreal(&b.store, &w, id).unwrap_err().code;
+    let id = r["transfer_id"].as_str().unwrap();
+    assert_eq!(inspect("../other"), "invalid_argument");
+    assert_eq!(inspect(id), "not_found");
+    std::fs::write(b.store.path(r["glb"].as_str().unwrap()).unwrap(), b"changed").unwrap();
+    assert_eq!(inspect(id), "corrupt");
+    std::fs::write(b.store.path(r["path"].as_str().unwrap()).unwrap(), b"{}").unwrap();
+    assert_eq!(inspect(id), "corrupt");
+}
