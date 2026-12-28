@@ -1578,6 +1578,9 @@ impl Kai {
                 "霞: 両方で切った"
             ]);
         }
+        if let Ok(d) = std::env::var("KAI_TMP_REF") {
+            let _ = std::fs::copy(dir.join("linear.hdr"), format!("{d}/{}.hdr", camera.id));
+        } // TEMP
         for f in ["base.glb", "sky.hdr", "render.png", "linear.hdr"] {
             let _ = std::fs::remove_file(dir.join(f));
         }

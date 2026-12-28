@@ -4,6 +4,10 @@
 //   色の変換: Khronos PBR Neutral / クリアコート: KHR_materials_clearcoat
 const PI = 3.14159265;
 
+const MODE = 3; // 試作: 0 空だけ 1 画面 2 写し 3 両方
+const STEPS = 12;
+const GROW = 1.9;
+
 struct Frame {
   view_proj: mat4x4f,
   cascades: array<mat4x4f, 4>,
@@ -51,6 +55,12 @@ struct Material {
 @group(2) @binding(6) var brdf_sampler: sampler;
 @group(2) @binding(7) var<uniform> lights: array<Light, 64>;
 @group(2) @binding(8) var ao_map: texture_2d<f32>;
+// 近くの写し: xyz は撮った位置、w は効かせる割合
+@group(2) @binding(9) var<uniform> probes: array<vec4f, 8>;
+// 色と、撮った位置からの距離の逆数。粗さごとの段を持つ
+@group(2) @binding(10) var near_map: texture_cube_array<f32>;
+@group(2) @binding(11) var screen_color: texture_2d<f32>; // SSR 試作
+@group(2) @binding(12) var screen_place: texture_2d<f32>; // SSR 試作
 // 影のパスだけが使う
 @group(2) @binding(0) var<uniform> cascade: vec4u;
 
@@ -60,17 +70,19 @@ struct V {
   @location(1) normal: vec3f,
   @location(2) uv0: vec2f,
   @location(3) uv1: vec2f,
+  // 使う写しの番号 + 1。0 は無し
+  @location(4) @interpolate(flat) probe: u32,
 };
 struct In { @location(0) p: vec3f, @location(1) n: vec3f, @location(2) uv0: vec2f, @location(3) uv1: vec2f };
 
 @vertex fn vs_mesh(v: In, @builtin(instance_index) i: u32) -> V {
-  let o = instances[visible[i]];
+  let o = instances[visible[i] & 0xffffffu];
   let w = o.world * vec4f(v.p, 1.0);
-  return V(f.view_proj * w, w.xyz, o.normal * v.n, v.uv0, v.uv1);
+  return V(f.view_proj * w, w.xyz, o.normal * v.n, v.uv0, v.uv1, visible[i] >> 24u);
 }
 struct S { @builtin(position) clip: vec4f, @location(0) uv0: vec2f, @location(1) uv1: vec2f };
 @vertex fn vs_shadow(v: In, @builtin(instance_index) i: u32) -> S {
-  var c = f.cascades[cascade.x] * instances[visible[i]].world * vec4f(v.p, 1.0);
+  var c = f.cascades[cascade.x] * instances[visible[i] & 0xffffffu].world * vec4f(v.p, 1.0);
   // 範囲より手前にある物の影も落とす
   c.z = max(c.z, 0.0);
   return S(c, v.uv0, v.uv1);
@@ -94,6 +106,90 @@ fn has(k: u32) -> bool { return ((m.sets.y >> k) & 1u) == 1u; }
 
 fn to_env(d: vec3f) -> vec2f { return vec2f(atan2(d.z, d.x) / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI); }
 fn env_at(d: vec3f, rough: f32) -> vec3f { return textureSampleLevel(env, env_sampler, to_env(d), rough * f.haze.w).rgb; }
+// 写しの中を光線に沿って進み、映る点を探す。写しは距離も持つので、撮った位置と違う所からでもずれない。
+// 返すのは (写しの中で見る向き, 信じてよい割合)
+fn near_hit(k: u32, world: vec3f, r: vec3f) -> vec4f {
+  let x = world - probes[k].xyz;
+  var a = 0.0;
+  var b = 0.0;
+  var t = 0.06;
+  for (var i = 0; i < STEPS; i++) {
+    let p = x + r * t;
+    if (length(p) * textureSampleLevel(near_map, env_sampler, p, k, 0.0).a > 1.0) { b = t; break; }
+    a = t;
+    t *= GROW;
+  }
+  if (b == 0.0) { return vec4f(x + r * a, 1.0); }
+  for (var i = 0; i < 6; i++) {
+    let c = (a + b) * 0.5;
+    let p = x + r * c;
+    if (length(p) * textureSampleLevel(near_map, env_sampler, p, k, 0.0).a > 1.0) { b = c; } else { a = c; }
+  }
+  let p = x + r * b;
+  // 物の裏へ回り込んだ光線では、面と合う点が見つからない
+  let miss = length(p) * textureSampleLevel(near_map, env_sampler, p, k, 0.0).a - 1.0;
+  return vec4f(p, 1.0 - smoothstep(0.1, 0.4, miss));
+}
+fn screen_hit(world: vec3f, r: vec3f) -> vec4f {
+  if (textureDimensions(screen_color).x < 2u || MODE < 1 || MODE == 2) { return vec4f(0.0); }
+  let size = vec2f(textureDimensions(screen_place));
+  let w = world - f.eye.xyz;
+  let o = vec3f(dot(w, f.right.xyz), dot(w, f.up.xyz), dot(w, f.forward.xyz));
+  let d = vec3f(dot(r, f.right.xyz), dot(r, f.up.xyz), dot(r, f.forward.xyz));
+  var far = 200.0;
+  if (d.z < 0.0) { far = min(far, (o.z - f.forward.w) / -d.z * 0.99); }
+  let q = o + d * far;
+  let s0 = vec2f(o.x / (o.z * f.right.w), o.y / (o.z * f.up.w));
+  let s1 = vec2f(q.x / (q.z * f.right.w), q.y / (q.z * f.up.w));
+  let k0 = 1.0 / o.z;
+  let k1 = 1.0 / q.z;
+  // 画面の外に出る所まで
+  var end = 1.0;
+  let ds = s1 - s0;
+  if (abs(ds.x) > 1e-5) { end = min(end, max((sign(ds.x) - s0.x) / ds.x, 0.0)); }
+  if (abs(ds.y) > 1e-5) { end = min(end, max((sign(ds.y) - s0.y) / ds.y, 0.0)); }
+  let n = 64.0;
+  var before = 0.0;
+  for (var i = 1.0; i <= n; i += 1.0) {
+    let t = end * i / n;
+    let s = s0 + ds * t;
+    let z = 1.0 / mix(k0, k1, t);
+    let g = textureLoad(screen_place, vec2i((s * vec2f(0.5, -0.5) + 0.5) * size), 0);
+    if (g.w > 0.0 && z > g.w * 1.002 + 0.02) {
+      var lo = before;
+      var hi = t;
+      for (var j = 0; j < 5; j++) {
+        let c = (lo + hi) * 0.5;
+        let sc = s0 + ds * c;
+        let gc = textureLoad(screen_place, vec2i((sc * vec2f(0.5, -0.5) + 0.5) * size), 0);
+        if (gc.w > 0.0 && 1.0 / mix(k0, k1, c) > gc.w * 1.002 + 0.02) { hi = c; } else { lo = c; }
+      }
+      let sh = s0 + ds * hi;
+      let uv = sh * vec2f(0.5, -0.5) + 0.5;
+      let gh = textureLoad(screen_place, vec2i(uv * size), 0);
+      let gap = 1.0 / mix(k0, k1, hi) - gh.w;
+      if (gap > 0.1 + 0.05 * gh.w || dot(gh.xyz, r) > 0.0) { before = t; continue; }
+      let edge = min(1.0 - abs(sh.x), 1.0 - abs(sh.y));
+      return vec4f(textureLoad(screen_color, vec2i(uv * vec2f(textureDimensions(screen_color))), 0).rgb, smoothstep(0.0, 0.15, edge));
+    }
+    before = t;
+  }
+  return vec4f(0.0);
+}
+// 反射で見えるもの。写しがあれば写しから、無ければ空から
+fn around(k: u32, world: vec3f, r: vec3f, rough: f32) -> vec3f {
+  var c = env_at(r, rough);
+  if (k > 0u && MODE >= 2) {
+    let hit = near_hit(k - 1u, world, r);
+    let level = rough * f32(textureNumLevels(near_map) - 1u);
+    c = mix(c, textureSampleLevel(near_map, env_sampler, hit.xyz, k - 1u, level).rgb, hit.w * probes[k - 1u].w);
+  }
+  if (rough < 0.6) {
+    let s = screen_hit(world, r);
+    c = mix(c, s.rgb, s.w * (1.0 - smoothstep(0.3, 0.6, rough)));
+  }
+  return c;
+}
 fn sh_at(n: vec3f) -> vec3f {
   let c = f.sh[0].rgb * 0.282095 + (f.sh[1].rgb * n.y + f.sh[2].rgb * n.z + f.sh[3].rgb * n.x) * 0.488603
     + (f.sh[4].rgb * n.x * n.y + f.sh[5].rgb * n.y * n.z + f.sh[7].rgb * n.x * n.z) * 1.092548
@@ -285,8 +381,10 @@ fn ao_at(clip: vec2f, depth: f32) -> f32 {
   // 鏡のような面では、反射の向きが面の下へ潜らないようにする
   var refl = reflect(-e, n);
   refl = normalize(refl + ng * max(0.0, 0.02 - dot(refl, ng)));
-  lit.specular += (env_at(refl, rr) * single + irradiance * many) * so * (1.0 - cf);
-  lit.specular += env_at(reflect(-e, ng), m.params.w) * cf * so;
+  lit.specular += (around(v.probe, v.world, refl, rr) * single + irradiance * many) * so * (1.0 - cf);
+  // 曲がった面では 1 画素に広い範囲が映るので、塗膜でも同じだけ粗くしてちらつきを抑える
+  let coat_rough = pow(clamp(pow(m.params.w, 4.0) + vary, 0.0, 1.0), 0.25);
+  if (cf > 0.0) { lit.specular += around(v.probe, v.world, reflect(-e, ng), coat_rough) * cf * so; }
 
   var c = lit.diffuse * select(1.0, alpha, m.emissive.w > 1.5) + lit.specular + m.emissive.rgb * emissive_t * (1.0 - cf);
   if (m.emissive.w > 1.5) {
@@ -390,6 +488,58 @@ fn arc(h: f32, g: f32) -> f32 { return 0.25 * (-cos(2.0 * h - g) + cos(g) + 2.0 
     }
   }
   return vec4f(sum / max(weight, 1e-4), c.y, 0.0, 0.0);
+}
+
+// ---- 置いた場所ごとの写し (ADR 0022) ----
+struct Face { side: u32, rough: f32, a: f32, b: f32 };
+@group(1) @binding(0) var<uniform> face: Face;
+@group(1) @binding(1) var shot_color: texture_2d<f32>;
+@group(1) @binding(2) var shot_place: texture_2d<f32>;
+@group(1) @binding(1) var shot: texture_cube<f32>;
+@group(1) @binding(2) var shot_sampler: sampler;
+// 立方体の面の上の点の向き。x は右、y は下 (-1〜1)
+fn face_dir(p: vec2f) -> vec3f {
+  switch face.side {
+    case 0u: { return vec3f(1.0, -p.y, -p.x); }
+    case 1u: { return vec3f(-1.0, -p.y, p.x); }
+    case 2u: { return vec3f(p.x, 1.0, p.y); }
+    case 3u: { return vec3f(p.x, -1.0, -p.y); }
+    case 4u: { return vec3f(p.x, -p.y, 1.0); }
+    default: { return vec3f(-p.x, -p.y, -1.0); }
+  }
+}
+// 立方体の面は左右が逆なので、裏返して入れる
+@fragment fn fs_face(q: Q) -> @location(0) vec4f {
+  let top = i32(textureDimensions(shot_color).x) - 1;
+  let p = vec2i(top - i32(q.clip.x), i32(q.clip.y));
+  let d = textureLoad(shot_place, p, 0).w;
+  return vec4f(textureLoad(shot_color, p, 0).rgb, select(0.0, 1.0 / (d * length(vec3f(q.ndc, 1.0))), d > 0.0));
+}
+@fragment fn fs_face_half(q: Q) -> @location(0) vec4f {
+  return textureSampleLevel(shot, shot_sampler, face_dir(vec2f(q.ndc.x, -q.ndc.y)), 0.0);
+}
+// n = v = r と置いた GGX のぼかし。kai-geom の `prefilter` と同じ式
+@fragment fn fs_face_blur(q: Q) -> @location(0) vec4f {
+  let n = normalize(face_dir(vec2f(q.ndc.x, -q.ndc.y)));
+  let t = normalize(cross(select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(n.y) > 0.9), n));
+  let b = cross(n, t);
+  let a = max(face.rough * face.rough, 1e-3);
+  let wide = f32(textureDimensions(shot).x);
+  let texel = 4.0 * PI / (6.0 * wide * wide);
+  var sum = vec3f(0.0);
+  var weight = 0.0;
+  for (var i = 0u; i < 64u; i++) {
+    let x = f32(i) / 64.0 * 2.0 * PI;
+    let y = f32(reverseBits(i)) * 2.3283064e-10;
+    let c = sqrt((1.0 - y) / (1.0 + (a * a - 1.0) * y));
+    let s = sqrt(1.0 - c * c);
+    let l = vec3f(2.0 * c * s * cos(x), 2.0 * c * s * sin(x), 2.0 * c * c - 1.0);
+    if (l.z <= 0.0) { continue; }
+    let level = max(0.5 * log2(1.0 / (64.0 * ggx(c, a) * 0.25 + 1e-6) / texel) + 1.0, 0.0);
+    sum += textureSampleLevel(shot, shot_sampler, t * l.x + b * l.y + n * l.z, level).rgb * l.z;
+    weight += l.z;
+  }
+  return vec4f(sum / weight, 0.0);
 }
 
 // ---- 露出と色の変換 ----

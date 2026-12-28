@@ -11,6 +11,16 @@ pub struct Headless(Mutex<Option<(wgpu::Device, wgpu::Queue, String)>>);
 /// 描いた 1 枚: 画面の色 (RGBA8)、頼まれたときだけ線形の値、描いた量、描けなかったもの
 pub type Drawn = (Vec<u8>, Option<Vec<[f32; 3]>>, crate::Stats, Vec<String>);
 
+/// 世界を続けて描いた時間。
+pub struct WorldTimes {
+    pub stats: crate::Stats,
+    /// 1 枚ごとの [CPU で命令を作る, GPU, 全体] (ms)
+    pub frames: Vec<[f64; 3]>,
+    /// 映り込みの写し 1 つを撮り直す GPU の時間 (ms)
+    pub reflection_ms: f64,
+    pub problems: Vec<String>,
+}
+
 /// プロセスの中で 1 つだけ開く GPU。開くのに 1 秒以上かかるうえ、十数個を同時に開け閉めすると、ドライバーの中で止まることがある。
 static SHARED: Mutex<Option<(wgpu::Device, wgpu::Queue, String)>> = Mutex::new(None);
 
@@ -190,8 +200,8 @@ impl Headless {
         Ok((read(device, queue, r.output_texture(), size, 4)?, linear, r.stats, problems))
     }
 
-    /// 世界を続けて描き、[CPU で命令を作る, GPU, 全体] の時間 (ms) を 1 枚ごとに返す。視点は少しずつ回す。
-    pub fn benchmark_world(&self, req: &WorldRequest, frames: usize) -> Result<(crate::Stats, Vec<[f64; 3]>, Vec<String>)> {
+    /// 世界を続けて描いて測る。視点は少しずつ回す。
+    pub fn benchmark_world(&self, req: &WorldRequest, frames: usize) -> Result<WorldTimes> {
         self.adapter()?;
         let g = self.0.lock().unwrap();
         let (device, queue, _) = g.as_ref().expect("set");
@@ -199,6 +209,16 @@ impl Headless {
         r.resize([req.width, req.height]);
         let mut out = Vec::new();
         let mut problems = Vec::new();
+        // 映り込みの写しは普段は撮り直さないので、置いた物が変わったことにして別に測る
+        let mut made = Vec::new();
+        for i in 0..6 {
+            let frame = kai_core::world::Frame { id: u64::MAX - i, ..req.frame.clone() };
+            r.render_world(&WorldScene { frame: &frame, view: req.view, quality: req.quality });
+            read(device, queue, r.output_texture(), [1, 1], 4)?;
+            made.push(r.world_gpu_ms().map_or(f64::NAN, |t| t[1] / f64::from(r.stats.reflections_made.max(1))));
+        }
+        made.remove(0);
+        made.sort_by(f64::total_cmp);
         for i in 0..frames + 5 {
             let mut view = req.view;
             view.pose *= glam::Mat4::from_rotation_y((i as f32 * 0.7).to_radians());
@@ -209,10 +229,10 @@ impl Headless {
             let all = t.elapsed().as_secs_f64() * 1000.0;
             // 最初の数枚は転送と準備を含むので数えない
             if i >= 5 {
-                out.push([cpu, r.world_gpu_ms().unwrap_or(f64::NAN), all]);
+                out.push([cpu, r.world_gpu_ms().map_or(f64::NAN, |t| t[0]), all]);
             }
         }
-        Ok((r.stats, out, problems))
+        Ok(WorldTimes { stats: r.stats, frames: out, reflection_ms: made[made.len() / 2], problems })
     }
 }
 

@@ -366,7 +366,7 @@ fn e2e_world_prepares_many_transparent_objects_quickly() {
     let (_, w, _) = s.kai.world(&store, &s.world).unwrap();
     let frame = s.kai.frame(&store, &w, None).unwrap();
     let view = w.camera(None).unwrap().view(None, 0.0);
-    let (stats, ms, _) = s
+    let kai_render::WorldTimes { stats, frames: ms, .. } = s
         .gpu
         .benchmark_world(&WorldRequest { frame: &frame, view, width: 1920, height: 1080, quality: Quality::Draft, linear: false }, 3)
         .unwrap();

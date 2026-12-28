@@ -85,11 +85,11 @@ pub fn bench_world(kai: &Kai, project: &str, world: &str) -> Result<String> {
     let mut out = vec![
         format!("GPU: {} / 1920x1080 / 4x MSAA / 各 120 枚 (1 枚ごとに 0.7 度回す)", h.adapter()?),
         format!("世界「{}」: 配置 {} / 用意 {first:.0} ms (2 回目 {again:.1} ms)", s.name, frame.instances),
-        "画質 | 視野の中 | 見える三角形 | 全パスの三角形 | 描画命令 | CPU 中央値 | GPU 中央値 | GPU 95% | 全体 中央値 | 全体 95% | モデルの GPU メモリ MB".into(),
+        "画質 | 視野の中 | 見える三角形 | 全パスの三角形 | 描画命令 | CPU 中央値 | GPU 中央値 | GPU 95% | 全体 中央値 | 全体 95% | モデルの GPU メモリ MB | 映り込みの数 | 写し 1 つの撮り直し GPU | 写しの GPU メモリ MB".into(),
     ];
     let view = s.camera(None)?.view(None, s.environment.exposure_ev);
     for (q, name) in [(Quality::Draft, "下書き"), (Quality::Standard, "標準"), (Quality::High, "高品質")] {
-        let (stats, ms, problems) =
+        let kai_render::WorldTimes { stats, frames: ms, reflection_ms, problems } =
             h.benchmark_world(&WorldRequest { frame: &frame, view, width: 1920, height: 1080, quality: q, linear: false }, 120)?;
         let at = |k: usize, p: usize| {
             let mut v: Vec<f64> = ms.iter().map(|m| m[k]).collect();
@@ -97,7 +97,7 @@ pub fn bench_world(kai: &Kai, project: &str, world: &str) -> Result<String> {
             v[(v.len() * p / 100).min(v.len() - 1)]
         };
         out.push(format!(
-            "{name} | {} | {} | {} | {} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.0}",
+            "{name} | {} | {} | {} | {} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.0} | {} | {reflection_ms:.2} | {:.0}",
             stats.visible,
             stats.triangles,
             stats.submitted,
@@ -107,7 +107,9 @@ pub fn bench_world(kai: &Kai, project: &str, world: &str) -> Result<String> {
             at(1, 95),
             at(2, 50),
             at(2, 95),
-            stats.geometry_bytes as f64 / 1048576.0
+            stats.geometry_bytes as f64 / 1048576.0,
+            stats.reflections,
+            stats.reflection_bytes as f64 / 1048576.0
         ));
         out.extend(problems);
     }

@@ -1,5 +1,7 @@
 //! 世界を描くパス (ADR 0013)。形状は造形の描画と同じものを使う。
 
+mod near;
+
 use crate::{DEPTH, Renderer, Stats, Uv, Vertex, texture};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3, Vec4};
@@ -81,6 +83,7 @@ type Set = [wgpu::RenderPipeline; 3];
 struct Sized {
     size: [u32; 2],
     hdr: wgpu::TextureView,
+    screen: wgpu::TextureView, // SSR 試作
     depth: wgpu::TextureView,
     tone_bind: wgpu::BindGroup,
     gbuffer: wgpu::TextureView,
@@ -100,6 +103,9 @@ struct Air {
 }
 
 pub(crate) struct World {
+    near_tools: near::Tools,
+    near: Option<near::Near>,
+    probes: wgpu::Buffer,
     frame_layout: wgpu::BindGroupLayout,
     maps_layout: wgpu::BindGroupLayout,
     light_layout: wgpu::BindGroupLayout,
@@ -146,6 +152,79 @@ pub(crate) struct World {
     timer: Option<(wgpu::QuerySet, wgpu::Buffer, wgpu::Buffer)>,
 }
 
+/// 見る所。カメラか、写しの面の 1 つ
+struct Eye {
+    at: Vec3,
+    right: Vec3,
+    up: Vec3,
+    forward: Vec3,
+    /// 横と縦の画角の tan
+    tan: [f32; 2],
+    near: f32,
+    size: [u32; 2],
+    exposure_ev: f32,
+}
+
+impl Eye {
+    fn of(v: &View, size: [u32; 2]) -> Self {
+        let ty = (v.yfov * 0.5).tan();
+        Self {
+            at: v.pose.w_axis.truncate(),
+            right: v.pose.x_axis.truncate(),
+            up: v.pose.y_axis.truncate(),
+            forward: -v.pose.z_axis.truncate(),
+            tan: [ty * size[0] as f32 / size[1] as f32, ty],
+            near: v.near,
+            size,
+            exposure_ev: v.exposure_ev,
+        }
+    }
+    fn face(at: Vec3, (forward, up): (Vec3, Vec3), side: u32) -> Self {
+        Self { at, right: forward.cross(up), up, forward, tan: [1.0; 2], near: 0.05, size: [side; 2], exposure_ev: 0.0 }
+    }
+    /// 奥行きを反転し、奥の限界を置かない。遠くの山までちらつかない
+    fn view_proj(&self) -> Mat4 {
+        let [tx, ty] = self.tan;
+        let proj =
+            Mat4::from_cols_array(&[1.0 / tx, 0.0, 0.0, 0.0, 0.0, 1.0 / ty, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, self.near, 0.0]);
+        let pose = Mat4::from_cols(self.right.extend(0.0), self.up.extend(0.0), (-self.forward).extend(0.0), self.at.extend(1.0));
+        proj * pose.inverse()
+    }
+    /// 視野の内側を向いた 4 面
+    fn planes(&self) -> [Vec3; 4] {
+        let [tx, ty] = self.tan;
+        [self.forward * tx + self.right, self.forward * tx - self.right, self.forward * ty + self.up, self.forward * ty - self.up]
+            .map(Vec3::normalize)
+    }
+    /// 1 m 先での 1 画素の大きさ
+    fn pixel(&self) -> f32 {
+        2.0 * self.tan[1] / self.size[1] as f32
+    }
+}
+
+/// 1 つの見る所から描くもの
+#[derive(Default)]
+struct Picked {
+    visible: Vec<u32>,
+    materials: Vec<MaterialData>,
+    main: Vec<Draw>,
+    shadow: [Vec<Draw>; CASCADES],
+    glass: Vec<Draw>,
+    seen: u32,
+}
+
+/// 何をどう選ぶか
+struct Choice<'a> {
+    eye: &'a Eye,
+    casts: &'a [Cascade; CASCADES],
+    /// 影も描くか
+    shadows: bool,
+    /// 写しを撮る物。自分は写さないが、影は落とす
+    hidden: Option<u32>,
+    /// 置いた物の番号 → 使う写しの番号 + 1
+    slots: HashMap<u32, u32>,
+}
+
 /// 1 回の描画命令
 struct Draw {
     key: usize,
@@ -175,7 +254,18 @@ fn view(t: &wgpu::Texture) -> wgpu::TextureView {
 
 impl World {
     fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        let shader = device.create_shader_module(wgpu::include_wgsl!("world.wgsl"));
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl({
+                // TEMP
+                let mut t =
+                    std::env::var("KAI_WGSL").map_or(include_str!("world.wgsl").to_string(), |p| std::fs::read_to_string(p).unwrap());
+                if let Ok(m) = std::env::var("KAI_MODE") {
+                    t = t.replace("const MODE = 3;", &format!("const MODE = {m};"));
+                }
+                t.into()
+            }),
+        });
         use wgpu::ShaderStages as St;
         let both = St::VERTEX_FRAGMENT;
         let buffer = |binding, ty, dynamic, size: usize| wgpu::BindGroupLayoutEntry {
@@ -218,6 +308,10 @@ impl World {
             sampler(6, filtering),
             uniform(7, false, size_of::<[LightData; 64]>()),
             image(8, exact, d2, false),
+            uniform(9, false, size_of::<[[f32; 4]; near::SLOTS]>()),
+            image(10, smooth, wgpu::TextureViewDimension::CubeArray, false),
+            image(11, exact, d2, false), // SSR 試作
+            image(12, exact, d2, false), // SSR 試作
         ]);
         let cascade_layout = layout(&[uniform(0, true, 16)]);
         let material_layout = layout(&[uniform(0, true, size_of::<MaterialData>())]);
@@ -314,7 +408,7 @@ impl World {
             bias: wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
             mesh: true,
         };
-        let full = |layout, fs, format, samples, depth| {
+        let full = |layout: &wgpu::PipelineLayout, fs: &str, format, samples, depth| {
             make(
                 &Kind {
                     layout,
@@ -332,6 +426,8 @@ impl World {
                 None,
             )
         };
+
+        let near_tools = near::Tools::new(device, &frame_layout, |layout, fs| full(layout, fs, HDR, 1, None));
 
         let empty = |size: usize, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
@@ -411,16 +507,16 @@ impl World {
         };
         let timer = device.features().contains(wgpu::Features::TIMESTAMP_QUERY).then(|| {
             (
-                device.create_query_set(&wgpu::QuerySetDescriptor { label: None, ty: wgpu::QueryType::Timestamp, count: 2 }),
+                device.create_query_set(&wgpu::QuerySetDescriptor { label: None, ty: wgpu::QueryType::Timestamp, count: 4 }),
                 device.create_buffer(&wgpu::BufferDescriptor {
                     label: None,
-                    size: 16,
+                    size: wgpu::QUERY_RESOLVE_BUFFER_ALIGNMENT * 2,
                     usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
                     mapped_at_creation: false,
                 }),
                 device.create_buffer(&wgpu::BufferDescriptor {
                     label: None,
-                    size: 16,
+                    size: 32,
                     usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
                     mapped_at_creation: false,
                 }),
@@ -443,6 +539,9 @@ impl World {
             frame: empty(size_of::<FrameData>(), wgpu::BufferUsages::UNIFORM),
             lights: empty(size_of::<[LightData; 64]>(), wgpu::BufferUsages::UNIFORM),
             ao_params: empty(16, wgpu::BufferUsages::UNIFORM),
+            near_tools,
+            near: None,
+            probes: empty(size_of::<[[f32; 4]; near::SLOTS]>(), wgpu::BufferUsages::UNIFORM),
             cascade_bind,
             none_bind,
             cascade_stride: cascade_stride as u32,
@@ -506,6 +605,7 @@ impl World {
                 entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&hdr) }],
             }),
             hdr,
+            screen: view(&texture(device, size, HDR, 1, read, &[])),
             depth: view(&texture(device, size, DEPTH, SAMPLES, attach, &[])),
             gbuffer_depth: view(&texture(device, small, DEPTH, 1, attach, &[])),
             ao_bind: from(&gbuffer),
@@ -738,10 +838,26 @@ impl Cascade {
     }
 }
 
-/// 視野を距離で分け、それぞれを包む球に光の箱を合わせる。球なので、向きを変えても大きさが変わらない。
-fn cascades(eye: Vec3, forward: Vec3, tan: [f32; 2], far: f32, sun: Vec3, side: u32) -> [Cascade; CASCADES] {
+/// 球を包む光の箱。球なので、向きを変えても大きさが変わらない。
+fn cast(c: Vec3, radius: f32, [start, end]: [f32; 2], sun: Vec3, side: u32) -> Cascade {
     let x = Vec3::Y.cross(sun).try_normalize().unwrap_or(Vec3::X);
     let y = sun.cross(x);
+    let texel = radius * 2.0 / side as f32;
+    // 画素の刻みに合わせて動かし、カメラを動かしたときに影の縁が揺れるのを防ぐ
+    let snap = |v: f32| (v / texel).round() * texel;
+    let center = x * snap(c.dot(x)) + y * snap(c.dot(y)) + sun * c.dot(sun);
+    let reach = radius * 2.0;
+    let matrix = Mat4::from_cols(
+        Vec3::new(x.x / radius, y.x / radius, -sun.x * 0.5 / reach).extend(0.0),
+        Vec3::new(x.y / radius, y.y / radius, -sun.y * 0.5 / reach).extend(0.0),
+        Vec3::new(x.z / radius, y.z / radius, -sun.z * 0.5 / reach).extend(0.0),
+        Vec3::new(-x.dot(center) / radius, -y.dot(center) / radius, 0.5 + sun.dot(center) * 0.5 / reach).extend(1.0),
+    );
+    Cascade { matrix, start, center, axes: [x, y, sun], radius, texel, end }
+}
+
+/// 視野を距離で分け、それぞれを包む球に光の箱を合わせる。
+fn cascades(eye: Vec3, forward: Vec3, tan: [f32; 2], far: f32, sun: Vec3, side: u32) -> [Cascade; CASCADES] {
     let spread = tan[0] * tan[0] + tan[1] * tan[1];
     let cut = |k: usize| {
         let t = k as f32 / CASCADES as f32;
@@ -752,20 +868,16 @@ fn cascades(eye: Vec3, forward: Vec3, tan: [f32; 2], far: f32, sun: Vec3, side: 
         // 手前と奥の角の両方に接する球。中心が奥を越えるなら奥の面に置く
         let mid = ((a + b) * 0.5 * (1.0 + spread)).min(b);
         let radius = ((b - mid).powi(2) + b * b * spread).sqrt().max(0.5);
-        let texel = radius * 2.0 / side as f32;
-        let c = eye + forward * mid;
-        // 画素の刻みに合わせて動かし、カメラを動かしたときに影の縁が揺れるのを防ぐ
-        let snap = |v: f32| (v / texel).round() * texel;
-        let center = x * snap(c.dot(x)) + y * snap(c.dot(y)) + sun * c.dot(sun);
-        let reach = radius * 2.0;
-        let m = Mat4::from_cols(
-            Vec3::new(x.x / radius, y.x / radius, -sun.x * 0.5 / reach).extend(0.0),
-            Vec3::new(x.y / radius, y.y / radius, -sun.y * 0.5 / reach).extend(0.0),
-            Vec3::new(x.z / radius, y.z / radius, -sun.z * 0.5 / reach).extend(0.0),
-            Vec3::new(-x.dot(center) / radius, -y.dot(center) / radius, 0.5 + sun.dot(center) * 0.5 / reach).extend(1.0),
-        );
         // 段の境目では、手前の段の終わり 12% にも次の段を混ぜている
-        Cascade { matrix: m, start: a * 0.88, center, axes: [x, y, sun], radius, texel, end: b }
+        cast(eye + forward * mid, radius, [a * 0.88, b], sun, side)
+    })
+}
+
+/// 写しの 6 面で共有する影。どの面から見ても、同じ距離までを包む。
+fn cascades_around(at: Vec3, far: f32, sun: Vec3, side: u32) -> [Cascade; CASCADES] {
+    [0.01, 0.05, 0.25, 1.0].map(|k| {
+        let end = (far * k).max(4.0);
+        cast(at, end * 3f32.sqrt(), [0.0, end], sun, side)
     })
 }
 
@@ -775,6 +887,38 @@ fn can_shade(eye: Vec3, forward: Vec3, planes: &[Vec3; 4], c: &Cascade, s: Vec4)
     let (d, away) = (s.truncate() - eye, -c.axes[2]);
     let enters = |n: Vec3, from: f32| d.dot(n) - from > -s.w || away.dot(n) > 0.0;
     planes.iter().all(|n| enters(*n, 0.0)) && enters(forward, c.start) && enters(-forward, -c.end)
+}
+
+fn material_of<'a>(b: &'a Batch, own: &'a Material) -> &'a Material {
+    b.materials.iter().find(|m| m.name == own.name).unwrap_or(own)
+}
+
+/// 周りが映って見える材質か。粗さの画像があるときは、滑らかな所を含むかもしれないとみなす。
+fn glossy(m: &Material, t: Option<&PartTextures>) -> bool {
+    m.roughness < 0.5 || m.clearcoat > 0.0 || t.is_some_and(|t| t.sets[1] & 2 != 0)
+}
+
+fn stamps(w: &World, begin: Option<u32>, end: Option<u32>) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+    w.timer.as_ref().filter(|_| begin.is_some() || end.is_some()).map(|t| wgpu::RenderPassTimestampWrites {
+        query_set: &t.0,
+        beginning_of_pass_write_index: begin,
+        end_of_pass_write_index: end,
+    })
+}
+fn depth_to(view: &wgpu::TextureView, clear: f32, store: wgpu::StoreOp) -> Option<wgpu::RenderPassDepthStencilAttachment<'_>> {
+    Some(wgpu::RenderPassDepthStencilAttachment {
+        view,
+        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(clear), store }),
+        stencil_ops: None,
+    })
+}
+fn color_to<'a>(view: &'a wgpu::TextureView, resolve_target: Option<&'a wgpu::TextureView>) -> Option<wgpu::RenderPassColorAttachment<'a>> {
+    Some(wgpu::RenderPassColorAttachment {
+        view,
+        depth_slice: None,
+        resolve_target,
+        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+    })
 }
 
 /// 視野に入る球か。`planes` は内側を向いた 4 面 (手前と奥は見ない)。
@@ -930,41 +1074,245 @@ impl Renderer {
         self.load_instances(w, frame);
 
         // ---- 視点と影の範囲 ----
-        let v = &scene.view;
-        let aspect = size[0] as f32 / size[1] as f32;
-        let (right, up, forward) = (v.pose.x_axis.truncate(), v.pose.y_axis.truncate(), -v.pose.z_axis.truncate());
-        let eye = v.pose.w_axis.truncate();
-        let ty = (v.yfov * 0.5).tan();
-        let tx = ty * aspect;
-        // 奥行きを反転し、奥の限界を置かない。遠くの山までちらつかない
-        let proj = Mat4::from_cols_array(&[1.0 / tx, 0.0, 0.0, 0.0, 0.0, 1.0 / ty, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, v.near, 0.0]);
-        let view_proj = proj * v.pose.inverse();
+        let eye = Eye::of(&scene.view, size);
         let sun_dir = Vec3::from(frame.atmosphere.sun.direction).normalize_or(Vec3::Y);
         let all = w.spheres.iter().fold(None, |a, s| {
             let (c, r) = (s.truncate(), Vec3::splat(s.w));
             Some(Bounds::union(a, Bounds { min: (c - r).to_array(), max: (c + r).to_array() }))
         });
-        let far = all.map_or(10.0, |b| b.corners().iter().map(|c| (*c - eye).dot(forward)).fold(5.0f32, f32::max)).min(6000.0);
-        let side = match scene.quality {
-            Quality::Draft => 1024,
-            Quality::Standard => 2048,
-            Quality::High => 4096,
+        let far = all.map_or(10.0, |b| b.corners().iter().map(|c| (*c - eye.at).dot(eye.forward)).fold(5.0f32, f32::max)).min(6000.0);
+        let (side, mirror) = match scene.quality {
+            Quality::Draft => (1024, 128),
+            Quality::Standard => (2048, 256),
+            Quality::High => (4096, 512),
         };
+        let mirror = std::env::var("KAI_SIDE").map_or(mirror, |v| v.parse().unwrap()); // TEMP
         if w.shadow_map.0 != side {
             w.shadow_map = shadow_map(&self.device, side);
         }
-        let casts = cascades(eye, forward, [tx, ty], far, sun_dir, side);
         let shadows = sun_dir.y > -0.02 && frame.atmosphere.sun.irradiance.iter().any(|v| *v > 1.0e-6);
-
-        // ---- 描くものを選ぶ ----
-        let planes = [forward * tx + right, forward * tx - right, forward * ty + up, forward * ty - up].map(Vec3::normalize);
-        let pixel = 2.0 * ty / size[1] as f32;
-        let mut visible: Vec<u32> = Vec::new();
-        let mut materials: Vec<MaterialData> = Vec::new();
-        let mut main: Vec<Draw> = Vec::new();
-        let mut shadow: [Vec<Draw>; CASCADES] = Default::default();
-        let mut glass: Vec<(f32, Draw)> = Vec::new();
         self.stats = Stats { geometry_bytes: self.bytes(), instances: frame.instances as u32, ..Default::default() };
+        self.send_lights(w, frame);
+
+        // ---- 近くの写し ----
+        let slots = self.update_near(w, frame, &ready, &eye, sun_dir, shadows, mirror);
+
+        // ---- 描くものを選んで、値を送る ----
+        let casts = cascades(eye.at, eye.forward, eye.tan, far, sun_dir, side);
+        let picked = self.pick(w, frame, &ready, &Choice { eye: &eye, casts: &casts, shadows, hidden: None, slots });
+        self.stats.visible = picked.seen;
+        self.send_draws(w, &picked.visible, &picked.materials);
+        let use_ao = scene.quality != Quality::Draft;
+        self.send_frame(w, frame, &eye, &casts, use_ao, true);
+        let slices = if scene.quality == Quality::High { [1.2f32, 4.0, 8.0, 0.0] } else { [1.2, 2.0, 6.0, 0.0] };
+        self.queue.write_buffer(&w.ao_params, 0, bytemuck::cast_slice(&slices));
+
+        if linear && w.sized.as_ref().is_some_and(|s| s.linear.is_none()) {
+            let t = texture(&self.device, size, LINEAR, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, &[]);
+            w.sized.as_mut().expect("sized").linear = Some(t);
+        }
+        let s = w.sized.as_ref().expect("sized");
+        let near = w.near.as_ref().map_or(&w.near_tools.none, |n| &n.all);
+        let ao = if use_ao { &s.ao } else { &w.no_ao };
+        let screen = std::env::var("KAI_SSR").is_ok() && use_ao; // SSR 試作
+        let light_bind = self.light_bind(w, ao, near, screen.then_some((&s.screen, &s.gbuffer)));
+        let first_bind = self.light_bind(w, ao, near, None);
+        let frame_bind = w.frame_bind.as_ref().expect("bound");
+
+        // ---- 描く ----
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        let stamp = |begin, end| stamps(w, begin, end);
+        let mut submitted = 0u64;
+        self.draw_shadows(w, &mut enc, frame, &picked, stamp(Some(0), None), &mut submitted);
+        if use_ao {
+            self.draw_places(w, &mut enc, frame, &picked, [&s.gbuffer, &s.gbuffer_depth], &mut submitted);
+            for (to, bind, pipeline) in [(&s.raw, &s.ao_bind, &w.ao), (&s.ao, &s.blur_bind, &w.blur)] {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("ao"),
+                    color_attachments: &[color_to(to, None)],
+                    ..Default::default()
+                });
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, frame_bind, &[]);
+                pass.set_bind_group(1, bind, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+        if screen {
+            self.draw_colors(w, &mut enc, frame, &picked, [&s.hdr, &s.depth], Some(&s.screen), &first_bind, &mut submitted);
+        }
+        self.draw_colors(w, &mut enc, frame, &picked, [&s.hdr, &s.depth], None, &light_bind, &mut submitted);
+        let out = self.targets.as_ref().expect("sized").resolve.clone();
+        let extra = linear.then(|| view(s.linear.as_ref().expect("made")));
+        let mut finals = vec![(&out, &w.tone)];
+        finals.extend(extra.as_ref().map(|v| (v, &w.linear)));
+        for (i, (to, pipeline)) in finals.iter().enumerate() {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("tone"),
+                color_attachments: &[color_to(to, None)],
+                timestamp_writes: stamp(None, (i == 0).then_some(1)),
+                ..Default::default()
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, frame_bind, &[]);
+            pass.set_bind_group(1, &s.tone_bind, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        if let Some((q, resolve, read)) = &w.timer {
+            enc.resolve_query_set(q, 0..2, resolve, 0);
+            enc.copy_buffer_to_buffer(resolve, 0, read, 0, 16);
+        }
+        self.queue.submit([enc.finish()]);
+        let drawn = picked.main.iter().chain(&picked.glass);
+        self.stats.triangles = drawn
+            .clone()
+            .map(|d| u64::from(self.models[level_key(&frame.batches[d.key], d.level)].parts[d.part].count / 3) * u64::from(d.to - d.from))
+            .sum();
+        self.stats.draws += drawn.count() as u32
+            + picked.shadow.iter().map(|s| s.len() as u32).sum::<u32>()
+            + if use_ao { picked.main.len() as u32 } else { 0 };
+        self.stats.submitted += submitted;
+        problems
+    }
+
+    /// 映り込みを持つ物を選び、足りない写しと古い写しを撮る。返すのは、置いた物の番号 → 写しの番号 + 1。
+    #[allow(clippy::too_many_arguments)]
+    fn update_near(
+        &mut self,
+        w: &mut World,
+        frame: &Frame,
+        ready: &[bool],
+        eye: &Eye,
+        sun: Vec3,
+        shadows: bool,
+        side: u32,
+    ) -> HashMap<u32, u32> {
+        let mut found = Vec::new();
+        let planes = eye.planes();
+        let mut first = 0u32;
+        for (bi, b) in frame.batches.iter().enumerate() {
+            let start = first;
+            first += b.worlds.len() as u32;
+            if !ready[bi] || !self.models[&b.key].parts.iter().any(|p| glossy(material_of(b, &p.material), p.textures.as_ref())) {
+                continue;
+            }
+            for (k, owner) in b.owners.iter().enumerate() {
+                let instance = start + k as u32;
+                let s = w.spheres[instance as usize];
+                let d = (s.truncate() - eye.at).dot(eye.forward);
+                if s.w <= near::LARGE && in_view(eye.at, &planes, s) && d > -s.w {
+                    let pixels = s.w / (d.max(eye.near) * eye.pixel());
+                    found.push(near::Candidate { who: format!("{owner}/{k}"), instance, center: s.truncate(), pixels });
+                }
+            }
+        }
+        let chosen = near::choose(found);
+        let mut slots = HashMap::new();
+        let mut probes = [[0f32; 4]; near::SLOTS];
+        if !chosen.is_empty() {
+            if w.near.as_ref().is_none_or(|n| n.side != side) {
+                w.near = Some(near::Near::new(&self.device, &w.near_tools, &w.env_sampler, side));
+            }
+            let mut n = w.near.take().expect("made");
+            // 前と同じ物には同じ場所を使い、残りは長く使っていない場所へ入れる
+            let at: Vec<Option<usize>> = chosen.iter().map(|(c, _)| n.slots.iter().position(|s| s.who == c.who)).collect();
+            for i in at.iter().flatten() {
+                n.slots[*i].used = self.frame;
+            }
+            let made = (frame.id, frame.atmosphere.key.clone());
+            let mut stale = Vec::new();
+            for ((c, weight), at) in chosen.iter().zip(at) {
+                let i = at.unwrap_or_else(|| {
+                    let i = (0..near::SLOTS).min_by_key(|i| n.slots[*i].used).expect("slots");
+                    n.slots[i] = near::Slot { who: c.who.clone(), used: self.frame, ..Default::default() };
+                    i
+                });
+                if n.slots[i].made != made {
+                    stale.push((n.slots[i].at, i, c));
+                }
+                slots.insert(c.instance, i as u32 + 1);
+                probes[i][3] = *weight;
+            }
+            // 撮ったことのない物、古い物の順
+            stale.sort_by_key(|s| s.0);
+            for (_, i, c) in stale.iter().take(self.reflections_per_frame) {
+                self.shoot_near(w, &n, frame, ready, *i, c, sun, shadows);
+                n.slots[*i] = near::Slot { who: c.who.clone(), made: made.clone(), center: c.center, used: self.frame, at: self.frame };
+                self.stats.reflections_made += 1;
+            }
+            self.stats.reflections = chosen.len() as u32;
+            self.stats.reflections_waiting = stale.len() as u32 - self.stats.reflections_made;
+            for (p, s) in probes.iter_mut().zip(&n.slots) {
+                // まだ 1 度も撮っていなければ、空の反射のまま
+                *p = s.center.extend(if s.at == 0 { 0.0 } else { p[3] }).to_array();
+            }
+            w.near = Some(n);
+        }
+        self.stats.reflection_bytes = w.near.as_ref().map_or(0, |n| n.bytes);
+        self.queue.write_buffer(&w.probes, 0, bytemuck::cast_slice(&probes));
+        slots
+    }
+
+    /// 物の中心から 6 面を描き、写しにする。
+    #[allow(clippy::too_many_arguments)]
+    fn shoot_near(
+        &mut self,
+        w: &mut World,
+        n: &near::Near,
+        frame: &Frame,
+        ready: &[bool],
+        slot: usize,
+        c: &near::Candidate,
+        sun: Vec3,
+        shadows: bool,
+    ) {
+        let casts = cascades_around(c.center, 800.0, sun, w.shadow_map.0);
+        let mut submitted = 0;
+        for (face, look) in near::FACES.into_iter().enumerate() {
+            let eye = Eye::face(c.center, look, n.side);
+            // 影は 6 面で同じなので、最初の 1 回だけ描く
+            let choice =
+                Choice { eye: &eye, casts: &casts, shadows: shadows && face == 0, hidden: Some(c.instance), slots: HashMap::new() };
+            let picked = self.pick(w, frame, ready, &choice);
+            self.send_draws(w, &picked.visible, &picked.materials);
+            self.send_frame(w, frame, &eye, &casts, false, false);
+            let bind = self.light_bind(w, &w.no_ao, &w.near_tools.none, None);
+            let frame_bind = w.frame_bind.as_ref().expect("bound");
+            let mut enc = self.device.create_command_encoder(&Default::default());
+            if face == 0 {
+                let begin = (self.stats.reflections_made == 0).then_some(2);
+                self.draw_shadows(w, &mut enc, frame, &picked, stamps(w, begin, None), &mut submitted);
+            }
+            self.draw_places(w, &mut enc, frame, &picked, [&n.place, &n.place_depth], &mut submitted);
+            self.draw_colors(w, &mut enc, frame, &picked, [&n.hdr, &n.depth], Some(&n.color), &bind, &mut submitted);
+            n.take(&mut enc, &w.near_tools, frame_bind, slot, face);
+            if face == 5 {
+                n.blur(&mut enc, &w.near_tools, frame_bind, slot);
+                // 終わりの時刻だけを取るための、何も描かないパス
+                drop(enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("near end"),
+                    color_attachments: &[color_to(&n.color, None)],
+                    timestamp_writes: stamps(w, None, Some(3)),
+                    ..Default::default()
+                }));
+                if let Some((q, resolve, read)) = &w.timer {
+                    enc.resolve_query_set(q, 2..4, resolve, wgpu::QUERY_RESOLVE_BUFFER_ALIGNMENT);
+                    enc.copy_buffer_to_buffer(resolve, wgpu::QUERY_RESOLVE_BUFFER_ALIGNMENT, read, 16, 16);
+                }
+            }
+            self.queue.submit([enc.finish()]);
+            self.stats.draws +=
+                picked.main.len() as u32 * 2 + picked.glass.len() as u32 + picked.shadow.iter().map(|s| s.len() as u32).sum::<u32>();
+        }
+        self.stats.submitted += submitted;
+    }
+
+    /// 描くものを選ぶ。
+    fn pick(&self, w: &World, frame: &Frame, ready: &[bool], c: &Choice) -> Picked {
+        let Choice { eye, casts, shadows, hidden, slots } = c;
+        let (planes, pixel) = (eye.planes(), eye.pixel());
+        let mut out = Picked::default();
+        let mut glass: Vec<(f32, Draw)> = Vec::new();
         let mut first = 0u32;
         for (bi, b) in frame.batches.iter().enumerate() {
             let range = first..first + b.worlds.len() as u32;
@@ -977,20 +1325,22 @@ impl Renderer {
                 // 画面での半径が小さい物は、粗い形に替える
                 let coarse = |i: u32| {
                     let s = w.spheres[i as usize];
-                    let d = (s.truncate() - eye).dot(forward).max(v.near);
+                    let d = (s.truncate() - eye.at).dot(eye.forward).max(eye.near);
                     s.w < d * pixel * FAR_PIXELS
                 };
                 let g = &self.models[key];
-                let start = materials.len() as u32;
-                let resolved: Vec<&Material> =
-                    g.parts.iter().map(|p| b.materials.iter().find(|m| m.name == p.material.name).unwrap_or(&p.material)).collect();
-                materials.extend(g.parts.iter().zip(&resolved).map(|(p, m)| material_data(m, p.textures.as_ref())));
+                let start = out.materials.len() as u32;
+                let resolved: Vec<&Material> = g.parts.iter().map(|p| material_of(b, &p.material)).collect();
+                out.materials.extend(g.parts.iter().zip(&resolved).map(|(p, m)| material_data(m, p.textures.as_ref())));
                 // 鏡像の配置では面の表裏が入れ替わるので、分けて描く
                 for mirrored in [false, true] {
                     let mine = |i: &u32| (b.worlds[(*i - range.start) as usize].determinant() < 0.0) == mirrored;
+                    // 上の 8 ビットに、使う写しの番号を入れる
+                    let mark = |i: u32| i | slots.get(&i).copied().unwrap_or(0) << 24;
+                    let visible = &mut out.visible;
                     let mut push = |list: &mut Vec<Draw>, see: &dyn Fn(u32) -> bool| -> (u32, u32) {
                         let from = visible.len() as u32;
-                        visible.extend(range.clone().filter(mine).filter(|i| see(*i)));
+                        visible.extend(range.clone().filter(mine).filter(|i| see(*i)).map(mark));
                         let to = visible.len() as u32;
                         if to > from {
                             for (part, m) in resolved.iter().enumerate() {
@@ -1013,32 +1363,34 @@ impl Renderer {
                         (from, to)
                     };
                     let seen = |i: u32| {
-                        if simple && coarse(i) != (level == 1) {
+                        if *hidden == Some(i) || (simple && coarse(i) != (level == 1)) {
                             return false;
                         }
                         let s = w.spheres[i as usize];
-                        let d = (s.truncate() - eye).dot(forward);
+                        let d = (s.truncate() - eye.at).dot(eye.forward);
                         // 1 画素の半分に満たない物は飛ばす
-                        in_view(eye, &planes, s) && (d < s.w || s.w > d * pixel * 0.25)
+                        in_view(eye.at, &planes, s) && (d < s.w || s.w > d * pixel * 0.25)
                     };
-                    let (from, to) = push(&mut main, &seen);
-                    self.stats.visible += to - from;
-                    if shadows {
+                    let (from, to) = push(&mut out.main, &seen);
+                    out.seen += to - from;
+                    if *shadows {
                         for (k, c) in casts.iter().enumerate() {
                             if simple && (k >= 2) != (level == 1) {
                                 continue;
                             }
-                            push(&mut shadow[k], &|i| {
-                                c.sees(w.spheres[i as usize]) && can_shade(eye, forward, &planes, c, w.spheres[i as usize])
+                            push(&mut out.shadow[k], &|i| {
+                                let s = w.spheres[i as usize];
+                                // 写しの影は 6 面で使い回すので、向きでは省かない
+                                c.sees(s) && (hidden.is_some() || can_shade(eye.at, eye.forward, &planes, c, s))
                             });
                         }
                     }
                     if resolved.iter().any(|m| m.alpha_mode == AlphaMode::Blend) {
                         // 半透明は 1 つずつ、奥から描く
                         for i in range.clone().filter(|i| mine(i) && seen(*i)) {
-                            let d = (w.spheres[i as usize].truncate() - eye).length();
-                            let from = visible.len() as u32;
-                            visible.push(i);
+                            let d = (w.spheres[i as usize].truncate() - eye.at).length();
+                            let from = out.visible.len() as u32;
+                            out.visible.push(mark(i));
                             glass.extend(resolved.iter().enumerate().filter(|(_, m)| m.alpha_mode == AlphaMode::Blend).map(|(part, m)| {
                                 let pipeline = if m.double_sided { 2 } else { usize::from(mirrored) };
                                 let material = start + part as u32;
@@ -1050,31 +1402,38 @@ impl Renderer {
             }
         }
         glass.sort_by(|a, b| b.0.total_cmp(&a.0));
-        self.send_draws(w, &visible, &materials);
+        out.glass = glass.into_iter().map(|g| g.1).collect();
+        out
+    }
 
-        // ---- 値を送る ----
+    /// 見る所と光の値を送る。`disc` は太陽の円盤を描くか。
+    fn send_frame(&self, w: &World, frame: &Frame, eye: &Eye, casts: &[Cascade; CASCADES], use_ao: bool, disc: bool) {
+        let a = &frame.atmosphere;
         let steps = w.air.as_ref().expect("set").steps;
-        let sun = frame.atmosphere.sun.irradiance;
-        let sky_background =
-            Arc::ptr_eq(&frame.atmosphere.background, &frame.atmosphere.light_source) && frame.atmosphere.background.width <= 512;
-        let use_ao = scene.quality != Quality::Draft;
+        let sun = a.sun.irradiance;
+        let disc = disc && Arc::ptr_eq(&a.background, &a.light_source) && a.background.width <= 512;
+        let sun_dir = Vec3::from(a.sun.direction).normalize_or(Vec3::Y);
+        let flag = |v: bool| f32::from(u8::from(v));
         let data = FrameData {
-            view_proj: view_proj.to_cols_array_2d(),
+            view_proj: eye.view_proj().to_cols_array_2d(),
             cascades: std::array::from_fn(|k| casts[k].matrix.to_cols_array_2d()),
             splits: std::array::from_fn(|k| [casts[k].end, casts[k].texel, 0.0, 0.0]),
-            eye: eye.extend(1.0).to_array(),
-            right: right.extend(tx).to_array(),
-            up: up.extend(ty).to_array(),
-            forward: forward.extend(v.near).to_array(),
-            sun_dir: sun_dir.extend(f32::from(u8::from(sky_background))).to_array(),
-            sun: [sun[0], sun[1], sun[2], 2f32.powf(v.exposure_ev)],
-            sh: frame.atmosphere.lighting.sh.map(|c| [c[0], c[1], c[2], 0.0]),
+            eye: eye.at.extend(1.0).to_array(),
+            right: eye.right.extend(eye.tan[0]).to_array(),
+            up: eye.up.extend(eye.tan[1]).to_array(),
+            forward: eye.forward.extend(eye.near).to_array(),
+            sun_dir: sun_dir.extend(flag(disc)).to_array(),
+            sun: [sun[0], sun[1], sun[2], 2f32.powf(eye.exposure_ev)],
+            sh: a.lighting.sh.map(|c| [c[0], c[1], c[2], 0.0]),
             haze: frame
                 .haze
                 .map_or([0.0, 1.0, 0.0, (steps - 1) as f32], |h| [3.912 / (h.visibility_km * 1000.0), h.height_m, 1.0, (steps - 1) as f32]),
-            size: [size[0] as f32, size[1] as f32, f32::from(u8::from(use_ao)), frame.lights.len().min(64) as f32],
+            size: [eye.size[0] as f32, eye.size[1] as f32, flag(use_ao), frame.lights.len().min(64) as f32],
         };
         self.queue.write_buffer(&w.frame, 0, bytemuck::bytes_of(&data));
+    }
+
+    fn send_lights(&self, w: &World, frame: &Frame) {
         let mut lights = [LightData::zeroed(); 64];
         for (o, l) in lights.iter_mut().zip(&frame.lights) {
             // 全方向へ一様に出したときの放射強度。kW に直す
@@ -1087,18 +1446,20 @@ impl Renderer {
             };
         }
         self.queue.write_buffer(&w.lights, 0, bytemuck::cast_slice(&lights));
-        let slices = if scene.quality == Quality::High { [1.2f32, 4.0, 8.0, 0.0] } else { [1.2, 2.0, 6.0, 0.0] };
-        self.queue.write_buffer(&w.ao_params, 0, bytemuck::cast_slice(&slices));
+    }
 
-        if linear && w.sized.as_ref().is_some_and(|s| s.linear.is_none()) {
-            let t = texture(&self.device, size, LINEAR, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, &[]);
-            w.sized.as_mut().expect("sized").linear = Some(t);
-        }
-        let s = w.sized.as_ref().expect("sized");
+    fn light_bind(
+        &self,
+        w: &World,
+        ao: &wgpu::TextureView,
+        near: &wgpu::TextureView,
+        screen: Option<(&wgpu::TextureView, &wgpu::TextureView)>,
+    ) -> wgpu::BindGroup {
         let air = w.air.as_ref().expect("set");
         let tex = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
         let smp = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::Sampler(v) };
-        let light_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let (color, place) = screen.unwrap_or((&w.no_ao, &w.no_ao));
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &w.light_layout,
             entries: &[
@@ -1110,135 +1471,109 @@ impl Renderer {
                 tex(5, &w.brdf),
                 smp(6, &w.clamp),
                 wgpu::BindGroupEntry { binding: 7, resource: w.lights.as_entire_binding() },
-                tex(8, if use_ao { &s.ao } else { &w.no_ao }),
+                tex(8, ao),
+                wgpu::BindGroupEntry { binding: 9, resource: w.probes.as_entire_binding() },
+                tex(10, near),
+                tex(11, color),
+                tex(12, place),
             ],
-        });
-        let frame_bind = w.frame_bind.as_ref().expect("bound");
+        })
+    }
 
-        // ---- 描く ----
-        let mut enc = self.device.create_command_encoder(&Default::default());
-        let stamp = |begin: bool, end: bool| {
-            w.timer.as_ref().filter(|_| begin || end).map(|t| wgpu::RenderPassTimestampWrites {
-                query_set: &t.0,
-                beginning_of_pass_write_index: begin.then_some(0),
-                end_of_pass_write_index: end.then_some(1),
-            })
-        };
-        let depth_to = |view, clear, store| {
-            Some(wgpu::RenderPassDepthStencilAttachment {
-                view,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(clear), store }),
-                stencil_ops: None,
-            })
-        };
-        fn color_to(view: &wgpu::TextureView) -> Option<wgpu::RenderPassColorAttachment<'_>> {
-            Some(wgpu::RenderPassColorAttachment {
-                view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
-            })
-        }
-        let mut submitted = 0u64;
-        let mut run = |pass: &mut wgpu::RenderPass, list: &mut dyn Iterator<Item = &Draw>, plain: &Set, mask: &Set, blend: &Set| {
-            for d in list {
-                let p = &self.models[level_key(&frame.batches[d.key], d.level)].parts[d.part];
-                let set = match d.alpha {
-                    AlphaMode::Opaque => plain,
-                    AlphaMode::Mask => mask,
-                    AlphaMode::Blend => blend,
-                };
-                pass.set_pipeline(&set[d.pipeline]);
-                pass.set_bind_group(1, &p.textures.as_ref().expect("made").bind, &[]);
-                pass.set_bind_group(3, &w.materials.1, &[(u64::from(d.material) * w.material_stride) as u32]);
-                pass.set_vertex_buffer(0, p.vertices.slice(..));
-                pass.set_vertex_buffer(1, p.uvs.slice(..));
-                pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..p.count, 0, d.from..d.to);
-                submitted += u64::from(p.count / 3) * u64::from(d.to - d.from);
-            }
-        };
-        for (k, list) in shadow.iter().enumerate() {
+    fn draw_shadows(
+        &self,
+        w: &World,
+        enc: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        picked: &Picked,
+        first: Option<wgpu::RenderPassTimestampWrites>,
+        submitted: &mut u64,
+    ) {
+        let mut first = first;
+        for (k, list) in picked.shadow.iter().enumerate() {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("cascade"),
                 depth_stencil_attachment: depth_to(&w.shadow_map.2[k], 1.0, wgpu::StoreOp::Store),
-                timestamp_writes: stamp(k == 0, false),
+                timestamp_writes: first.take(),
                 ..Default::default()
             });
-            pass.set_bind_group(0, frame_bind, &[]);
+            pass.set_bind_group(0, w.frame_bind.as_ref().expect("bound"), &[]);
             pass.set_bind_group(2, &w.cascade_bind, &[k as u32 * w.cascade_stride]);
-            run(&mut pass, &mut list.iter(), &w.shadow, &w.shadow_mask, &w.shadow);
+            *submitted += self.run(w, &mut pass, frame, list, [&w.shadow, &w.shadow_mask, &w.shadow]);
         }
-        if use_ao {
-            {
-                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("depth"),
-                    color_attachments: &[color_to(&s.gbuffer)],
-                    depth_stencil_attachment: depth_to(&s.gbuffer_depth, 0.0, wgpu::StoreOp::Discard),
-                    ..Default::default()
-                });
-                pass.set_bind_group(0, frame_bind, &[]);
-                pass.set_bind_group(2, &w.none_bind, &[]);
-                run(&mut pass, &mut main.iter(), &w.depth, &w.depth, &w.depth);
-            }
-            for (to, bind, pipeline) in [(&s.raw, &s.ao_bind, &w.ao), (&s.ao, &s.blur_bind, &w.blur)] {
-                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("ao"),
-                    color_attachments: &[color_to(to)],
-                    ..Default::default()
-                });
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, frame_bind, &[]);
-                pass.set_bind_group(1, bind, &[]);
-                pass.draw(0..3, 0..1);
-            }
+    }
+
+    /// 法線と奥行き。
+    fn draw_places(
+        &self,
+        w: &World,
+        enc: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        picked: &Picked,
+        [to, depth]: [&wgpu::TextureView; 2],
+        submitted: &mut u64,
+    ) {
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("depth"),
+            color_attachments: &[color_to(to, None)],
+            depth_stencil_attachment: depth_to(depth, 0.0, wgpu::StoreOp::Discard),
+            ..Default::default()
+        });
+        pass.set_bind_group(0, w.frame_bind.as_ref().expect("bound"), &[]);
+        pass.set_bind_group(2, &w.none_bind, &[]);
+        *submitted += self.run(w, &mut pass, frame, &picked.main, [&w.depth; 3]);
+    }
+
+    /// 色。物、空、半透明の順。
+    #[allow(clippy::too_many_arguments)]
+    fn draw_colors(
+        &self,
+        w: &World,
+        enc: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        picked: &Picked,
+        [to, depth]: [&wgpu::TextureView; 2],
+        resolve: Option<&wgpu::TextureView>,
+        lights: &wgpu::BindGroup,
+        submitted: &mut u64,
+    ) {
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("world"),
+            color_attachments: &[color_to(to, resolve)],
+            depth_stencil_attachment: depth_to(depth, 0.0, wgpu::StoreOp::Discard),
+            ..Default::default()
+        });
+        pass.set_bind_group(0, w.frame_bind.as_ref().expect("bound"), &[]);
+        pass.set_bind_group(2, lights, &[]);
+        let sets = [&w.opaque, &w.mask, &w.blend];
+        *submitted += self.run(w, &mut pass, frame, &picked.main, sets);
+        pass.set_pipeline(&w.sky);
+        pass.set_bind_group(1, &w.none_bind, &[]);
+        pass.set_bind_group(2, lights, &[]);
+        pass.draw(0..3, 0..1);
+        *submitted += self.run(w, &mut pass, frame, &picked.glass, sets);
+    }
+
+    /// 命令を並べる。描いた三角形の数を返す。
+    fn run(&self, w: &World, pass: &mut wgpu::RenderPass, frame: &Frame, list: &[Draw], [plain, mask, blend]: [&Set; 3]) -> u64 {
+        let mut count = 0;
+        for d in list {
+            let p = &self.models[level_key(&frame.batches[d.key], d.level)].parts[d.part];
+            let set = match d.alpha {
+                AlphaMode::Opaque => plain,
+                AlphaMode::Mask => mask,
+                AlphaMode::Blend => blend,
+            };
+            pass.set_pipeline(&set[d.pipeline]);
+            pass.set_bind_group(1, &p.textures.as_ref().expect("made").bind, &[]);
+            pass.set_bind_group(3, &w.materials.1, &[(u64::from(d.material) * w.material_stride) as u32]);
+            pass.set_vertex_buffer(0, p.vertices.slice(..));
+            pass.set_vertex_buffer(1, p.uvs.slice(..));
+            pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..p.count, 0, d.from..d.to);
+            count += u64::from(p.count / 3) * u64::from(d.to - d.from);
         }
-        {
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("world"),
-                color_attachments: &[color_to(&s.hdr)],
-                depth_stencil_attachment: depth_to(&s.depth, 0.0, wgpu::StoreOp::Discard),
-                ..Default::default()
-            });
-            pass.set_bind_group(0, frame_bind, &[]);
-            pass.set_bind_group(2, &light_bind, &[]);
-            run(&mut pass, &mut main.iter(), &w.opaque, &w.mask, &w.blend);
-            pass.set_pipeline(&w.sky);
-            pass.set_bind_group(1, &w.none_bind, &[]);
-            pass.set_bind_group(2, &light_bind, &[]);
-            pass.draw(0..3, 0..1);
-            run(&mut pass, &mut glass.iter().map(|g| &g.1), &w.opaque, &w.mask, &w.blend);
-        }
-        let out = self.targets.as_ref().expect("sized").resolve.clone();
-        let extra = linear.then(|| view(s.linear.as_ref().expect("made")));
-        let mut finals = vec![(&out, &w.tone)];
-        finals.extend(extra.as_ref().map(|v| (v, &w.linear)));
-        for (i, (to, pipeline)) in finals.iter().enumerate() {
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("tone"),
-                color_attachments: &[color_to(to)],
-                timestamp_writes: stamp(false, i == 0),
-                ..Default::default()
-            });
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, frame_bind, &[]);
-            pass.set_bind_group(1, &s.tone_bind, &[]);
-            pass.draw(0..3, 0..1);
-        }
-        if let Some((q, resolve, read)) = &w.timer {
-            enc.resolve_query_set(q, 0..2, resolve, 0);
-            enc.copy_buffer_to_buffer(resolve, 0, read, 0, 16);
-        }
-        self.queue.submit([enc.finish()]);
-        let drawn = main.iter().chain(glass.iter().map(|g| &g.1));
-        self.stats.triangles = drawn
-            .clone()
-            .map(|d| u64::from(self.models[level_key(&frame.batches[d.key], d.level)].parts[d.part].count / 3) * u64::from(d.to - d.from))
-            .sum();
-        self.stats.draws =
-            drawn.count() as u32 + shadow.iter().map(|s| s.len() as u32).sum::<u32>() + if use_ao { main.len() as u32 } else { 0 };
-        self.stats.submitted = submitted;
-        problems
+        count
     }
 
     /// 配置の行列を送る。同じ配置なら送り直さない。
@@ -1316,16 +1651,18 @@ impl Renderer {
     }
 
     /// 直前の世界の描画に GPU が使った時間 (ms)。測れない装置では None。
-    pub(crate) fn world_gpu_ms(&self) -> Option<f64> {
+    /// [画面, 写しの撮り直し]
+    pub(crate) fn world_gpu_ms(&self) -> Option<[f64; 2]> {
         let (_, _, read) = self.world.as_ref()?.timer.as_ref()?;
         read.map_async(wgpu::MapMode::Read, .., |_| {});
         self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(20)) }).ok()?;
-        let t: [u64; 2] = {
+        let t: [u64; 4] = {
             let data = read.get_mapped_range(..).ok()?;
-            bytemuck::pod_read_unaligned(&data[..16])
+            bytemuck::pod_read_unaligned(&data[..32])
         };
         read.unmap();
-        Some(t[1].saturating_sub(t[0]) as f64 * f64::from(self.queue.get_timestamp_period()) / 1.0e6)
+        let ms = |a: u64, b: u64| b.saturating_sub(a) as f64 * f64::from(self.queue.get_timestamp_period()) / 1.0e6;
+        Some([ms(t[0], t[1]), if self.stats.reflections_made > 0 { ms(t[2], t[3]) } else { 0.0 }])
     }
 }
 
