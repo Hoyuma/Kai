@@ -26,7 +26,7 @@ pub(crate) const FACES: [(Vec3, Vec3); 6] = [
 #[derive(Clone, Default)]
 pub(crate) struct Slot {
     pub who: String,
-    /// 撮ったときの中身 (配置・材質・光・空・霞) の印。0 はまだ撮っていない
+    /// 撮ったときの中身 (配置・材質・光・空・霞・影の細かさ) の印。0 はまだ撮っていない
     pub made: u64,
     pub center: Vec3,
     /// 最後に使った描画と、撮った描画

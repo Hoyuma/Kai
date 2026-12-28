@@ -1212,7 +1212,7 @@ impl Renderer {
             }
             let made = {
                 let mut h = DefaultHasher::new();
-                (w.content, &frame.atmosphere.key, format!("{:?}{:?}", frame.haze, frame.lights)).hash(&mut h);
+                (w.content, w.shadow_map.0, &frame.atmosphere.key, format!("{:?}{:?}", frame.haze, frame.lights)).hash(&mut h);
                 h.finish().max(1)
             };
             let mut stale = Vec::new();

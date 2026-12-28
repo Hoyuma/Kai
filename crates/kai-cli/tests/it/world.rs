@@ -504,10 +504,11 @@ fn e2e_world_reflections_catch_up_one_at_a_time_and_only_when_something_moved() 
     let mut r = s.gpu.renderer().unwrap();
     r.reflections_per_frame = 1;
     r.resize([320, 180]);
-    let mut step = |frame: &kai_core::world::Frame, view| {
-        assert!(r.render_world(&kai_render::WorldScene { frame, view, quality: Quality::Standard }).is_empty());
+    let mut draw = |frame: &kai_core::world::Frame, view, quality| {
+        assert!(r.render_world(&kai_render::WorldScene { frame, view, quality }).is_empty());
         [r.stats.reflections, r.stats.reflections_made, r.stats.reflections_waiting]
     };
+    let mut step = |frame: &_, view| draw(frame, view, Quality::Standard);
     assert_eq!([0; 4].map(|_| step(&frame, view)), [[3, 1, 2], [3, 1, 1], [3, 1, 0], [3, 0, 0]], "粗い物と大きすぎる物は持たない");
     let mut turned = view;
     turned.pose *= glam::Mat4::from_rotation_y(0.05);
@@ -519,6 +520,9 @@ fn e2e_world_reflections_catch_up_one_at_a_time_and_only_when_something_moved() 
     let moved = again.batches.iter().flat_map(|b| &b.owners).next().unwrap().clone();
     again.preview_move(&std::collections::HashMap::from([(moved, glam::Mat4::from_translation(glam::Vec3::new(-2.0, 0.8, 0.0)))]));
     assert_eq!([0; 4].map(|_| step(&again, view)), [[3, 1, 2], [3, 1, 1], [3, 1, 0], [3, 0, 0]], "動いたら、1 枚に 1 つずつ撮り直す");
+    // 写しの細かさは標準と同じでも、写る影の細かさが違う
+    let high = [0; 4].map(|_| draw(&again, view, Quality::High));
+    assert_eq!(high, [[3, 1, 2], [3, 1, 1], [3, 1, 0], [3, 0, 0]], "画質を変えたら、影の細かさに合わせて撮り直す");
 }
 
 // Integrity: INV-005, INV-019
