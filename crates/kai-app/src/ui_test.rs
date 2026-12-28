@@ -26,10 +26,13 @@ fn open(ws: &Path) -> Ui {
 }
 
 fn open_with(kai: Kai, ws: &Path) -> Ui {
-    let path = ws.join("画面");
+    start(kai, Some(ws.join("画面")))
+}
+
+fn start(kai: Kai, path: Option<std::path::PathBuf>) -> Ui {
     let setup = eframe::egui_wgpu::WgpuSetup::Existing(GPU.clone());
     let mut h =
-        Harness::builder().with_size([1400.0, 1000.0]).wgpu_setup(setup).build_eframe(move |cc| App::new(cc, kai, Some(path)).unwrap());
+        Harness::builder().with_size([1400.0, 1000.0]).wgpu_setup(setup).build_eframe(move |cc| App::new(cc, kai, path).unwrap());
     settle(&mut h);
     h
 }
@@ -254,7 +257,7 @@ fn wait_jobs(h: &mut Ui) {
             return;
         }
     }
-    panic!("ジョブが終わりません");
+    panic!("処理が終わりません");
 }
 
 // Integrity: INV-009
@@ -345,7 +348,7 @@ fn e2e_ui_phone_window_sets_up_and_asks_before_removing() {
     let sent = |what: &str| link.sent.lock().unwrap().iter().filter(|s| s.starts_with(what)).count();
 
     // 設定するまで、開いて眺めても通信しない
-    click(&mut h, "スマホ");
+    click(&mut h, "スマホへ送る");
     assert!(h.query_by_label("未設定です。設定するまで、界は通信しません。").is_some());
     assert!(link.sent.lock().unwrap().is_empty());
 
@@ -456,7 +459,7 @@ fn e2e_ui_phone_window_scrolls_to_its_last_button_on_a_small_screen() {
     let small = vec2(900.0, 480.0);
     h.set_size(small);
     settle(&mut h);
-    click(&mut h, "スマホ");
+    click(&mut h, "スマホへ送る");
     click(&mut h, "一覧を読み直す");
     let last = |h: &Ui, label: &str| h.get_all_by_role_and_label(Role::Button, label).last().unwrap().rect();
     assert!(last(&h, "この PC の設定を消す").top() > small.y, "送る前は、画面の外にある");
@@ -769,7 +772,7 @@ fn e2e_ui_takes_works_over_and_copies_the_settings_for_ai() {
     h.state_mut().takeover.from = Some(old.clone());
 
     // 開いただけでは写さない
-    click(&mut h, "開く");
+    click(&mut h, "ホーム");
     assert!(!new.join("紅凪").exists());
     let outcomes = |h: &mut Ui| {
         for _ in 0..40 {
@@ -798,7 +801,8 @@ fn e2e_ui_takes_works_over_and_copies_the_settings_for_ai() {
 
     // AI の設定は、写すだけでファイルを書かない
     h.state_mut().takeover.cli = standard_workspace().ancestors().nth(2).map(|p| p.join("Programs").join("Kai").join("kai-cli.exe"));
-    click(&mut h, "エンジン・AI 接続");
+    click(&mut h, "設定");
+    click(&mut h, "AI 接続");
     // 写す文字の中身は kai-core の connect で確かめる。ここでは、押すと写したと知らせることを見る
     for (label, place) in [("Claude Code の設定をコピー", ".mcp.json"), ("Codex の設定をコピー", "config.toml")] {
         h.state_mut().notes.clear();
@@ -810,4 +814,182 @@ fn e2e_ui_takes_works_over_and_copies_the_settings_for_ai() {
     h.state_mut().kai.workspace = standard_workspace();
     settle(&mut h);
     shoot(&mut h, "ai-connect.png");
+}
+
+// Integrity: INV-017
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_ui_first_time_from_the_sample_to_reopening() {
+    use crate::commands::Cmd;
+    let d = tempfile::tempdir().unwrap();
+    let mut h = start(Kai::new(d.path().into(), "ui"), None);
+
+    // 起動するとホーム。作品が無ければ、見本を勧める
+    assert!(h.state().home && h.query_by_label("まだ作品がありません。").is_some());
+    click(&mut h, "見本から始める");
+    for _ in 0..40 {
+        settle(&mut h);
+        if h.state().open.as_ref().is_some_and(|o| o.models.len() == 11) {
+            break;
+        }
+    }
+    let store = h.state().open.as_ref().unwrap().store.clone();
+    assert_eq!((h.state().home, h.state().open.as_ref().unwrap().snap.state.nodes.len()), (false, 11));
+
+    // モデルを選び、決定版にする
+    click(&mut h, "扉");
+    shoot(&mut h, "main-sample.png");
+    let asset = h.state().open.as_ref().unwrap().node().unwrap().asset.clone().unwrap();
+    click(&mut h, "この版を決定版にする");
+    assert!(store.last_final(&asset).unwrap().unwrap().revision_id.is_some());
+
+    // 外して、設定を見て、パレットから元に戻す
+    h.key_press(Key::Delete);
+    settle(&mut h);
+    assert_eq!(store.load().unwrap().state.nodes.len(), 10);
+    click(&mut h, "設定");
+    for page in ["描画と GPU", "エンジン", "AI 接続", "保存先", "スマホと端末", "ショートカット", "診断", "一般"] {
+        click(&mut h, page);
+    }
+    h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    settle(&mut h);
+    h.event(eframe::egui::Event::Text("もどす".into()));
+    settle(&mut h);
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert_eq!(store.load().unwrap().state.nodes.len(), 11);
+    assert!(h.state().page.is_none() && h.state().palette.is_none(), "結果が見える所に戻る");
+    // パレットを閉じた後も、キーが効く
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Y);
+    settle(&mut h);
+    assert_eq!(store.load().unwrap().state.nodes.len(), 10);
+
+    // 使えない操作は、理由を知らせるだけで何もしない
+    let ctx = h.ctx.clone();
+    h.state_mut().run(&ctx, Cmd::Redo);
+    assert!(h.state().notes.last().unwrap().text.contains("やり直すものはありません"));
+
+    // ホームへ戻り、開き直す。眺めている間、作品は変わらない
+    let state = store.load().unwrap();
+    click(&mut h, "ホーム");
+    assert!(h.state().home && matches!(&h.state().works, Some(Ok(l)) if l.len() == 1));
+    let g = store.load().unwrap().project.generation;
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    settle(&mut h);
+    assert_eq!(store.load().unwrap().project.generation, g, "ホームでは、見えない作品を直さない");
+    drop(h);
+    let mut h = start(Kai::new(d.path().into(), "ui"), None);
+    click(&mut h, "見本 雪の峠");
+    assert_eq!(h.state().open.as_ref().unwrap().snap.state, state.state);
+}
+
+/// 一番小さい窓でも、どの画面のどのボタンも、横にはみ出さず、送れば見える。
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_ui_reaches_every_button_in_the_smallest_window() {
+    use crate::settings::Page;
+    use crate::world::Stage;
+    let d = tempfile::tempdir().unwrap();
+    let kai = Kai::new(d.path().into(), "ui");
+    kai.create_sample("画面").unwrap();
+    let mut h = open(d.path());
+    let small = vec2(900.0, 600.0);
+    h.set_size(small);
+    settle(&mut h);
+    let mut check = |h: &mut Ui, what: &str| {
+        settle(h);
+        let labels: Vec<_> = h.query_all_by_role(Role::Button).map(|n| (n.accesskit_node().label().unwrap_or_default(), n.rect())).collect();
+        assert!(labels.len() > 8, "{what}");
+        for (name, r) in labels {
+            assert!(r.left() >= -1.0 && r.right() <= small.x + 1.0, "{what}: 「{name}」が横にはみ出しています {r:?}");
+        }
+        // 縦は、送った後に見える所へ来る
+        let names: Vec<_> = h.query_all_by_role(Role::Button).filter_map(|n| n.accesskit_node().label()).collect();
+        for name in names.iter().filter(|n| !n.is_empty()) {
+            let Some(n) = h.query_all_by_role_and_label(Role::Button, name).last() else { continue };
+            if n.rect().bottom() <= small.y && n.rect().top() >= 0.0 {
+                continue;
+            }
+            n.scroll_to_me();
+            h.run_steps(20);
+            let r = h.query_all_by_role_and_label(Role::Button, name).last().unwrap().rect();
+            assert!(r.top() >= 0.0 && r.bottom() <= small.y, "{what}: 「{name}」に届きません {r:?}");
+        }
+    };
+    check(&mut h, "造形");
+    click(&mut h, "壁");
+    check(&mut h, "造形 (選択中)");
+    shoot(&mut h, "small.png");
+    h.state_mut().bottom = true;
+    check(&mut h, "造形 (下の欄を広げた)");
+    h.state_mut().bottom = false;
+    for (s, name) in [(Stage::World, "世界"), (Stage::Cinema, "撮影")] {
+        h.state_mut().stage = s;
+        wait_world(&mut h);
+        check(&mut h, name);
+    }
+    for p in [Page::General, Page::Gpu, Page::Engines, Page::Ai, Page::Place, Page::Phone, Page::Keys, Page::Diagnose] {
+        h.state_mut().page = Some(p);
+        check(&mut h, "設定");
+    }
+    click(&mut h, "ホーム");
+    check(&mut h, "ホーム");
+}
+
+/// 文書用の画面。表紙も本物のレンダラーで描く。
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_ui_home_shows_covers_and_failures_say_what_to_do() {
+    use kai_core::service::{GenerateParams, JobOptions};
+    let d = tempfile::tempdir().unwrap();
+    let kai = Kai::new(d.path().into(), "ui")
+        .with_renderer(std::sync::Arc::new(kai_render::Headless::default()))
+        .with_blender(Err(kai_core::KaiError::new("engine_unavailable", "Blender が見つかりません")));
+    kai.create_sample("見本 雪の峠").unwrap();
+    let store = kai.create_project("画面").unwrap();
+    let add = |v: serde_json::Value| kai_core::tools::call(&kai, "mesh_create_primitive", v).unwrap();
+    add(serde_json::json!({"project": "画面", "name": "球", "primitive": {"shape": "sphere", "radius": 0.5}, "location": [0, 0.5, 0], "material": {"base_color": [0.55, 0.05, 0.04, 1], "roughness": 0.25}}));
+    add(serde_json::json!({"project": "画面", "name": "台", "primitive": {"shape": "cylinder", "radius": 0.8, "height": 0.2}, "location": [0, -0.1, 0]}));
+    kai.create_project("空の作品").unwrap();
+    std::fs::create_dir(d.path().join("壊れた作品")).unwrap();
+    std::fs::write(d.path().join("壊れた作品").join("project.json"), "{").unwrap();
+
+    let mut h = start(kai.clone(), None);
+    for _ in 0..100 {
+        settle(&mut h);
+        if h.state().covers.len() == 3 {
+            break;
+        }
+    }
+    let shown = h.state().covers.values().filter(|c| c.is_some()).count();
+    assert_eq!((h.state().covers.len(), shown), (3, 2), "空の作品には表紙が無い");
+    shoot(&mut h, "home.png");
+    // 開けない作品は、押しても何も起きない
+    click(&mut h, "壊れた作品");
+    assert!(h.state().home);
+
+    click(&mut h, "画面");
+    let part = serde_json::json!({"name": "部品", "parts": [{"name": "箱", "shape": "box", "size": [1, 1, 1]}]});
+    let p: GenerateParams = serde_json::from_value(part).unwrap();
+    // エンジンが無ければ頼めず、記録も残らない。途中で失敗したものは記録から理由を出す
+    assert!(kai.generate(&store, p, JobOptions::default()).is_err());
+    let failed = h.state().open.as_ref().unwrap().jobs.len();
+    assert_eq!(failed, 0);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::J);
+    settle(&mut h);
+    assert!(h.state().bottom && h.query_by_label_contains("まだ処理はありません").is_some());
+    click(&mut h, "縮める");
+    assert!(!h.state().bottom);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    settle(&mut h);
+    shoot(&mut h, "palette.png");
+    h.key_press(Key::Escape);
+    settle(&mut h);
+    assert!(h.state().palette.is_none());
+    for (page, file) in [("描画と GPU", "settings-gpu.png"), ("ショートカット", "settings-keys.png")] {
+        h.state_mut().page = Some(crate::settings::Page::General);
+        settle(&mut h);
+        click(&mut h, page);
+        shoot(&mut h, file);
+    }
 }

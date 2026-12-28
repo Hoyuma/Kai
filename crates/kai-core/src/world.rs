@@ -647,7 +647,7 @@ impl WorldState {
     }
 
     fn node(&mut self, id: &str) -> Result<&mut Node> {
-        self.nodes.iter_mut().find(|n| n.id == id).ok_or_else(|| KaiError::not_found(format!("ノード {id} がありません")))
+        self.nodes.iter_mut().find(|n| n.id == id).ok_or_else(|| KaiError::not_found(format!("配置 {id} がありません")))
     }
 
     pub fn camera(&self, id: Option<&str>) -> Result<&ShotCamera> {
@@ -672,7 +672,7 @@ impl WorldState {
 
     /// 全部の操作を終えた後の整合。
     fn check(&self) -> Result<()> {
-        limit(self.nodes.len(), MAX_NODES, "ノード")?;
+        limit(self.nodes.len(), MAX_NODES, "配置")?;
         limit(self.roads.len(), MAX_ROADS, "道路")?;
         limit(self.scatters.len(), 64, "散布")?;
         limit(self.scatters.iter().map(|s| s.rules.max_count).sum(), MAX_INSTANCES, "散布の max_count の合計")?;
@@ -688,7 +688,7 @@ impl WorldState {
                     return Err(KaiError::invalid("自分の子孫を親にはできません"));
                 }
                 left -= 1;
-                cur = *parent.get(p).ok_or_else(|| KaiError::not_found(format!("親のノード {p} がありません")))?;
+                cur = *parent.get(p).ok_or_else(|| KaiError::not_found(format!("親の配置 {p} がありません")))?;
             }
         }
         self.environment.check()
@@ -780,7 +780,7 @@ impl Kai {
         let asset = crate::service::find_asset(scene, asset_id)?;
         let id = revision.unwrap_or(&asset.current);
         if store.revision(id)?.asset_id != asset_id {
-            return Err(KaiError::invalid("このモデルのリビジョンではありません"));
+            return Err(KaiError::invalid("このモデルの版ではありません"));
         }
         Ok((asset.name.clone(), id.into()))
     }
@@ -918,7 +918,7 @@ impl Kai {
                 while i < from.len() {
                     from.extend(s.nodes.iter().filter(|n| n.parent.as_ref() == Some(&from[i])).map(|n| n.id.clone()).collect::<Vec<_>>());
                     i += 1;
-                    limit(from.len(), MAX_NODES, "ノード")?;
+                    limit(from.len(), MAX_NODES, "配置")?;
                 }
                 let ids: Vec<String> = from.iter().map(|_| new_id("nod")).collect();
                 for (k, id) in from.iter().enumerate() {
@@ -1085,7 +1085,7 @@ impl Kai {
     fn snap(&self, store: &Store, s: &mut WorldState, id: &str, how: Snap) -> Result<()> {
         let n = s.node(id)?.clone();
         if n.parent.is_some() {
-            return Err(KaiError::invalid("まとまりの中のノードは、直接は接地できません。まとまりごと動かしてください"));
+            return Err(KaiError::invalid("まとまりの中の配置は、直接は接地できません。まとまりごと動かしてください"));
         }
         let land = self.land(store, s)?;
         let [x, lift, z] = n.transform.translation;
@@ -1437,7 +1437,7 @@ impl Kai {
         let asset = crate::service::find_asset(&there.state, asset_id)?;
         let rev = from.revision(revision.unwrap_or(&asset.current))?;
         if rev.asset_id != asset_id {
-            return Err(KaiError::invalid("このモデルのリビジョンではありません"));
+            return Err(KaiError::invalid("このモデルの版ではありません"));
         }
         // 読むときにハッシュを照合する。壊れた原本は広げない
         let files =

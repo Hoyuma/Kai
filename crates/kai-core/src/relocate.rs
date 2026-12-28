@@ -224,7 +224,7 @@ impl Kai {
         let _lock = lock_file(&paths::resolve(&source, ".lock")?, Duration::from_secs(10))?
             .ok_or_else(|| KaiError::new("busy", format!("「{name}」に、ほかの界が書き込み中です。閉じてからやり直してください")))?;
         if has_running_job(&source)? {
-            return Err(KaiError::new("busy", format!("「{name}」で動いているジョブがあります。終わってからやり直してください")));
+            return Err(KaiError::new("busy", format!("「{name}」で動いている処理があります。終わってからやり直してください")));
         }
         let before = survey(&source)?;
         if !copy {
@@ -409,7 +409,7 @@ impl Store {
             for f in &self.revision(&id)?.files {
                 let (sha, _) = sha256_file(&self.path(&format!("revisions/{id}/{}", f.name))?)?;
                 if sha != f.sha256 {
-                    return Err(KaiError::corrupt(format!("元のリビジョン {id} の {} が、保存後に書き換えられています", f.name)));
+                    return Err(KaiError::corrupt(format!("元の版 {id} の {} が、保存後に書き換えられています", f.name)));
                 }
             }
             revisions += 1;

@@ -2,6 +2,7 @@
 
 use crate::app::{ACCENT, App, BAD, GOOD, MUTED, Msg, WARN};
 use eframe::egui::{self, RichText};
+use kai_core::time::local;
 use kai_core::{Kai, KaiError, Store};
 use serde_json::Value;
 use std::sync::mpsc::Sender;
@@ -98,6 +99,27 @@ impl App {
         });
     }
 
+    /// 窓の上に、選んでいるモデルを送る手順を出す。
+    fn send_ui(&mut self, ui: &mut egui::Ui) {
+        let picked = self.open.as_ref().filter(|_| !self.home && self.stage == crate::world::Stage::Modeling);
+        match picked.and_then(|o| Some((o.node()?.name.clone(), o.current(o.node()?)?.clone()))) {
+            Some((name, r)) => {
+                ui.strong(format!("{name} を送る"));
+                self.final_ui(ui, &r);
+            }
+            None => {
+                ui.label(RichText::new("「造形」でモデルを選ぶと、ここから送れます。").color(MUTED));
+            }
+        }
+        ui.separator();
+    }
+
+    /// 棚に置いてある、このモデルの版の番号。一覧を読んでいなければ分からない。
+    pub fn on_shelf(&self, asset: &str) -> Option<u64> {
+        let item = kai_core::relay::shelf_item(&self.open.as_ref()?.snap.project.id, asset);
+        self.phone.state["shelf"].as_array()?.iter().find(|x| x["item"] == item.as_str())?["about"]["number"].as_u64()
+    }
+
     /// 棚にある版が、いま開いている作品の決定版と違うときの知らせ。
     fn shelf_gap(&self, x: &Value) -> Option<String> {
         let o = self.open.as_ref()?;
@@ -165,16 +187,19 @@ impl App {
             return;
         }
         let mut open = true;
-        egui::Window::new("スマホ").open(&mut open).collapsible(false).resizable(false).default_width(460.0).show(ctx, |ui| {
+        egui::Window::new("スマホへ送る").open(&mut open).collapsible(false).resizable(false).default_width(460.0).show(ctx, |ui| {
             ui.set_width(460.0);
             // 窓は初めの大きさを覚えるので、上限だけでなく下限も渡して、画面に収まる所まで広げる
             let height = (ctx.content_rect().height() - 140.0).max(120.0);
-            egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).show(ui, |ui| self.phone_ui(ui));
+            egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).show(ui, |ui| {
+                self.send_ui(ui);
+                self.phone_ui(ui);
+            });
         });
         self.phone.show = open;
     }
 
-    fn phone_ui(&mut self, ui: &mut egui::Ui) {
+    pub fn phone_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let idle = !self.phone.busy;
         if !self.phone.trouble.is_empty() {
@@ -275,7 +300,7 @@ impl App {
             for s in live {
                 ui.horizontal(|ui| {
                     ui.label(s["title"].as_str().unwrap_or(""));
-                    ui.label(RichText::new(format!("{} まで", s["expires_at"].as_str().unwrap_or(""))).color(MUTED).size(12.0));
+                    ui.label(RichText::new(format!("{} まで", local(s["expires_at"].as_str().unwrap_or("")))).color(MUTED).size(12.0));
                     if ui.button("リンク").on_hover_text("リンクをコピー").clicked() {
                         ctx.copy_text(s["url"].as_str().unwrap_or("").into());
                     }
@@ -292,7 +317,7 @@ impl App {
             for d in &devices {
                 ui.horizontal(|ui| {
                     ui.label(d["name"].as_str().unwrap_or(""));
-                    ui.label(RichText::new(format!("登録 {}", d["registered_at"].as_str().unwrap_or(""))).color(MUTED).size(12.0));
+                    ui.label(RichText::new(format!("登録 {}", local(d["registered_at"].as_str().unwrap_or("")))).color(MUTED).size(12.0));
                     if self.confirm(ui, "外す", d["device_id"].as_str().unwrap_or("")) {
                         let id = d["device_id"].as_str().unwrap_or("").to_string();
                         self.phone_task(&ctx, move |k| News::State(k.remove_device(&id).and_then(|()| k.relay_state())));

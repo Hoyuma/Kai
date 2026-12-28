@@ -76,7 +76,7 @@ pub struct Owner {
 impl Store {
     fn job_dir(&self, id: &str) -> Result<PathBuf> {
         if !valid_id(id, "job") {
-            return Err(KaiError::invalid("ジョブ ID の形式が不正です"));
+            return Err(KaiError::invalid("処理 ID の形式が不正です"));
         }
         self.path(&format!("jobs/{id}"))
     }
@@ -107,7 +107,7 @@ impl Store {
         if old.payload_sha256 != payload_sha256 {
             return Err(KaiError::new(
                 "idempotency_mismatch",
-                "同じ request_id で内容の違うジョブが届きました。新しい request_id を使ってください",
+                "同じ request_id で内容の違う処理が届きました。新しい request_id を使ってください",
             ));
         }
         Ok(old)
@@ -139,14 +139,14 @@ impl Store {
             return Ok((self.same_job(&job.id, &job.payload_sha256)?, None));
         }
         let lock =
-            lock_file(&dir.join("owner.lock"), Duration::from_secs(5))?.ok_or_else(|| KaiError::new("busy", "ジョブを開始できません"))?;
+            lock_file(&dir.join("owner.lock"), Duration::from_secs(5))?.ok_or_else(|| KaiError::new("busy", "処理を開始できません"))?;
         Ok((job.clone(), Some(Owner { job, store: self.clone(), _lock: lock, started: std::time::Instant::now() })))
     }
 
     pub fn job(&self, id: &str) -> Result<Job> {
         let (file, lock) = (self.job_file(id, "job.json")?, self.job_file(id, "owner.lock")?);
         let read = || -> Result<Job> {
-            let bytes = fs::read(&file).map_err(|_| KaiError::not_found(format!("ジョブ {id} がありません")))?;
+            let bytes = fs::read(&file).map_err(|_| KaiError::not_found(format!("処理 {id} がありません")))?;
             serde_json::from_slice(&bytes).map_err(|e| KaiError::corrupt(e.to_string()))
         };
         let job = read()?;

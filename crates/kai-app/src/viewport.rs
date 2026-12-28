@@ -1,6 +1,6 @@
 use crate::app::{ACCENT, App, Compare, MUTED, WARN};
 use crate::world::Stage;
-use eframe::egui::{self, Color32, Key, PointerButton, Sense, vec2};
+use eframe::egui::{self, Color32, PointerButton, Sense, vec2};
 use eframe::{egui_wgpu, wgpu};
 use glam::{Mat4, Vec3};
 use kai_core::geom::{Bounds, Transform, measure::model_bounds, pick};
@@ -75,7 +75,7 @@ impl Viewport {
         *self.bounds.entry((key.to_owned(), m.to_cols_array().map(f32::to_bits))).or_insert_with(|| model_bounds(model, m))
     }
 
-    fn look(&mut self, yaw: f32, pitch: f32) {
+    pub fn look(&mut self, yaw: f32, pitch: f32) {
         self.camera.yaw = yaw.to_radians();
         self.camera.pitch = pitch.to_radians();
     }
@@ -241,23 +241,6 @@ impl App {
                 cam.zoom(s * 0.0025);
             }
         }
-        if !ui.ctx().egui_wants_keyboard_input() {
-            let hit = |k| ui.input(|i| i.key_pressed(k) && i.modifiers.is_none());
-            if hit(Key::F) {
-                self.view.fit = true;
-            }
-            if hit(Key::W) {
-                self.view.wireframe ^= true;
-            }
-            if hit(Key::G) {
-                self.view.mode = if self.view.mode == Mode::Move { Mode::Select } else { Mode::Move };
-            }
-            for (k, y, p) in [(Key::Num1, 0.0, 0.0), (Key::Num3, 90.0, 0.0), (Key::Num7, 0.0, 89.0)] {
-                if hit(k) {
-                    self.view.look(y, p);
-                }
-            }
-        }
     }
 
     fn pick_and_move(&mut self, ui: &egui::Ui, r: &egui::Response, drawn: &[Drawn], aspect: f32) {
@@ -330,21 +313,17 @@ impl App {
     fn toolbar(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         let area = egui::Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(rect.width() - 24.0, 32.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let v = &mut self.view;
                 ui.selectable_value(&mut v.mode, Mode::Select, "選択").on_hover_text("クリックで選択、ドラッグで回転");
                 ui.selectable_value(&mut v.mode, Mode::Move, "移動").on_hover_text("モデルをドラッグして水平に動かす。Shift で上下 (G)");
                 ui.separator();
                 if self.stage != Stage::Modeling {
-                    use kai_core::world::Quality;
-                    for (q, name) in [(Quality::Draft, "下書き"), (Quality::Standard, "標準"), (Quality::High, "高品質")] {
-                        ui.selectable_value(&mut self.studio.quality, q, name)
-                            .on_hover_text("影の細かさと、物の隙間の暗がり (AO) だけが変わる");
-                    }
+                    self.quality_ui(ui);
                     ui.separator();
                     if ui.button("寄せる").on_hover_text("選んだもの、無ければ置いたもの全体を画面に収める (F)").clicked()
                     {
-                        v.fit = true;
+                        self.view.fit = true;
                     }
                     if self.studio.busy {
                         ui.spinner();
@@ -365,7 +344,10 @@ impl App {
                 if ui.button("全体").on_hover_text("すべてのモデルを画面に収める (F)").clicked() {
                     v.fit = true;
                 }
-                ui.checkbox(&mut v.grid, "グリッド");
+                if ui.checkbox(&mut v.grid, "グリッド").changed() {
+                    self.prefs.grid = v.grid;
+                    self.keep_prefs();
+                }
             });
         });
     }

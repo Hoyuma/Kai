@@ -80,7 +80,7 @@ fn primitive() -> Value {
     ]})
 }
 pub(crate) fn project() -> Value {
-    json!({"project": s("プロジェクト名 (project_list で確認)")})
+    json!({"project": s("作品名 (project_list で確認)")})
 }
 pub(crate) fn request() -> Value {
     json!({"request_id": s("再送しても二重に適用しないための依頼 ID。依頼ごとに新しい値を使い、再送のときだけ同じ値にする")})
@@ -156,20 +156,20 @@ fn modeling() -> Vec<Tool> {
         t(
             "project_create",
             false,
-            "界のプロジェクトを新しく作る",
+            "界の作品を新しく作る",
             obj(&["project"], json!({"project": s("80 文字以内の名前")})),
             |k, v| {
                 let a: ProjectArg = args(v)?;
                 Ok(k.inspect_scene(&k.create_project(&a.project)?)?.into())
             },
         ),
-        t("project_list", true, "プロジェクトの一覧", obj(&[], json!({})), |k, _| {
+        t("project_list", true, "作品の一覧", obj(&[], json!({})), |k, _| {
             Ok(json!({"projects": k.list_projects()?}).into())
         }),
         t(
             "scene_inspect",
             true,
-            "シーンの階層・位置・寸法・使っているリビジョンと、編集に必要な generation を返す",
+            "シーンの階層・位置・寸法・使っている版と、編集に必要な generation を返す",
             obj(&["project"], project()),
             |k, v| {
                 let a: ProjectArg = args(v)?;
@@ -207,7 +207,7 @@ fn modeling() -> Vec<Tool> {
         t(
             "mesh_revise_primitive",
             false,
-            "界の基本形状の寸法・材質を変えた新しいリビジョンを作る。元の版は残る",
+            "界の基本形状の寸法・材質を変えた新しい版を作る。元の版は残る",
             obj(
                 &["project", "asset_id", "primitive", "base_generation"],
                 with(
@@ -245,7 +245,7 @@ fn modeling() -> Vec<Tool> {
                 with(
                     with(project(), with(request(), base())),
                     json!({"node_id": s(""), "name": s(""), "location": vec3("m"), "rotation_deg": vec3("度"), "scale": vec3("拡大率"),
-                "material": material(), "clear_material": {"type": "boolean", "description": "材質の差し替えをやめる"}, "visible": {"type": "boolean"}, "parent": s("親のノード ID"), "clear_parent": {"type": "boolean"},
+                "material": material(), "clear_material": {"type": "boolean", "description": "材質の差し替えをやめる"}, "visible": {"type": "boolean"}, "parent": s("親の配置 ID"), "clear_parent": {"type": "boolean"},
                 "keyframes": {"type": "array", "maxItems": 10000, "description": "全体を置き換える。空なら動きを消す", "items": obj(&["time", "location"], json!({"time": {"type": "number", "description": "秒"}, "location": vec3("m"), "rotation_deg": vec3("度"), "scale": vec3("拡大率")}))}}),
                 ),
             ),
@@ -258,7 +258,7 @@ fn modeling() -> Vec<Tool> {
                     return Ok(json!({"generation": g, "scene": k.inspect_scene(&store)?}).into());
                 }
                 let snap = store.load()?;
-                let node = snap.state.nodes.iter().find(|n| n.id == a.node_id).ok_or_else(|| KaiError::not_found("ノードがありません"))?;
+                let node = snap.state.nodes.iter().find(|n| n.id == a.node_id).ok_or_else(|| KaiError::not_found("配置がありません"))?;
                 let moved = a.location.is_some() || a.rotation_deg.is_some() || a.scale.is_some();
                 let patch = NodePatch {
                     name: a.name,
@@ -309,12 +309,12 @@ fn modeling() -> Vec<Tool> {
         t(
             "asset_import",
             false,
-            "プロジェクトの中 (ふつうは imports/) に置いた .glb / .blend を取り込む。プロジェクトの外は読めない。.blend は埋め込みスクリプトを実行せずに Blender で変換するジョブになる",
+            "作品の中 (ふつうは imports/) に置いた .glb / .blend を取り込む。作品の外は読めない。.blend は埋め込みスクリプトを実行せずに Blender で変換する処理になる",
             obj(
                 &["project", "path"],
                 with(
                     with(project(), with(request(), wait())),
-                    json!({"path": s("例: imports/car.glb"), "source_path": s("GLB に添える編集用の原本 (.sc / .blend / .FCStd / .step)"), "solid_path": s("GLB に添える STEP"), "made_with": s("作ったソフトと版。例: SolidCraft 0.75.0"), "name": s(""), "asset_id": s("指定すると、そのモデルの新しいリビジョンになる"), "note": s(""), "prompt": s("制作時の依頼文")}),
+                    json!({"path": s("例: imports/car.glb"), "source_path": s("GLB に添える編集用の原本 (.sc / .blend / .FCStd / .step)"), "solid_path": s("GLB に添える STEP"), "made_with": s("作ったソフトと版。例: SolidCraft 0.75.0"), "name": s(""), "asset_id": s("指定すると、そのモデルの新しい版になる"), "note": s(""), "prompt": s("制作時の依頼文")}),
                 ),
             ),
             |k, mut v| {
@@ -356,7 +356,7 @@ fn modeling() -> Vec<Tool> {
         t(
             "blender_generate",
             false,
-            "Blender を起動して部品を組み合わせたモデルを作り (箱などの基本の形と、断面をつないだ滑らかな曲面 loft)、原本 (.blend) と表示用 (GLB) を界に登録するジョブ。新しく作るときは name と parts、既存モデルの修正版は asset_id と edits (部品を足すなら parts も) を渡す。元の版は残る。新しいモデルは原点を基準に置かれるので、並べるときは node_update で動かす。wait_seconds で完了を待つか、job_status で確認する",
+            "Blender を起動して部品を組み合わせたモデルを作り (箱などの基本の形と、断面をつないだ滑らかな曲面 loft)、原本 (.blend) と表示用 (GLB) を界に登録する処理。新しく作るときは name と parts、既存モデルの修正版は asset_id と edits (部品を足すなら parts も) を渡す。元の版は残る。新しいモデルは原点を基準に置かれるので、並べるときは node_update で動かす。wait_seconds で完了を待つか、job_status で確認する",
             obj(
                 &["project"],
                 with(
@@ -374,7 +374,7 @@ fn modeling() -> Vec<Tool> {
         t(
             "solidcraft_generate",
             false,
-            "SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッドを作り、原本 (.sc)・STEP・表示用 GLB を界に登録するジョブ。寸法精度の要る機械部品や、同じ形を Blender と比べたいときに使う。楕円の球・円柱、球・ドーナツの角の丸め、滑らかな曲面 (loft) は作れない。segments (bevel の中も) は使わない。新しく作るときは name と parts を渡す。部品ごとの修正 (edits) はできないので、既存モデルを直すときは asset_id と、作り直す parts の全部を渡す",
+            "SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッドを作り、原本 (.sc)・STEP・表示用 GLB を界に登録する処理。寸法精度の要る機械部品や、同じ形を Blender と比べたいときに使う。楕円の球・円柱、球・ドーナツの角の丸め、滑らかな曲面 (loft) は作れない。segments (bevel の中も) は使わない。新しく作るときは name と parts を渡す。部品ごとの修正 (edits) はできないので、既存モデルを直すときは asset_id と、作り直す parts の全部を渡す",
             obj(
                 &["project", "parts"],
                 with(
@@ -392,7 +392,7 @@ fn modeling() -> Vec<Tool> {
         t(
             "blender_render",
             false,
-            "リビジョンを Blender の Cycles で描くジョブ。画像は derived/ に置く",
+            "版を Blender の Cycles で描く処理。画像は derived/ に置く",
             obj(
                 &["project", "revision_id"],
                 with(
@@ -420,7 +420,7 @@ fn modeling() -> Vec<Tool> {
         t(
             "aero_analyze",
             false,
-            "1 つのリビジョンのまわりの気流を GPU で解き、抵抗と上下の力、空気の速さの断面図を返すジョブ。形どうしを比べるための値で、実物の値ではない (流線形では抵抗が大きめに出る)。比べるときは front・ground・cells をそろえる。作品は変えない。車 1 台で 1〜3 分かかるので、job_status で待つ",
+            "1 つの版のまわりの気流を GPU で解き、抵抗と上下の力、空気の速さの断面図を返す処理。形どうしを比べるための値で、実物の値ではない (流線形では抵抗が大きめに出る)。比べるときは front・ground・cells をそろえる。作品は変えない。車 1 台で 1〜3 分かかるので、job_status で待つ",
             obj(
                 &["project", "revision_id", "front"],
                 with(
@@ -443,7 +443,7 @@ fn modeling() -> Vec<Tool> {
         t(
             "job_status",
             true,
-            "ジョブの状態・進み具合・結果・失敗の理由。job_id が無ければ新しい順の一覧",
+            "処理の状態・進み具合・結果・失敗の理由。job_id が無ければ新しい順の一覧",
             obj(
                 &["project"],
                 with(
@@ -468,7 +468,7 @@ fn modeling() -> Vec<Tool> {
         t(
             "job_cancel",
             false,
-            "待機中・実行中のジョブを止める。界が起動したプロセスだけが止まる",
+            "待機中・実行中の処理を止める。界が起動したプロセスだけが止まる",
             obj(&["project", "job_id"], with(project(), json!({"job_id": s("")}))),
             |k, v| {
                 let a: JobArg = args(v)?;
@@ -481,7 +481,7 @@ fn modeling() -> Vec<Tool> {
         t(
             "job_retry",
             false,
-            "失敗・中止・中断したジョブを同じ内容でやり直す。新しいジョブになる",
+            "失敗・中止・中断した処理を同じ内容でやり直す。新しい処理になる",
             obj(&["project", "job_id"], with(with(project(), with(request(), wait())), json!({"job_id": s("")}))),
             |k, mut v| {
                 let (wait, request_id) = take_job(&mut v)?;
@@ -494,7 +494,7 @@ fn modeling() -> Vec<Tool> {
         t(
             "revision_list",
             true,
-            "モデルのリビジョン一覧。取り消した版も残っている",
+            "モデルの版の一覧。取り消した版も残っている",
             obj(&["project", "asset_id"], with(project(), json!({"asset_id": s("")}))),
             |k, v| {
                 let a: AssetArg = args(v)?;
@@ -507,7 +507,7 @@ fn modeling() -> Vec<Tool> {
         t(
             "revision_inspect",
             true,
-            "リビジョンの由来・パラメーター・検証結果・部品。界が今測り直した値も返す",
+            "版の由来・パラメーター・検証結果・部品。界が今測り直した値も返す",
             obj(&["project", "revision_id"], with(project(), json!({"revision_id": s("")}))),
             |k, v| {
                 let a: RevArg = args(v)?;
@@ -517,8 +517,8 @@ fn modeling() -> Vec<Tool> {
         t(
             "revision_compare",
             true,
-            "2 つのリビジョンの寸法・面積・体積・材質の差",
-            obj(&["project", "a", "b"], with(project(), json!({"a": s("リビジョン ID"), "b": s("リビジョン ID")}))),
+            "2 つの版の寸法・面積・体積・材質の差",
+            obj(&["project", "a", "b"], with(project(), json!({"a": s("版 ID"), "b": s("版 ID")}))),
             |k, v| {
                 let a: CompareArg = args(v)?;
                 Ok(k.compare(&k.open_project(&a.project)?, &a.a, &a.b)?.into())
@@ -527,7 +527,7 @@ fn modeling() -> Vec<Tool> {
         t(
             "revision_activate",
             false,
-            "表示に使うリビジョンを切り替える",
+            "表示に使う版を切り替える",
             obj(
                 &["project", "asset_id", "revision_id", "base_generation"],
                 with(with(project(), with(request(), base())), json!({"asset_id": s(""), "revision_id": s("")})),
@@ -536,13 +536,13 @@ fn modeling() -> Vec<Tool> {
                 let payload = v.to_string();
                 let a: ActivateArg = args(v)?;
                 let store = k.open_project(&a.project)?;
-                Ok(json!({"generation": k.set_current(&store, &k.edit_with("リビジョンを切り替え", Some(a.base_generation), a.request_id, payload), &a.asset_id, &a.revision_id)?}).into())
+                Ok(json!({"generation": k.set_current(&store, &k.edit_with("版を切り替え", Some(a.base_generation), a.request_id, payload), &a.asset_id, &a.revision_id)?}).into())
             },
         ),
         t(
             "preview_capture",
             true,
-            "界のエンジンでシーン、または 1 つのリビジョンを描いた画像を返す。path はプロジェクトのフォルダからの相対パス",
+            "界のエンジンでシーン、または 1 つの版を描いた画像を返す。path は作品のフォルダからの相対パス",
             obj(
                 &["project"],
                 with(
@@ -563,7 +563,7 @@ fn modeling() -> Vec<Tool> {
         t(
             "review_export",
             false,
-            "スマホ (iPhone) で見るレビュー用の HTML を 1 つ書き出す。指で回せる 3D、Cycles で全周を撮った画像、2 つの版の比較、寸法、コメント欄が入る。書き出すだけで送信はしない。人に頼まれたら、このジョブの id を review_share に渡して届ける。未設定なら、path のファイルを非公開の場所 (非公開のアーティファクトなど) に置いて https のリンクを渡す。原本と依頼文は入らない",
+            "スマホ (iPhone) で見るレビュー用の HTML を 1 つ書き出す。指で回せる 3D、Cycles で全周を撮った画像、2 つの版の比較、寸法、コメント欄が入る。書き出すだけで送信はしない。人に頼まれたら、この処理の id を review_share に渡して届ける。未設定なら、path のファイルを非公開の場所 (非公開のアーティファクトなど) に置いて https のリンクを渡す。原本と依頼文は入らない",
             obj(
                 &["project", "revision_ids"],
                 with(
@@ -608,7 +608,7 @@ fn modeling() -> Vec<Tool> {
                 &["project", "job_id"],
                 with(
                     with(project(), request()),
-                    json!({"job_id": s("完了した review_export のジョブの id"), "expires_days": int("見られる日数。既定 7", 1, 30)}),
+                    json!({"job_id": s("完了した review_export の処理の id"), "expires_days": int("見られる日数。既定 7", 1, 30)}),
                 ),
             ),
             |k, v| {
@@ -619,8 +619,8 @@ fn modeling() -> Vec<Tool> {
         t(
             "shelf_send",
             false,
-            "人が PC の画面で決めた決定版を、スマホの棚へ送る。job_id は、その版を先頭にした、完了した review_export のジョブの id。人に頼まれたときだけ使う。決定版を決める・外す・棚から外すことは人だけができ、ツールは無い。決定版は scene_inspect の finals で分かる。送信が許可されていなければ not_allowed、決定版でなければ not_final",
-            obj(&["project", "job_id"], with(with(project(), request()), json!({"job_id": s("完了した review_export のジョブの id")}))),
+            "人が PC の画面で決めた決定版を、スマホの棚へ送る。job_id は、その版を先頭にした、完了した review_export の処理の id。人に頼まれたときだけ使う。決定版を決める・外す・棚から外すことは人だけができ、ツールは無い。決定版は scene_inspect の finals で分かる。送信が許可されていなければ not_allowed、決定版でなければ not_final",
+            obj(&["project", "job_id"], with(with(project(), request()), json!({"job_id": s("完了した review_export の処理の id")}))),
             |k, v| {
                 let a: ShelfArg = args(v)?;
                 Ok(k.send_to_shelf(&k.open_project(&a.project)?, &a.job_id, a.request_id.as_deref())?.into())
@@ -650,7 +650,7 @@ fn modeling() -> Vec<Tool> {
         t(
             "review_receive",
             false,
-            "スマホから送られた返事を受け取り、対象の版があるプロジェクトに残す。作品は変わらない。受け取れなかったものは waiting に理由が出る",
+            "スマホから送られた返事を受け取り、対象の版がある作品に残す。作品は変わらない。受け取れなかったものは waiting に理由が出る",
             obj(&[], json!({})),
             |k, v| {
                 let _: NoArg = args(v)?;
