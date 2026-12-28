@@ -68,6 +68,7 @@ pub fn job_name(j: &Job) -> &'static str {
         "review" => "スマホ用の書き出し",
         "aero" => "空力の比較",
         "world_render" => "Cycles との比較",
+        kai_core::asks::KIND => "スマホからの依頼",
         _ => "処理",
     }
 }
@@ -908,7 +909,11 @@ impl App {
                     }
                     ui.label(&j.message);
                 }
-                if failed && ui.small_button("処理をやり直す").on_hover_text("同じ内容で、新しい処理として始める").clicked()
+                let asked = j.kind == kai_core::asks::KIND;
+                if let Some(r) = j.result.as_ref().filter(|_| asked) {
+                    ui.label(format!("{}・{}", r["world"].as_str().unwrap_or(""), r["place"].as_str().unwrap_or("")));
+                }
+                if failed && !asked && ui.small_button("処理をやり直す").on_hover_text("同じ内容で、新しい処理として始める").clicked()
                 {
                     retry = Some(j.id.clone());
                 }
@@ -931,7 +936,18 @@ impl App {
                         JobStatus::Cancelled => "cancelled",
                         _ => j.error.as_ref().map_or("", |e| e.code.as_str()),
                     };
-                    ui.label(RichText::new(format!("→ {}", next_step(code))).color(ACCENT).size(12.5));
+                    ui.label(
+                        RichText::new(format!(
+                            "→ {}",
+                            if j.kind == kai_core::asks::KIND {
+                                "スマホの「依頼」から、やり直せます"
+                            } else {
+                                next_step(code)
+                            }
+                        ))
+                        .color(ACCENT)
+                        .size(12.5),
+                    );
                 });
             }
         }

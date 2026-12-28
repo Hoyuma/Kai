@@ -64,10 +64,10 @@ mod tests {
         // 本物の設定に触れないよう、試験だけの名前を使う
         let target = format!("kai-test/{}", std::process::id());
         assert!(load(&target).unwrap().is_none());
-        let c = Config { url: "https://a.example".into(), key: "k".repeat(64), allow_ai: true };
+        let c = Config { url: "https://a.example".into(), key: "k".repeat(64), allow_ai: true, accept_asks: false };
         save(&target, Some(&c)).unwrap();
         let back = load(&target).unwrap().unwrap();
-        assert_eq!((back.url, back.key, back.allow_ai), (c.url, c.key, true));
+        assert_eq!((back.url, back.key, back.allow_ai, back.accept_asks), (c.url, c.key, true, false));
         save(&target, None).unwrap();
         save(&target, None).unwrap();
         assert!(load(&target).unwrap().is_none());

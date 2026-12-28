@@ -341,7 +341,9 @@ impl App {
                 News::Jobs(new) => {
                     for j in &new {
                         let before = open.jobs.iter().find(|x| x.id == j.id);
-                        if j.status.is_done() && before.is_some_and(|b| !b.status.is_done()) {
+                        // 依頼の結果は、スマホへ届いたかどうかと一緒に知らせる
+                        let asked = j.kind == kai_core::asks::KIND;
+                        if !asked && j.status.is_done() && before.is_some_and(|b| !b.status.is_done()) {
                             let ok = j.status == kai_core::job::JobStatus::Succeeded;
                             notes.push((
                                 format!("{}: {}", crate::panels::job_name(j), if ok { "完了しました" } else { &j.message }),
@@ -447,6 +449,7 @@ pub fn origin_name(o: &str) -> &'static str {
         "mcp" => "AI の操作",
         "cli" => "コマンドの操作",
         "ui" => "画面の操作",
+        "phone" => "スマホの操作",
         _ => "界",
     }
 }

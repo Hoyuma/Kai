@@ -7,12 +7,12 @@ use crate::model::Revision;
 use crate::review;
 use crate::service::{PreviewItem, PreviewRequest, find_asset, pitch, yaw};
 use crate::store::{Store, sha256};
-use crate::window::{self, PanoramaRequest};
+use crate::window::{self, PanoramaRequest, Shown};
 use crate::{Kai, KaiError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-const CHUNK: usize = 1024 * 1024;
+pub(crate) const CHUNK: usize = 1024 * 1024;
 /// 棚の一覧に出す説明の長さ。全文は中身の HTML にある
 const NOTE: usize = 200;
 pub const DAYS: std::ops::RangeInclusive<u32> = 1..=30;
@@ -25,6 +25,12 @@ pub struct Config {
     pub key: String,
     #[serde(default)]
     pub allow_ai: bool,
+    /// スマホからの依頼を受け取るか。初めは入 (利用者の決定、契約 §19)
+    #[serde(default = "yes")]
+    pub accept_asks: bool,
+}
+fn yes() -> bool {
+    true
 }
 
 pub struct Request<'a> {
@@ -91,16 +97,16 @@ fn remote(status: u16, body: &[u8]) -> Result<Value> {
 
 pub(crate) struct Peer<'a> {
     link: &'a dyn Link,
-    config: Config,
+    pub(crate) config: Config,
 }
 impl Peer<'_> {
-    fn call(&self, method: &'static str, path: &str, content_type: &'static str, body: &[u8]) -> Result<Value> {
+    pub(crate) fn call(&self, method: &'static str, path: &str, content_type: &'static str, body: &[u8]) -> Result<Value> {
         let host = self.config.url.strip_prefix("https://").ok_or_else(|| KaiError::corrupt("宛先の設定が壊れています"))?;
         let path = format!("/api/pc/{path}");
         let (status, body) = self.link.send(host, &Request { method, path: &path, key: &self.config.key, content_type, body })?;
         remote(status, &body)
     }
-    fn json(&self, method: &'static str, path: &str, v: &Value) -> Result<Value> {
+    pub(crate) fn json(&self, method: &'static str, path: &str, v: &Value) -> Result<Value> {
         self.call(method, path, "application/json", v.to_string().as_bytes())
     }
     pub(crate) fn get(&self, path: &str) -> Result<Value> {
@@ -141,15 +147,15 @@ fn decided(store: &Store, rev: &Revision) -> Result<Final> {
 }
 
 /// パスに入れる前に、種類と 16 進 32 桁であることを確かめる。
-fn check_id(id: &str, prefix: &str) -> Result<()> {
+pub(crate) fn check_id(id: &str, prefix: &str) -> Result<()> {
     if crate::store::valid_id(id, prefix) { Ok(()) } else { Err(KaiError::not_found("指定したものがありません")) }
 }
 
 impl Kai {
-    fn link(&self) -> Result<&dyn Link> {
+    pub(crate) fn link(&self) -> Result<&dyn Link> {
         self.link.as_deref().ok_or_else(|| KaiError::new("unsupported", "この起動方法では、スマホへ送れません"))
     }
-    fn peer(&self) -> Result<Peer<'_>> {
+    pub(crate) fn peer(&self) -> Result<Peer<'_>> {
         let link = self.link()?;
         let config = link.load()?.ok_or_else(|| {
             KaiError::new(
@@ -171,7 +177,9 @@ impl Kai {
     /// 通信せずに、今の設定を返す。鍵は含めない。
     pub fn relay_settings(&self) -> Result<Value> {
         Ok(match self.link()?.load()? {
-            Some(c) => json!({"configured": true, "url": c.url, "allow_ai": c.allow_ai, "key_hash": sha256(c.key.as_bytes())}),
+            Some(c) => {
+                json!({"configured": true, "url": c.url, "allow_ai": c.allow_ai, "accept_asks": c.accept_asks, "key_hash": sha256(c.key.as_bytes())})
+            }
             None => json!({"configured": false}),
         })
     }
@@ -180,8 +188,9 @@ impl Kai {
     pub fn relay_setup(&self, url: &str) -> Result<Value> {
         self.only_ui()?;
         let (link, url) = (self.link()?, check_url(url)?);
-        if link.load()?.is_none_or(|c| c.url != url) {
-            link.save(Some(&Config { url, key: secret(), allow_ai: false }))?;
+        let old = link.load()?;
+        if old.as_ref().is_none_or(|c| c.url != url) {
+            link.save(Some(&Config { url, key: secret(), allow_ai: false, accept_asks: old.is_none_or(|c| c.accept_asks) }))?;
         }
         self.relay_settings()
     }
@@ -270,10 +279,7 @@ impl Kai {
         window::accepted(&p)?;
 
         let frame = self.frame(store, &s, None)?;
-        // 欠けた世界を、完成したものとして届けない
-        if let Some(w) = frame.warnings.iter().find(|w| w.contains("を表示できません")) {
-            return Err(KaiError::new("incomplete", format!("描けないものがあるので、送りませんでした: {w}")));
-        }
+        window::complete(&frame)?;
         let places: Vec<_> = cameras.iter().map(|c| (c.name.clone(), c.view(None, s.environment.exposure_ev))).collect();
         let project = store.load()?.project;
         let (page, flat) =
@@ -284,7 +290,10 @@ impl Kai {
         let id = format!("shf_{}", &sha256(json!([item, request_id, p.config.key, at.generation]).to_string().as_bytes())[..32]);
         let names: Vec<&String> = places.iter().map(|p| &p.0).collect();
         let about = json!({"digest": sha256(page.as_bytes()), "size": page.len(), "cover": cover.len(), "seq": at.generation, "item": item,
-            "about": {"kind": "world", "project": project.name, "model": s.name, "places": names}});
+            "about": {"kind": "world", "project": project.name, "model": s.name, "places": names, "stills": true}});
+        // 出した後では、どのカメラだったかを取り戻せないので、先に残す
+        let cameras = cameras.iter().map(|c| c.id.clone()).collect();
+        store.keep_window(&Shown::new(&id, world_id, at.generation, cameras))?;
         upload(&p, &format!("shelf/{id}"), &about, &page, &cover, || Ok(()))?;
         Ok(
             json!({"shelf_id": id, "url": format!("{}/s/{id}", p.config.url), "title": s.name, "bytes": page.len(), "places": names, "left_out": left_out}),
@@ -356,8 +365,17 @@ impl Kai {
                 })
                 .collect()
         });
+        // 依頼の口が無い古い預かり先では null
+        let asks = s["asks"].as_array().map(|v| {
+            v.iter()
+                .map(|a| {
+                    json!({"ask_id": a["id"], "about": a["about"], "shape": a["shape"], "quality": a["quality"], "state": a["state"], "reason": a["reason"],
+                        "sha256": a["sha256"], "asked_at": at(&a["created"]), "changed_at": at(&a["changed"])})
+                })
+                .collect::<Vec<_>>()
+        });
         Ok(
-            json!({"shares": shares, "shelf": shelf, "shelf_ready": s["shelf_ready"], "devices": devices, "waiting_replies": s["replies"], "allow_ai": p.config.allow_ai}),
+            json!({"asks": asks, "shares": shares, "shelf": shelf, "shelf_ready": s["shelf_ready"], "devices": devices, "waiting_replies": s["replies"], "allow_ai": p.config.allow_ai}),
         )
     }
 
