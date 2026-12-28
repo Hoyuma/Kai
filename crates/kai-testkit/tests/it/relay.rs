@@ -287,6 +287,13 @@ fn strangers_revoked_and_expired_reviews_are_refused() {
     let path = Rig::path(&share);
     let get = |c: &str, p: &str| r.phone("GET", p, c, &json!({}));
 
+    // ホーム画面のアイコンは、iOS が Cookie なしで取りに来ても渡す
+    assert!(get("", "/").text().contains(r#"<link rel="apple-touch-icon" href="/icon.png">"#));
+    assert!(get("", "/").text().contains(r#"name="apple-mobile-web-app-title" content="界 - Kai -""#));
+    let icon = get("", "/icon.png");
+    assert_eq!((icon.status, icon.header("content-type")), (200, Some("image/png")));
+    assert!(icon.body.starts_with(b"\x89PNG"));
+
     // 未登録の相手には、ある版も無い版も同じ答え
     let (a, b) = (get("", &path), get("", &format!("/r/shr_{}", "0".repeat(32))));
     assert_eq!((a.status, a.text()), (401, b.text()));
