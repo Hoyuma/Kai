@@ -397,7 +397,7 @@ fn part_name(i: u32) -> String {
     format!("frame-{i:05}.png")
 }
 
-fn check_space(at: &Path, need: u64) -> Result<()> {
+pub(crate) fn check_space(at: &Path, need: u64) -> Result<()> {
     let Some(free) = process::free_space(at) else { return Ok(()) };
     let gb = |b: u64| b as f64 / (1u64 << 30) as f64;
     if free < need.saturating_add(KEEP_FREE) {

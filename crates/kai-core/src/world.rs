@@ -17,6 +17,9 @@ use std::any::Any;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+mod lens;
+pub use lens::CineLens;
+
 pub const MAX_WORLDS: usize = 64;
 pub const MAX_NODES: usize = 5000;
 pub const MAX_INSTANCES: usize = 50_000;
@@ -498,6 +501,13 @@ pub struct WorldRenderParams {
     #[serde(default = "samples")]
     pub samples: u32,
     pub time: Option<f32>,
+    /// 指定時は、界との比較を省いて被写界深度を付けた完成画像を残す。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lens: Option<CineLens>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cpu: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_generation: Option<u64>,
     /// 頼んだときの世界の版。待っている間に編集されても、この版を描く
     #[serde(default)]
     pub head: Option<HeadRef>,
@@ -1512,30 +1522,31 @@ impl Kai {
     // ---- Cycles との比較 ----
 
     pub fn render_world(&self, store: &Store, mut p: WorldRenderParams, opt: JobOptions) -> Result<Job> {
+        p.check()?;
         p.head = None;
         if let Some(job) = opt.request_id.as_deref().map(|id| self.replayed_render(store, id, &p)).transpose()?.flatten() {
             return Ok(job);
         }
-        check_size(p.width, p.height)?;
-        if !(1..=4096).contains(&p.samples) {
-            return Err(KaiError::invalid("サンプルは 1〜4096 で指定してください"));
-        }
-        if p.time.is_some_and(|t| !(0.0..=86_400.0).contains(&t)) {
-            return Err(KaiError::invalid("時刻が不正です"));
-        }
         let (r, s, _) = self.world(store, &p.world_id)?;
-        p.camera_id = Some(s.camera(p.camera_id.as_deref())?.id.clone());
+        check_world_base(p.base_generation, r.generation)?;
+        let camera = s.camera(p.camera_id.as_deref())?;
+        p.check_lens(camera, store.root(), 0)?;
+        if p.lens.is_some() {
+            p.base_generation = Some(r.generation);
+        }
+        p.camera_id = Some(camera.id.clone());
         p.head = Some(r.head);
         self.start_job(store, "blender", "world_render", json!(p), None, opt)
     }
 
     /// 同じ request_id の再送か。描く版は頼んだときに決まるので、比べるときは版を除く。
     fn replayed_render(&self, store: &Store, id: &str, p: &WorldRenderParams) -> Result<Option<Job>> {
-        let Some(old) = store.jobs()?.into_iter().find(|j| j.kind == "world_render" && j.request_id.as_deref() == Some(id)) else {
-            return Ok(None);
-        };
+        let Some(old) = store.requested_job("blender", "world_render", id)? else { return Ok(None) };
         let same = from_params::<WorldRenderParams>(&old.params).is_ok_and(|mut q| {
             q.head = None;
+            if p.base_generation.is_none() && p.lens.is_some() {
+                q.base_generation = None;
+            }
             if p.camera_id.is_none() {
                 q.camera_id = None;
             }
@@ -1556,9 +1567,20 @@ impl Kai {
         job: &Job,
         dir: &Path,
     ) -> Result<Value> {
+        let result = self.make_world_render(store, install, owner, job, dir);
+        for f in ["base.glb", "sky.hdr", "render.png", "linear.hdr"] {
+            let _ = std::fs::remove_file(dir.join(f));
+        }
+        result
+    }
+
+    fn make_world_render(&self, store: &Store, install: &blender::Install, owner: &mut Owner, job: &Job, dir: &Path) -> Result<Value> {
+        let begun = std::time::Instant::now();
         let p: WorldRenderParams = from_params(&job.params)?;
+        p.check()?;
         let s = store.world_version(&p.world_id, p.head.as_ref().ok_or_else(|| KaiError::corrupt("描く版の記録がありません"))?)?;
         let camera = s.camera(p.camera_id.as_deref())?;
+        p.check_lens(camera, dir, 0)?;
         // Cycles の霞は体積の計算になり、同じ条件にできないので、両方で切る
         let mut frame = Frame { haze: None, ..self.frame(store, &s, p.time)? };
         // 遠くの木も、Cycles に渡すのと同じ元の形で描いて比べる
@@ -1566,8 +1588,10 @@ impl Kai {
         let view = camera.view(p.time, s.environment.exposure_ev);
         owner.progress(Some(0.04), "世界を書き出しています");
         let (bytes, mut notes) = self.world_glb(&frame, &[])?;
+        let sky = frame.atmosphere.light_source.write_hdr();
+        p.check_lens(camera, dir, (sky.len() + bytes.len()) as u64)?;
         std::fs::write(dir.join("base.glb"), bytes)?;
-        std::fs::write(dir.join("sky.hdr"), frame.atmosphere.light_source.write_hdr())?;
+        std::fs::write(dir.join("sky.hdr"), sky)?;
         let same_backdrop = Arc::ptr_eq(&frame.atmosphere.background, &frame.atmosphere.light_source);
         if !same_backdrop {
             notes.push("背景だけの HDRI は、Cycles では照明の空に置き換えています".into());
@@ -1575,7 +1599,9 @@ impl Kai {
         let sun = &frame.atmosphere.sun;
         let (_, rotation, translation) = view.pose.to_scale_rotation_translation();
         let request = json!({"mode": "world", "base": "base.glb", "sky": "sky.hdr", "width": p.width, "height": p.height, "samples": p.samples,
-            "camera": {"location": translation.to_array(), "rotation": rotation.to_array(), "yfov": view.yfov, "near": view.near},
+            "cpu": p.cpu, "lens": p.lens,
+            "camera": {"location": translation.to_array(), "rotation": rotation.to_array(), "yfov": view.yfov, "near": view.near,
+                "focal_length_mm": camera.focal_length_mm, "sensor_height_mm": camera.sensor_height_mm},
             "sun": {"direction": sun.direction, "irradiance": sun.irradiance, "angle": kai_geom::sky::SUN_RADIUS * 2.0},
             "lights": frame.lights, "exposure_ev": view.exposure_ev});
         let (cancel, stop) = (dir.join("cancel"), self.stopping.clone());
@@ -1587,6 +1613,23 @@ impl Kai {
             |x, m| owner.progress(x.map(|x| 0.05 + x * 0.85), m),
             || cancel.exists() || stop.load(std::sync::atomic::Ordering::Relaxed),
         )?;
+        if let Some(lens) = p.lens {
+            if s.environment.haze.is_some() {
+                notes.push("空気遠近感の霞は、Cycles では再現していません".into());
+            }
+            let png = p.read_still(&store.path(&format!("jobs/{}/render.png", job.id))?)?;
+            if owner.cancelled() || stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(KaiError::new("cancelled", "中止しました"));
+            }
+            let path = self.write_new(store, "exports", &format!("cycles-{}.png", &job.id[4..]), &png)?;
+            owner.job.warnings = report.warnings.into_iter().chain(notes).chain(frame.warnings).collect();
+            return Ok(json!({
+                "path": path, "sha256": sha256(&png), "bytes": png.len(), "width": p.width, "height": p.height,
+                "device": report.device, "world_id": p.world_id, "generation": p.base_generation, "head": p.head,
+                "camera_id": camera.id, "camera": request["camera"], "time": p.time, "lens": lens,
+                "exposure_ev": view.exposure_ev, "samples": p.samples, "elapsed_ms": begun.elapsed().as_millis()
+            }));
+        }
         let read = |f: &str| std::fs::read(dir.join(f)).map_err(|_| KaiError::new("engine_failed", "レンダリング画像がありません"));
         let (png, linear) = (read("render.png")?, read("linear.hdr")?);
         let short = &job.id[4..];
@@ -1618,9 +1661,6 @@ impl Kai {
                 "点・スポット光の影: 界は発光中の先頭 8 灯に深度画像を使う。半透明の影・面光源の半影は含まない",
                 "霞: 両方で切った"
             ]);
-        }
-        for f in ["base.glb", "sky.hdr", "render.png", "linear.hdr"] {
-            let _ = std::fs::remove_file(dir.join(f));
         }
         owner.job.warnings = report.warnings.into_iter().chain(notes).chain(frame.warnings).collect();
         Ok(out)

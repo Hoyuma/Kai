@@ -670,3 +670,65 @@ fn still_quality_preserves_camera_time_and_refuses_stale_world() {
     assert_eq!(capture("high").unwrap_err().code, "conflict");
     assert_eq!(seen.0.lock().unwrap().len(), 4);
 }
+
+// Integrity: INV-003, INV-004
+#[test]
+fn cine_frame_pins_the_world_and_replays_only_the_same_shot() {
+    let b = bench();
+    let w = new_world(&b.kai);
+    let car = cube(&b.kai, "荷車");
+    edit(&b.kai, &w, 1, json!([
+        {"op": "place", "asset_id": car["asset_id"]},
+        {"op": "set_camera", "name": "移動", "location": [0, 1, 10], "sensor_height_mm": 20,
+            "focal_length_mm": 85, "near_m": 0.02, "keyframes": [{"time": 0, "location": [0, 1, 6]}, {"time": 1, "location": [0, 1, 4]}]}
+    ])).unwrap();
+    let shot = json!({"project": "試作", "world_id": w, "base_generation": 2, "time": 0.5,
+        "width": 256, "height": 128, "samples": 16, "cpu": true, "request_id": "shot-12",
+        "lens": {"f_stop": 2.0, "focus_distance_m": 5.0, "aperture_blades": 7}});
+    let submit = |v: Value| call(&b.kai, "world_render", v);
+    for (k, v) in [
+        ("f_stop", 0.0),
+        ("f_stop", 65.0),
+        ("focus_distance_m", 0.08),
+        ("focus_distance_m", 100_001.0),
+        ("aperture_blades", 2.0),
+        ("aperture_blades", 17.0),
+    ] {
+        let mut bad = shot.clone();
+        bad["lens"][k] = if k == "aperture_blades" { json!(v as u32) } else { json!(v) };
+        assert_eq!(submit(bad).unwrap_err().code, "invalid_argument");
+    }
+    assert!(b.store.jobs().unwrap().is_empty());
+    let before = b.store.load().unwrap().project;
+    let j = submit(shot.clone()).unwrap();
+    assert_eq!(before, b.store.load().unwrap().project);
+    edit(&b.kai, &w, 2, json!([{"op": "rename", "name": "別の世代"}])).unwrap();
+    assert_eq!(submit(shot.clone()).unwrap()["id"], j["id"]);
+    let mut changed = shot.clone();
+    changed["lens"]["focus_distance_m"] = json!(4);
+    assert_eq!(submit(changed).unwrap_err().code, "idempotency_mismatch");
+    let mut next = shot.clone();
+    next["time"] = json!(0.541);
+    next["request_id"] = json!("shot-13");
+    assert_eq!(submit(next).unwrap_err().code, "conflict");
+    let id = j["id"].as_str().unwrap();
+    let job = b.kai.wait_job(&b.store, id, Duration::from_secs(20)).unwrap();
+    let result = job.result.unwrap_or_else(|| panic!("{:?}", job.error));
+    assert_eq!(result["generation"], 2);
+    assert_eq!(result["time"], 0.5);
+    assert_eq!(result["lens"], shot["lens"]);
+    assert_eq!(result["camera"]["location"], json!([0.0, 1.0, 5.0]));
+    assert_eq!(result["camera"]["focal_length_mm"], 85.0);
+    assert_eq!(result["camera"]["sensor_height_mm"], 20.0);
+    assert!(result.get("difference").is_none() && result.get("kai_path").is_none());
+    let req: Value = serde_json::from_slice(&std::fs::read(b.store.path(&format!("jobs/{id}/request.json")).unwrap()).unwrap()).unwrap();
+    assert_eq!(req["camera"], result["camera"]);
+    assert_eq!(req["lens"], shot["lens"]);
+    assert_eq!(req["cpu"], true);
+    let path = result["path"].as_str().unwrap();
+    assert!(path.starts_with("exports/") && path.ends_with(".png"));
+    let bytes = std::fs::read(b.store.path(path).unwrap()).unwrap();
+    assert_eq!(result["sha256"], kai_core::store::sha256(&bytes));
+    assert_eq!(result["bytes"], bytes.len());
+    assert_eq!(b.store.jobs().unwrap().len(), 1);
+}

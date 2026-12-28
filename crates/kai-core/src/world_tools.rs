@@ -231,12 +231,23 @@ pub(crate) fn all() -> Vec<Tool> {
         t(
             "world_render",
             false,
-            "同じ世界を Blender の Cycles で描き、界の描画と数値で比べる処理。形・材質・空・太陽・カメラ・露出を揃え、揃えられないものは結果に書く。2 枚の画像は derived/ に置く",
+            "世界を Blender の Cycles で描く。lens 指定時はカメラの焦点距離とセンサー高を使い、被写界深度を付けた PNG 1 枚を exports/ へ。絞りと露出は独立。霞は未対応。省略時は界と同条件で比べて 2 枚を derived/ へ置く。時刻を変えて連続撮影する時は毎回同じ base_generation と camera_id を指定",
             obj(
                 &["project", "world_id"],
                 with(
                     with(with(project(), world()), with(request(), wait())),
-                    with(size, json!({"camera_id": s(""), "samples": int("既定 128", 1, 4096)})),
+                    with(
+                        with(size, world_base()),
+                        json!({
+                            "camera_id": s("省くと使用中のカメラ"), "samples": int("既定 128", 1, 4096),
+                            "cpu": flag("Cycles を CPU で動かす。省略時は GPU 優先。比較時の界の描画には GPU が要る"),
+                            "lens": obj(&["f_stop", "focus_distance_m"], json!({
+                                "f_stop": num("絞り値。小さいほどぼけが強い", 0.5, 64.0),
+                                "focus_distance_m": num("光軸に沿った合焦距離 m。近面と焦点距離より遠く", 0.001, 100000.0),
+                                "aperture_blades": {"type": "integer", "enum": [0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], "description": "絞り羽根の枚数。0 または省略で円形"}
+                            }))
+                        }),
+                    ),
                 ),
             ),
             |k, mut v| {

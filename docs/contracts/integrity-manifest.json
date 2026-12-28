@@ -203,6 +203,10 @@
         },
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "cine_frame_pins_the_world_and_replays_only_the_same_shot"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "world_edits_do_not_make_modeling_edits_conflict"
         },
         {
@@ -271,6 +275,10 @@
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "a_cycles_render_uses_the_version_it_was_asked_for"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "cine_frame_pins_the_world_and_replays_only_the_same_shot"
         },
         {
           "file": "crates/kai-testkit/tests/it/shelf.rs",
@@ -383,6 +391,11 @@
           "layer": "e2e"
         },
         {
+          "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_world_cycles_focus_changes_the_edge_on_the_same_camera",
+          "layer": "e2e"
+        },
+        {
           "file": "crates/kai-geom/tests/it/world.rs",
           "test": "textures_and_coat_survive_a_glb_round_trip"
         },
@@ -490,6 +503,10 @@
           "guard": "AG-TEST-01"
         },
         {
+          "file": "crates/kai-core/src/world/lens.rs",
+          "test": "only_a_decodable_png_of_the_requested_dimensions_can_be_published"
+        },
+        {
           "file": "crates/kai-cli/tests/it/e2e.rs",
           "test": "e2e_generate_revise_restart_render_export",
           "layer": "e2e"
@@ -567,6 +584,11 @@
         {
           "file": "crates/kai-cli/tests/it/world.rs",
           "test": "e2e_world_agrees_with_cycles_under_the_same_light",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_world_cycles_focus_changes_the_edge_on_the_same_camera",
           "layer": "e2e"
         },
         {

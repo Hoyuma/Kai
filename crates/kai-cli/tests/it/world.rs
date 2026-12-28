@@ -938,3 +938,43 @@ fn e2e_a_picture_asked_from_the_phone_is_what_the_camera_sees() {
     let want = 1920.0 / ((c.yfov() * 0.5).tan() * 16.0 / 9.0) * (1.0f32 / 9.0).asin().tan();
     assert!((w - want).abs() < want * 0.04 && (h - want).abs() < want * 0.12, "幅 {w}・高さ {h}、計算では {want}");
 }
+
+// Integrity: INV-005, INV-008
+#[test]
+#[ignore = "e2e: 実物の Blender が要る"]
+fn e2e_world_cycles_focus_changes_the_edge_on_the_same_camera() {
+    let s = Set::new();
+    let panel = s.make(
+        "発光板",
+        json!({"shape": "box", "size": [1, 2, 0.02]}),
+        json!({"base_color": [0, 0, 0, 1], "emissive": [1, 1, 1], "roughness": 1}),
+    );
+    s.edit(json!([
+        {"op": "place", "asset_id": panel, "location": [0.5, 0, -0.01]},
+        {"op": "set_camera", "name": "正面", "location": [0, 0, 4], "focal_length_mm": 100, "sensor_height_mm": 24},
+        {"op": "set_environment", "environment": {"sun_intensity": 0, "sky_intensity": 0, "exposure_ev": 0}}
+    ]));
+    let store = s.kai.open_project("p").unwrap();
+    // 光軸 x = 96 が板の端。カメラの 4 m 先にある。ピントを 1 m に送ると境界が広がる。
+    let contrast = |focus| {
+        let p: WorldRenderParams = serde_json::from_value(json!({
+            "world_id": s.world, "width": 192, "height": 128, "samples": 32, "cpu": true,
+            "lens": {"f_stop": 1.0, "focus_distance_m": focus, "aperture_blades": 6}
+        }))
+        .unwrap();
+        let job = s.kai.render_world(&store, p, JobOptions::default()).unwrap();
+        let job = s.kai.wait_job(&store, &job.id, Duration::from_secs(120)).unwrap();
+        let r = job.result.unwrap_or_else(|| panic!("{:?}", job.error));
+        assert_eq!(r["device"], "CPU");
+        assert_eq!(r["generation"], 2);
+        assert_eq!(r["lens"]["focus_distance_m"], focus);
+        let bytes = std::fs::read(store.path(r["path"].as_str().unwrap()).unwrap()).unwrap();
+        let img = kai_core::geom::Image::decode(&bytes, 192 * 128 * 4).unwrap();
+        assert_eq!((img.width, img.height), (192, 128));
+        let mean = |x: usize| (32..96).map(|y| img.rgba[4 * (y * 192 + x)] as f32).sum::<f32>() / 64.0;
+        mean(99) - mean(92)
+    };
+    let sharp = contrast(4.0);
+    let soft = contrast(1.0);
+    assert!(sharp > 150.0 && soft.abs() < sharp * 0.6, "合焦 {sharp}, 手前に送った後 {soft}");
+}
