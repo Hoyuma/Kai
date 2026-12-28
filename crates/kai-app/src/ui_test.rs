@@ -5,9 +5,21 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use kai_core::Kai;
 use std::path::Path;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 type Ui = Harness<'static, App>;
+
+/// 試験の全部で使う 1 つの GPU。設定は本物の画面と同じ。
+/// 試験ごとに開くと、十数個を同時に開け閉めすることになり、ドライバーの中で止まることがある。
+static GPU: LazyLock<eframe::egui_wgpu::WgpuSetupExisting> = LazyLock::new(|| {
+    use eframe::egui_wgpu::{RendererOptions, WgpuSetup, WgpuSetupCreateNew, WgpuSetupExisting};
+    let mut setup = WgpuSetup::CreateNew(WgpuSetupCreateNew::without_display_handle());
+    crate::use_gpu(&mut setup);
+    let s = egui_kittest::wgpu::create_render_state(setup, RendererOptions::PREDICTABLE);
+    let instance = eframe::wgpu::Instance::new(eframe::wgpu::InstanceDescriptor::new_without_display_handle());
+    WgpuSetupExisting { instance, adapter: s.adapter, device: s.device, queue: s.queue }
+});
 
 fn open(ws: &Path) -> Ui {
     open_with(Kai::new(ws.into(), "ui"), ws)
@@ -15,8 +27,7 @@ fn open(ws: &Path) -> Ui {
 
 fn open_with(kai: Kai, ws: &Path) -> Ui {
     let path = ws.join("画面");
-    let mut setup = eframe::egui_wgpu::WgpuSetup::CreateNew(eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle());
-    crate::use_gpu(&mut setup);
+    let setup = eframe::egui_wgpu::WgpuSetup::Existing(GPU.clone());
     let mut h =
         Harness::builder().with_size([1400.0, 1000.0]).wgpu_setup(setup).build_eframe(move |cc| App::new(cc, kai, Some(path)).unwrap());
     settle(&mut h);

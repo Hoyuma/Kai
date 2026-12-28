@@ -167,7 +167,9 @@ impl App {
         let mut open = true;
         egui::Window::new("スマホ").open(&mut open).collapsible(false).resizable(false).default_width(460.0).show(ctx, |ui| {
             ui.set_width(460.0);
-            egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 140.0).max(120.0)).show(ui, |ui| self.phone_ui(ui));
+            // 窓は初めの大きさを覚えるので、上限だけでなく下限も渡して、画面に収まる所まで広げる
+            let height = (ctx.content_rect().height() - 140.0).max(120.0);
+            egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).show(ui, |ui| self.phone_ui(ui));
         });
         self.phone.show = open;
     }
