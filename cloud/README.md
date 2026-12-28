@@ -5,14 +5,15 @@
 | ファイル | 役割 |
 |---|---|
 | `worker.mjs` | 受け渡しの全部。Worker 1 つと、SQLite の Durable Object 1 種類 (`Relay`) |
-| `page.mjs` | 端末の登録・一覧・終了の画面 |
+| `page.mjs` | 端末の登録・棚の骨組み・終了の画面 |
+| `app.mjs`・`sw.mjs` | 棚の画面と、圏外用の部品 ([ADR 0017](../docs/adr/0017-phone-shelf.md)、契約 §13) |
 | `icon.mjs` | ホーム画面のアイコン。登録していない端末にも見せる |
 | `wrangler.toml` | 配置の設定。アカウントや実際の宛先は書かない |
 | `local.mjs` | 試験用。Cloudflare に触れず、`worker.mjs` を Node で動かす (`cargo test -p kai-testkit relay`) |
 
 ## 配置の手順
 
-配置するのは人の了承を得てから。**ログインと許可の画面は、本人が操作する。** 作られるのは、本人の Cloudflare アカウントの Worker `kai-review` と、その Durable Object だけ。R2・KV・有料プランは使わない。無料枠の値は ADR 0010 に、確かめた日と一緒に書いてある。
+配置するのは人の了承を得てから。**ログインと許可の画面は、本人が操作する。** 作られるのは、本人の Cloudflare アカウントの Worker `kai-review` と、その Durable Object だけ。KV・有料プランは使わない。棚の中身には、界専用の R2 のバケット `kai-shelf` を使う。**R2 の申込とバケットの作成は、費用 (ADR 0017) を伝えて、本人の了承を得てから。まだ作っていない。** バケットが無い間は、`wrangler.toml` の `r2_buckets` があると配置に失敗する。無料枠の値は ADR 0010 に、確かめた日と一緒に書いてある。
 
 1. `cloud` フォルダで `npx wrangler login`。ブラウザで本人がログインし、許可する。
 2. `npx wrangler deploy`。表示された `https://kai-review.….workers.dev` を控える。鍵を入れるまでは、何を開いても「PC の鍵がまだ設定されていません」と答える。

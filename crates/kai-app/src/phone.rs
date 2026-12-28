@@ -16,6 +16,8 @@ pub enum News {
     State(Result<Value, KaiError>),
     Code(Result<String, KaiError>),
     Shared(Result<Value, KaiError>),
+    /// 送ったものの名前と、送った後の一覧
+    Shelved(Result<(String, Value), KaiError>),
     Replies(Value),
 }
 
@@ -83,6 +85,31 @@ impl App {
         self.phone_task(ctx, move |k| News::Shared(k.share_review(&store, &job, kai_core::tools::week(), Some(&request))));
     }
 
+    /// 決定版の書き出しを棚へ送り、棚の一覧を読み直す。
+    pub fn shelve(&mut self, ctx: &egui::Context, job: String) {
+        let Some(store) = self.open.as_ref().map(|o| o.store.clone()) else { return };
+        self.phone.show = true;
+        let request = kai_core::store::new_id("req");
+        self.phone_task(ctx, move |k| {
+            News::Shelved(k.send_to_shelf(&store, &job, Some(&request)).and_then(|v| {
+                Ok((v["title"].as_str().unwrap_or("決定版").to_string(), k.relay_state()?))
+            }))
+        });
+    }
+
+    /// 棚にある版が、いま開いている作品の決定版と違うときの知らせ。
+    fn shelf_gap(&self, x: &Value) -> Option<String> {
+        let o = self.open.as_ref()?;
+        let project = &o.snap.project.id;
+        let asset = o.snap.state.assets.iter().find(|a| x["item"] == kai_core::relay::shelf_item(project, &a.id))?;
+        let last = o.finals.get(&asset.id)?.last.as_ref().ok()?;
+        match last.as_ref().and_then(|f| f.revision_id.as_ref()).and_then(|id| o.revision(id)) {
+            None => Some("いまは決定版ではありません".into()),
+            Some(r) if x["about"]["number"] != r.number => Some(format!("いまの決定版は r{}", r.number)),
+            Some(_) => None,
+        }
+    }
+
     pub fn phone_news(&mut self, n: News) {
         let p = &mut self.phone;
         // 裏で返事を待つ処理の知らせは、押したボタンの結果ではない
@@ -111,6 +138,11 @@ impl App {
                 self.say(format!("{} を送りました。スマホで開けます", v["title"].as_str().unwrap_or("レビュー")), GOOD);
                 None
             }
+            News::Shelved(Ok((title, v))) => {
+                p.state = v;
+                self.say(format!("{title} を棚へ送りました"), GOOD);
+                None
+            }
             News::Replies(v) => {
                 for r in v["received"].as_array().into_iter().flatten() {
                     let n = r["review"]["reply"]["comments"].as_array().map_or(0, Vec::len);
@@ -118,7 +150,9 @@ impl App {
                 }
                 None
             }
-            News::Settings(Err(e)) | News::State(Err(e)) | News::Code(Err(e)) | News::Shared(Err(e)) => Some(e.message),
+            News::Settings(Err(e)) | News::State(Err(e)) | News::Code(Err(e)) | News::Shared(Err(e)) | News::Shelved(Err(e)) => {
+                Some(e.message)
+            }
         };
         if let Some(e) = failed {
             self.phone.trouble = e;
@@ -208,6 +242,28 @@ impl App {
         if self.phone.state.is_null() {
             ui.label(RichText::new("預けているものは「一覧を読み直す」で見られます。").color(MUTED));
         } else {
+            ui.strong("スマホの棚");
+            let shelf = self.phone.state["shelf"].as_array().cloned();
+            if shelf.is_none() {
+                ui.label(RichText::new("預かり先が古く、棚に対応していません。").color(WARN));
+            } else if self.phone.state["shelf_ready"] == false {
+                ui.label(RichText::new("棚の置き場所 (R2) がまだ用意されていません。").color(WARN));
+            } else if shelf.as_ref().is_some_and(Vec::is_empty) {
+                ui.label(RichText::new("ありません").color(MUTED));
+            }
+            for x in shelf.iter().flatten() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("{} r{}", x["about"]["model"].as_str().unwrap_or(""), x["about"]["number"]));
+                    ui.label(RichText::new(x["about"]["project"].as_str().unwrap_or("")).color(MUTED).size(12.0));
+                    if let Some(t) = self.shelf_gap(x) {
+                        ui.label(RichText::new(t).color(WARN).size(12.0));
+                    }
+                    if self.confirm(ui, "棚から外す", x["shelf_id"].as_str().unwrap_or("")) {
+                        let id = x["shelf_id"].as_str().unwrap_or("").to_string();
+                        self.phone_task(&ctx, move |k| News::State(k.remove_from_shelf(&id).and_then(|()| k.relay_state())));
+                    }
+                });
+            }
             ui.strong("預けているレビュー");
             let live: Vec<&Value> = shares.iter().filter(|s| s["state"] == "ready").collect();
             if live.is_empty() {

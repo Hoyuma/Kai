@@ -381,6 +381,7 @@ impl App {
             }
             self.material_override(ui, &node, r);
             self.facts(ui, r);
+            self.final_ui(ui, r);
             self.reviews(ui, r);
         }
         ui.add_space(12.0);
@@ -590,6 +591,62 @@ impl App {
                     self.say(format!("複製 {} を開きました", v["work_copy"].as_str().unwrap_or("")), GOOD);
                 }
         });
+    }
+
+    /// 決定版と棚 (ADR 0017)。決めても送らない。送るのは「棚へ送る」を押したときだけ。
+    fn final_ui(&mut self, ui: &mut egui::Ui, r: &Revision) {
+        section(ui, "決定版");
+        let Some(o) = &self.open else { return };
+        let Some(d) = o.finals.get(&r.asset_id).cloned() else { return };
+        let mut mine = false;
+        match &d.last {
+            Err(e) => {
+                ui.add(egui::Label::new(RichText::new(&e.message).color(BAD)).wrap());
+            }
+            Ok(f) => match f.as_ref().and_then(|f| f.revision_id.as_ref()) {
+                Some(id) => {
+                    mine = *id == r.id;
+                    let name = o.revision(id).map_or("記録にない版".into(), |x| format!("r{}", x.number));
+                    ui.label(RichText::new(format!("決定版は {name}")).color(if mine { GOOD } else { WARN }));
+                }
+                None => {
+                    ui.label(RichText::new("まだ決めていません").color(MUTED));
+                }
+            },
+        }
+        let job = o
+            .jobs
+            .iter()
+            .filter(|j| can_share(j, &r.id) && j.params["revision_ids"][0] == r.id.as_str())
+            .max_by(|a, b| a.created_at.cmp(&b.created_at))
+            .map(|j| j.id.clone());
+        let (mut set, mut send) = (None, None);
+        ui.horizontal_wrapped(|ui| {
+            if mine {
+                if ui.button("決定版を外す").on_hover_text("棚へ送ったものは残ります。棚からは「スマホ」の窓で外せます").clicked() {
+                    set = Some(None);
+                }
+            } else if ui.button("この版を決定版にする").on_hover_text("1 モデルに 1 つ。決めるだけで、送信はしない").clicked()
+            {
+                set = Some(Some(r.id.clone()));
+            }
+            if mine && self.phone.on {
+                let b = ui.add_enabled(!self.phone.busy && job.is_some(), egui::Button::new("棚へ送る"));
+                let b = b.on_disabled_hover_text("先に、この版を「スマホ用に書き出す」で書き出してください");
+                if b.on_hover_text("人が外すまで、スマホの棚に置く").clicked() {
+                    send = job;
+                }
+            }
+        });
+        if let Some(rev) = set
+            && let Some(f) = self.act("決定版", |k, s, _| k.set_final(s, &r.asset_id, rev.as_deref(), d.seq))
+            && let Some(o) = &mut self.open
+        {
+            o.finals.insert(r.asset_id.clone(), crate::watch::Decision { seq: f.seq, last: Ok(Some(f)) });
+        }
+        if let Some(job) = send {
+            self.shelve(ui.ctx(), job);
+        }
     }
 
     fn reviews(&mut self, ui: &mut egui::Ui, r: &Revision) {

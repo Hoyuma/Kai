@@ -11,6 +11,11 @@ preview_urls = false
 name = "RELAY"
 class_name = "Relay"
 
+# 棚の中身。界専用で、奏・綴のバケットとは分ける。作るのは利用者の了承を得てから
+[[r2_buckets]]
+binding = "SHELF"
+bucket_name = "kai-shelf"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Relay"]

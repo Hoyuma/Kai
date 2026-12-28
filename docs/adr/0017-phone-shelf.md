@@ -145,7 +145,7 @@ INV-010 の 2 文目を、次に替える。
 | 3 | スマホの棚と圏外 | `cloud/page.mjs`・新しい `cloud/sw.mjs` | 402 × 874 のブラウザで操作が通る |
 | 4 | 送る判断と「棚へ戻る」 | `relay.rs`・`review-send.js` | 試験 4・5・9 |
 | 5 | PC の画面 | `kai-app` の `panels.rs`・`phone.rs` | 決める・外す・送る・棚との違いの表示の UI テスト |
-| 6 | MCP (`shelf_send`・`shelf_list`、`scene_inspect` に決定版) | `tools.rs`・`docs/MCP-TOOLS.md` | 変える口が無いことの試験 |
+| 6 | MCP (`shelf_send`。棚の一覧は `review_shares`、決定版は `scene_inspect` に足す) | `tools.rs`・`docs/MCP-TOOLS.md` | 変える口が無いことの試験 |
 | 7 | 通しの確認と記録 | `docs/STATUS.md`・`docs/design/` | 下の「できたと言える条件」 |
 
 受け渡しの口を決めた後は、2・3 (`cloud/`) と 1・4〜6 (`crates/`) は触るファイルが重ならない。別のセッションに分けるなら、ここで分ける。

@@ -17,26 +17,26 @@ use std::sync::{Arc, Mutex};
 
 const HOST: &str = "kai.test";
 const URL: &str = "https://kai.test";
-const HOUR: u64 = 3_600_000;
+pub const HOUR: u64 = 3_600_000;
 
-struct Answer {
-    status: u16,
+pub struct Answer {
+    pub status: u16,
     head: String,
-    body: Vec<u8>,
+    pub body: Vec<u8>,
 }
 impl Answer {
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         String::from_utf8_lossy(&self.body).into_owned()
     }
-    fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         serde_json::from_slice(&self.body).unwrap()
     }
-    fn header(&self, name: &str) -> Option<&str> {
+    pub fn header(&self, name: &str) -> Option<&str> {
         self.head.lines().find_map(|l| l.split_once(": ").filter(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v))
     }
 }
 
-fn http(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Answer {
+pub fn http(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Answer {
     let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
     let mut head = format!("{method} {path} HTTP/1.0\r\nHost: {HOST}\r\nContent-Length: {}\r\n", body.len());
     headers.iter().for_each(|(k, v)| head += &format!("{k}: {v}\r\n"));
@@ -52,12 +52,12 @@ fn http(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &[u
 
 /// 界から見た通信。宛先の名前を確かめてから、手元の Worker へつなぐ。
 #[derive(Default)]
-struct Wire {
-    config: Mutex<Option<Config>>,
-    port: Mutex<Option<u16>>,
+pub struct Wire {
+    pub config: Mutex<Option<Config>>,
+    pub port: Mutex<Option<u16>>,
     /// (方法とパス, 本文)
-    sent: Mutex<Vec<(String, Vec<u8>)>>,
-    fail_at: Mutex<Option<usize>>,
+    pub sent: Mutex<Vec<(String, Vec<u8>)>>,
+    pub fail_at: Mutex<Option<usize>>,
 }
 impl Link for Wire {
     fn send(&self, host: &str, r: &Request) -> Result<(u16, Vec<u8>)> {
@@ -78,15 +78,15 @@ impl Link for Wire {
     }
 }
 
-struct Rig {
-    b: Bench,
-    made: Created,
+pub struct Rig {
+    pub b: Bench,
+    pub made: Created,
     /// 人が使う画面と、AI が使う MCP
-    ui: Kai,
-    ai: Kai,
-    wire: Arc<Wire>,
-    node: Child,
-    port: u16,
+    pub ui: Kai,
+    pub ai: Kai,
+    pub wire: Arc<Wire>,
+    pub node: Child,
+    pub port: u16,
 }
 impl Drop for Rig {
     fn drop(&mut self) {
@@ -95,11 +95,28 @@ impl Drop for Rig {
     }
 }
 
-fn kai(b: &Bench, origin: &'static str, wire: &Arc<Wire>) -> Kai {
+pub fn kai(b: &Bench, origin: &'static str, wire: &Arc<Wire>) -> Kai {
     Kai::new(b.kai.workspace.clone(), origin).with_renderer(Arc::new(NoGpu)).with_link(wire.clone())
 }
 
-fn rig() -> Rig {
+/// 本物の Worker を手元で動かす。`db` を渡すと、その中身を引き継ぐ。
+pub fn start(hash: &str, db: Option<&Path>, r2: bool) -> (Child, u16) {
+    let mut c = Command::new("node");
+    c.arg("--no-warnings").arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cloud/local.mjs")).args([hash, "0"]);
+    if let Some(p) = db {
+        c.arg(p);
+    }
+    if !r2 {
+        c.env("KAI_NO_R2", "1");
+    }
+    let mut node =
+        c.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("Worker の試験には Node.js 22.13 以上が要ります");
+    let mut line = String::new();
+    BufReader::new(node.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    (node, line.trim().parse().unwrap())
+}
+
+pub fn rig() -> Rig {
     let b = bench();
     let r = Recipe { primitive: Primitive::Box { size: [2.0, 1.0, 1.0] }, material: Material::default() };
     let about = About { note: "最初の形".into(), prompt: Some("ひみつの依頼文".into()) };
@@ -107,18 +124,7 @@ fn rig() -> Rig {
     let wire = Arc::new(Wire::default());
     let (ui, ai) = (kai(&b, "ui", &wire), kai(&b, "mcp", &wire));
     let hash = ui.relay_setup(URL).unwrap()["key_hash"].as_str().unwrap().to_string();
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cloud/local.mjs");
-    let mut node = Command::new("node")
-        .arg("--no-warnings")
-        .arg(script)
-        .arg(hash)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("Worker の試験には Node.js 22.13 以上が要ります");
-    let mut line = String::new();
-    BufReader::new(node.stdout.take().unwrap()).read_line(&mut line).unwrap();
-    let port = line.trim().parse().unwrap();
+    let (node, port) = start(&hash, None, true);
     *wire.port.lock().unwrap() = Some(port);
     Rig { b, made, ui, ai, wire, node, port }
 }
@@ -131,7 +137,7 @@ impl Rig {
     fn share(&self, job: &str) -> Value {
         self.ui.share_review(&self.b.store, job, 7, None).unwrap()
     }
-    fn phone(&self, method: &str, path: &str, cookie: &str, body: &Value) -> Answer {
+    pub fn phone(&self, method: &str, path: &str, cookie: &str, body: &Value) -> Answer {
         let h = [("Origin", "http://kai.test"), ("Content-Type", "application/json"), ("Cookie", cookie)];
         http(self.port, method, path, &h, if method == "GET" { b"".to_vec() } else { body.to_string().into_bytes() }.as_slice())
     }
@@ -139,15 +145,15 @@ impl Rig {
         self.phone("POST", "/api/pair", "", &json!({"code": code, "name": "iPhone"}))
     }
     /// 端末を登録して Cookie を返す。
-    fn pair(&self) -> String {
+    pub fn pair(&self) -> String {
         let a = self.try_code(&self.ui.relay_code().unwrap());
         assert_eq!(a.status, 200, "{}", a.text());
         a.header("set-cookie").unwrap().split(';').next().unwrap().to_string()
     }
-    fn advance(&self, ms: u64) -> Value {
+    pub fn advance(&self, ms: u64) -> Value {
         http(self.port, "POST", &format!("/__test/advance?ms={ms}"), &[], b"").json()
     }
-    fn reply(&self) -> Value {
+    pub fn reply(&self) -> Value {
         let rev = self.b.store.revision(&self.made.revision_id).unwrap();
         let print = kai_core::review::fingerprint(&self.b.store.load_model(&rev).unwrap());
         json!({"format": "kai.review", "version": 1, "revision_id": rev.id, "fingerprint": print, "verdict": "revise",
