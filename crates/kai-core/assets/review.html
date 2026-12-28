@@ -95,12 +95,26 @@ for(const r of D.revisions){
 }
 let cur=0, mode="3d", marking=false, dirty=true, wire=false, spin=false, frame=0, zoom=1;
 const R=()=>D.revisions[cur], stage=$("stage");
+// 続いた三角形 128 枚ごとの外箱。光線が通らない箱の中身は調べない
+const CHUNK=128*3;
+function boxes(p){
+  const n=Math.ceil(p.index.length/CHUNK),b=new Float32Array(n*6);
+  for(let k=0;k<n;k++){const o=k*6;b.fill(Infinity,o,o+3);b.fill(-Infinity,o+3,o+6);
+    for(let i=k*CHUNK,e=Math.min(p.index.length,i+CHUNK);i<e;i++)for(let a=0;a<3;a++){const v=p.pos[p.index[i]*4+a];if(v<b[o+a])b[o+a]=v;if(v>b[o+3+a])b[o+3+a]=v}}
+  return b}
 function hit(x,y){const [o,d]=ray(x,y);let best=Infinity;
-  for(const p of R().parts){const P=p.pos,I=p.index;
-    for(let i=0;i<I.length;i+=3){const a=I[i]*4,b=I[i+1]*4,c=I[i+2]*4;
-      const e1=[P[b]-P[a],P[b+1]-P[a+1],P[b+2]-P[a+2]],e2=[P[c]-P[a],P[c+1]-P[a+1],P[c+2]-P[a+2]],q=cross(d,e2),det=dot(e1,q);
-      if(!det)continue; const s=[(o[0]-P[a])/det,(o[1]-P[a+1])/det,(o[2]-P[a+2])/det],u=dot(s,q);if(u<0||u>1)continue;
-      const w=cross(s,e1),v=dot(d,w);if(v<0||u+v>1)continue; const t=dot(e2,w);if(t>0&&t<best)best=t}}
+  const pad=R().radius*1e-5;
+  for(const p of R().parts){const P=p.pos,I=p.index,B=p.boxes||=boxes(p);
+    for(let k=0;k*6<B.length;k++){
+      let near=0,far=best;
+      for(let a=0;a<3;a++){const u=(B[k*6+a]-pad-o[a])/d[a],v=(B[k*6+3+a]+pad-o[a])/d[a];
+        if(d[a]===0){if(o[a]<B[k*6+a]-pad||o[a]>B[k*6+3+a]+pad)far=-1;continue}
+        near=Math.max(near,Math.min(u,v));far=Math.min(far,Math.max(u,v))}
+      if(near>far)continue;
+      for(let i=k*CHUNK,e=Math.min(I.length,i+CHUNK);i<e;i+=3){const a=I[i]*4,b=I[i+1]*4,c=I[i+2]*4;
+        const e1=[P[b]-P[a],P[b+1]-P[a+1],P[b+2]-P[a+2]],e2=[P[c]-P[a],P[c+1]-P[a+1],P[c+2]-P[a+2]],q=cross(d,e2),det=dot(e1,q);
+        if(!det)continue; const s=[(o[0]-P[a])/det,(o[1]-P[a+1])/det,(o[2]-P[a+2])/det],u=dot(s,q);if(u<0||u>1)continue;
+        const w=cross(s,e1),v=dot(d,w);if(v<0||u+v>1)continue; const t=dot(e2,w);if(t>0&&t<best)best=t}}}
   return best<Infinity?add(o,mul(d,best)):null}
 function fit(){const r=R();cam.target=[...r.center];cam.distance=r.radius*1.08/Math.sin(Math.atan(Math.tan(FOV/2)*Math.min(1,aspect())));zoom=1;dirty=true}
 
@@ -183,11 +197,18 @@ function update(){
   $("hint").className=marking?"on":"";
   $("send").textContent=r.notes.length?`返事を作る (${r.notes.length})`:"返事を作る";
   [...$("revs").children].forEach((b,i)=>b.setAttribute("aria-pressed",i===cur));dirty=true}
-function pins(){const box=$("pins");box.replaceChildren();const b=back();
-  R().notes.forEach((n,i)=>{if(!n.position)return;const p=project(n.position);if(!p)return;const e=el("span",i+1,"pin");e.style.left=p[0]+"px";e.style.top=p[1]+"px";
-    const o=hit(p[0],p[1]);if(o&&Math.hypot(...sub(o,n.position))>R().radius*.03)e.classList.add("far");box.append(e)})}
+// 印の位置は毎回動かす。モデルに隠れているかは重いので、1 回の描画につき 1 つだけ順に調べる
+let pinNotes=[],pinTurn=0,pinLeft=0;
+function pins(){
+  const box=$("pins"),want=R().notes.filter(n=>n.position);
+  if(want.length!==pinNotes.length||want.some((n,i)=>n!==pinNotes[i])){pinNotes=want;box.replaceChildren(...want.map(n=>el("span",R().notes.indexOf(n)+1,"pin")))}
+  [...box.children].forEach((e,i)=>{const p=project(pinNotes[i].position);e.hidden=!p;if(p){e.style.left=p[0]+"px";e.style.top=p[1]+"px"}});
+  pinLeft=pinNotes.length}
+function checkPin(){
+  pinLeft--;pinTurn=(pinTurn+1)%pinNotes.length;const n=pinNotes[pinTurn],e=$("pins").children[pinTurn],p=project(n.position);
+  if(p){const o=hit(p[0],p[1]);e.classList.toggle("far",!!o&&Math.hypot(...sub(o,n.position))>R().radius*.03)}}
 let last=0;function loop(t){const dt=Math.min(100,t-last);last=t;if(spin&&mode==="3d"&&!touches.size){cam.yaw+=dt*.0005;dirty=true}
-  if(dirty&&mode==="3d"&&G){dirty=false;G.draw();pins()}requestAnimationFrame(loop)}
+  if(dirty&&mode==="3d"&&G){dirty=false;G.draw();pins()}if(pinLeft>0&&mode==="3d")checkPin();requestAnimationFrame(loop)}
 
 const touches=new Map;let moved=0,tap=0,turnX=0,pinch=null;
 const two=()=>{const [a,b]=[...touches.values()];return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.hypot(a.x-b.x,a.y-b.y)||1}};
