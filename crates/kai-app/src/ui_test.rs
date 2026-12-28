@@ -959,9 +959,6 @@ fn e2e_ui_home_shows_covers_and_failures_say_what_to_do() {
         serde_json::json!({"project": "画面", "name": "台", "primitive": {"shape": "cylinder", "radius": 0.8, "height": 0.2}, "location": [0, -0.1, 0]}),
     );
     kai.create_project("空の作品").unwrap();
-    std::fs::create_dir(d.path().join("壊れた作品")).unwrap();
-    std::fs::write(d.path().join("壊れた作品").join("project.json"), "{").unwrap();
-
     let mut h = start(kai.clone(), None);
     for _ in 0..100 {
         settle(&mut h);
@@ -971,6 +968,11 @@ fn e2e_ui_home_shows_covers_and_failures_say_what_to_do() {
     }
     let shown = h.state().covers.values().filter(|c| c.is_some()).count();
     assert_eq!((h.state().covers.len(), shown), (3, 2), "空の作品には表紙が無い");
+    // 壊れた作品の行は、kai-core が返すのと同じ形で渡す (返し方は kai-testkit の library.rs で確かめる)
+    if let Some(Ok(l)) = &mut h.state_mut().works {
+        l.push(serde_json::json!({"project": "壊れた作品", "error": {"code": "corrupt", "message": "project.json を読めません"}}));
+    }
+    settle(&mut h);
     shoot(&mut h, "home.png");
     // 開けない作品は、押しても何も起きない
     click(&mut h, "壊れた作品");

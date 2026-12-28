@@ -86,6 +86,14 @@ fn settings_that_cannot_be_read_fall_back_and_say_so() {
     std::fs::write(d.path().join(".settings.json"), r#"{"format": "kai.settings", "scale": 99, "later": 1}"#).unwrap();
     assert_eq!(kai.settings().0.scale, 1.6);
 
+    // 開けない作品も、理由を付けて最後に並べる
+    std::fs::create_dir(d.path().join("壊れた作品")).unwrap();
+    std::fs::write(d.path().join("壊れた作品/project.json"), "{").unwrap();
+    kai.create_project("無事").unwrap();
+    let l = kai.list_works(&Settings::default()).unwrap();
+    assert_eq!((l[0]["project"].as_str(), l[1]["project"].as_str()), (Some("無事"), Some("壊れた作品")));
+    assert!(l[0]["error"].is_null() && l[1]["error"]["message"].is_string());
+
     // 置き場の外の作品だけを、新しい順に覚える
     let outside = Kai::new(d.path().join("外"), "ui").create_project("遠く").unwrap();
     let inside = kai.create_project("近く").unwrap();

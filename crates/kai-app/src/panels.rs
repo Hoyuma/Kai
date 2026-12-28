@@ -916,10 +916,10 @@ impl App {
                 {
                     engines = true;
                 }
-                if let Some(path) = j.result.as_ref().and_then(|r| r["path"].as_str()) {
-                    if ui.small_button("場所を開く").on_hover_text(path).clicked() {
-                        show = Some(path.to_string());
-                    }
+                if let Some(path) = j.result.as_ref().and_then(|r| r["path"].as_str())
+                    && ui.small_button("場所を開く").on_hover_text(path).clicked()
+                {
+                    show = Some(path.to_string());
                 }
             });
             if failed {
