@@ -86,10 +86,25 @@ struct Rings {
 impl Loft {
     /// 作る前に分かる三角形の数の上限。
     pub fn triangle_limit(&self) -> usize {
-        let around = self.sections.first().map_or(0, Vec::len) * if self.mirror.is_some() { 2 } else { 1 };
+        let flat = |s: &&Vec<[f32; 3]>| s.iter().all(|p| *p == s[0]);
+        let mut around = self.sections.first().map_or(0, Vec::len);
+        if let Some(axis) = self.mirror {
+            // 折り返す面の上の点は二重にならない
+            let on = self
+                .sections
+                .iter()
+                .find(|s| !flat(s))
+                .map_or(0, |s| [s.first(), s.last()].iter().flatten().filter(|p| p[axis as usize] == 0.0).count());
+            around = around.saturating_mul(2).saturating_sub(on);
+        }
         let [a, b] = self.steps.map(|v| v as usize);
-        let (rows, n) = (self.sections.len().saturating_mul(a), around.saturating_mul(b));
-        let one = rows.saturating_mul(n).saturating_mul(2).saturating_add(n * 2);
+        let spans = if self.closed { self.sections.len() } else { self.sections.len().saturating_sub(1) };
+        let n = around.saturating_mul(b);
+        // 帯は 1 周で 2n 枚、端のふたは n 枚まで。1 点に閉じる端は、ふたが無く、隣の帯も半分になる
+        let ends =
+            if self.closed { 0 } else { [self.sections.first(), self.sections.last()].iter().flatten().filter(|s| !flat(s)).count() };
+        let bands = spans.saturating_mul(a).saturating_mul(2);
+        let one = (if self.closed { bands } else { bands.saturating_add(ends).saturating_sub(2 - ends) }).saturating_mul(n);
         one.saturating_mul(self.repeat.as_ref().map_or(1, |r| r.count as usize))
     }
 
@@ -182,7 +197,8 @@ impl Loft {
 
     /// 面を作り、閉じていて、折り返しも自己交差も無いことを確かめる。
     pub fn build(&self) -> Result<Mesh, GeomError> {
-        if self.triangle_limit() > MAX_TRIANGLES + MAX_TRIANGLES / 8 {
+        // ふたの張り方で数枚だけ減ることがあるので、その分は通して、できた数で確かめる
+        if self.triangle_limit() > MAX_TRIANGLES + 4 * 64 {
             return Err(too_many());
         }
         let r = self.rings()?;
@@ -246,7 +262,6 @@ impl Loft {
                 }
             }
         }
-        // 始める前の見積もりには余裕があるので、できた数で確かめる
         if tri.len() * self.repeat.as_ref().map_or(1, |r| r.count as usize) > MAX_TRIANGLES {
             return Err(too_many());
         }

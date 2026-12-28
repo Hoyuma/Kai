@@ -123,6 +123,31 @@ fn a_curved_band_and_a_flat_top_are_capped_without_slivers() {
     assert_eq!(seen(&l).degenerate_triangles, 0);
 }
 
+/// 始める前に数えた三角形が、できた数と合う。多く数えると、作れる形まで断ってしまう。
+#[test]
+fn triangles_are_counted_exactly_before_building() {
+    let half = |x: f32, on: f32| vec![[x, 1.0, on], [x, 0.5, 1.0], [x, -0.5, 1.0], [x, -1.0, on]];
+    let mut open = bare(vec![ring(1.0, 0.2, 128, 1.0), ring(2.0, 0.2, 128, 1.0)]);
+    open.steps = [16, 16];
+    open.repeat = Some(Repeat { axis: Axis::X, count: 2 });
+    let mut torus = bare(
+        (0..5)
+            .map(|i| i as f32 / 5.0 * TAU)
+            .map(|a| ring(0.0, 0.2, 8, 1.0).iter().map(|p| [(1.0 + p[0]) * a.cos(), p[1], (1.0 + p[0]) * a.sin()]).collect())
+            .collect(),
+    );
+    torus.closed = true;
+    let mirrored = |on: f32| Loft { mirror: Some(Axis::Z), ..bare(vec![half(0.0, on), half(1.0, on)]) };
+    let mut tip = bare(vec![vec![[0.0; 3]; 8], ring(1.0, 0.5, 8, 1.0)]);
+    tip.steps = [1, 1];
+    let mut both = bare(vec![vec![[0.0; 3]; 8], ring(1.0, 0.5, 8, 1.0), vec![[0.0, 0.0, 2.0]; 8]]);
+    both.steps = [3, 2];
+    for (i, l) in [open, torus, mirrored(0.0), mirrored(0.2), tip, both].iter().enumerate() {
+        let made = l.build().unwrap().indices.len() / 3;
+        assert_eq!(l.triangle_limit(), made, "{i}");
+    }
+}
+
 // Integrity: INV-008
 #[test]
 fn shapes_that_cannot_be_solid_are_refused_with_a_reason() {
@@ -169,7 +194,7 @@ fn shapes_that_cannot_be_solid_are_refused_with_a_reason() {
             assert!(e.code == "invalid_argument" && e.message.contains("2 個以上"), "{section} {mirror}: {e}");
         }
     }
-    // 見積もりの余裕に収まっても、できた三角形が上限を超えたら断る
+    // 上限を 1 割だけ超える形も断る
     let mut l = bare((0..110).map(|i| ring(i as f32, 1.0, 100, 1.0)).collect());
     l.steps = [10, 1];
     assert!(l.triangle_limit() > kai_geom::loft::MAX_TRIANGLES);
