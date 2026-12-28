@@ -1,0 +1,46 @@
+{
+  "seq": 1,
+  "parent": {
+    "seq": 0,
+    "sha256": "49ca18f9c865e185ff29aa061d0aeaa76b7718557b79de6e2d086fed397ec1c7"
+  },
+  "created_at": "2026-12-28T03:35:59Z",
+  "origin": "cli",
+  "label": "車の代わりを追加",
+  "assets": [
+    {
+      "id": "ast_8225c03967264a4e91cd7a9cc5c7063e",
+      "name": "車の代わり",
+      "current": "rev_146398fdeb4149a399a3c45a4720dccf"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "nod_349b57a915eb43b8b6bcf18fcf1f4436",
+      "name": "車の代わり",
+      "parent": null,
+      "asset": "ast_8225c03967264a4e91cd7a9cc5c7063e",
+      "transform": {
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "material": null,
+      "visible": true,
+      "keyframes": []
+    }
+  ]
+}

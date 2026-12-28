@@ -40,7 +40,7 @@ pub fn start(kai: Kai, store: Store, ctx: eframe::egui::Context) -> Watch {
     let (e, s) = (extra.clone(), stop.clone());
     std::thread::spawn(move || {
         let mut state =
-            Loop { kai, store, tx, generation: None, wanted: vec![], loaded: HashSet::new(), jobs: vec![], reviews: vec![], trouble: None };
+            Loop { kai, store, tx, seen: None, wanted: vec![], loaded: HashSet::new(), jobs: vec![], reviews: vec![], trouble: None };
         while !s.load(Ordering::Relaxed) {
             match state.step(&e, &s) {
                 Ok(true) => ctx.request_repaint(),
@@ -57,7 +57,7 @@ struct Loop {
     kai: Kai,
     store: Store,
     tx: Sender<News>,
-    generation: Option<u64>,
+    seen: Option<(u64, Vec<(String, u64)>)>,
     wanted: Vec<String>,
     loaded: HashSet<String>,
     jobs: Vec<Job>,
@@ -72,11 +72,11 @@ impl Loop {
 
     fn step(&mut self, extra: &Mutex<Vec<String>>, stop: &AtomicBool) -> Result<bool, ()> {
         let mut changed = false;
-        match self.store.generation() {
-            Ok(g) if self.generation == Some(g) => {}
-            Ok(_) => match self.store.load() {
+        match self.store.stamp() {
+            Ok(g) if self.seen.as_ref() == Some(&g) => {}
+            Ok(now) => match self.store.load() {
                 Ok(snap) => {
-                    self.generation = Some(snap.project.generation);
+                    self.seen = Some(now);
                     self.wanted = snap.state.assets.iter().map(|a| a.current.clone()).collect();
                     let revs = snap.state.assets.iter().map(|a| (a.id.clone(), self.store.revisions(&a.id).unwrap_or_default())).collect();
                     self.send(News::Revisions(revs))?;

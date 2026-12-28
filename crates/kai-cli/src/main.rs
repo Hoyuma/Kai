@@ -19,6 +19,8 @@ const HELP: &str = "界 - kai - コマンドライン
   mcp-config claude|codex      接続設定を表示する。ファイルは書き換えない
   doctor                       GPU・Blender・保存先を確認する
   bench                        界のレンダラーの速さを、この PC で測る
+  bench-world <プロジェクト> <世界の ID>
+                               保存してある世界を描く速さを測る
   tools [--markdown]           ツールの一覧
   call <ツール> '<JSON>'       MCP と同じツールを 1 回呼ぶ (JSON の代わりに @ファイル も可)
   import <プロジェクト> <ファイル> [名前]
@@ -47,6 +49,7 @@ fn main() {
         ["mcp-config", client] => setup::config(client, &workspace),
         ["doctor"] => setup::doctor(&kai("cli")),
         ["bench"] => setup::bench(),
+        ["bench-world", project, world] => setup::bench_world(&kai("cli"), project, world),
         ["tools"] => Ok(tools::all().iter().map(|t| format!("{:24} {}", t.name, t.description)).collect::<Vec<_>>().join("\n")),
         ["tools", "--markdown"] => Ok(tools::markdown()),
         ["call", name] => call(&kai("cli"), name, "{}"),

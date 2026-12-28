@@ -27,6 +27,15 @@ fn main() {
         fs::write("report.json", json!({"ok": true, "device": "fake"}).to_string()).unwrap();
         return;
     }
+    if req["mode"] == "world" {
+        assert!(req["sun"]["irradiance"][0].as_f64().unwrap() > 0.0 && req["camera"]["yfov"].as_f64().unwrap() > 0.0);
+        glb::read(&fs::read("base.glb").unwrap()).unwrap();
+        // 渡された空を、そのまま結果の画像として返す
+        fs::write("render.png", b"\x89PNG fake").unwrap();
+        fs::copy("sky.hdr", "linear.hdr").unwrap();
+        fs::write("report.json", json!({"ok": true, "device": "fake"}).to_string()).unwrap();
+        return;
+    }
     let part = &req["parts"][0];
     match part["name"].as_str().unwrap_or("") {
         "crash" => {
@@ -75,6 +84,7 @@ fn main() {
             object: None,
             mesh: given.unwrap_or_else(|| Primitive::Box { size }.build().unwrap()),
             material: serde_json::from_value(part["material"].clone()).unwrap_or(Material::default()),
+            textures: Default::default(),
         }],
         warnings: vec![],
     };
@@ -118,6 +128,7 @@ fn solid() {
             object: None,
             mesh: Primitive::Box { size }.build().unwrap(),
             material: Material::default(),
+            textures: Default::default(),
         }],
         warnings: vec![],
     };

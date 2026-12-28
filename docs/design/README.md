@@ -2,10 +2,11 @@
 
 - モック (構成の正本): [mock.html](mock.html)
 - 実装の画面: [試作車](screens/main.png)・[2 つの版の比較](screens/compare.png)・[部品を作る窓](screens/part-dialog.png)・[スマホの窓](screens/phone-window.png)・スマホの [3D](screens/phone-3d.jpg) と [レンダリング](screens/phone-turn.jpg) (402 × 780 で撮影)
+- 世界と撮影: [世界](screens/world.png)・[空と太陽](screens/world-sky.png)・[撮影](screens/cinema.png)、モックは [mock-world.html](mock-world.html)
 - 画面は E2E テストが試作車 (`fixtures/screens/car.json`) を作って撮る。画面を変えたら撮り直す:
 
 ```powershell
-$env:KAI_UI_SHOTS="$PWD\docs\design\screens"; cargo test -p kai-app -- --ignored compares phone
+$env:KAI_UI_SHOTS="$PWD\docs\design\screens"; cargo test -p kai-app -- --ignored compares phone golden_world
 ```
 
 ## 方針
@@ -15,6 +16,16 @@ $env:KAI_UI_SHOTS="$PWD\docs\design\screens"; cargo test -p kai-app -- --ignored
 - 生成したエンジンと表示しているエンジンを、ビューの左下にいつも出す。
 - 選択中のモデルは枠で示し、材質の色を変えない。材質の判断を誤らせないため。
 - 文字は OS の日本語フォント (Yu Gothic UI) を読み込む。アプリには同梱しない。
+
+## 世界と撮影
+
+- 上部で「造形」「世界」「撮影」を切り替える。左・右・下の役割は造形と同じ。
+- 右には、選んだものの設定だけを出す。全部を並べた設定画面は作らない。
+- スライダーを動かしている間は保存せず、離したときに 1 回の編集として保存する。「元に戻す」も世界ごとに 1 回分ずつ戻る。
+- 空と散布は動かしながら見え方が変わる。地形と道路は作り直しに 1〜2 秒かかるので、離してから変わる。
+- 動きの付いた物とカメラは、0 秒では元の姿勢、それより後ではその時刻のキーを直す。画面に見えている姿勢が、いつも直す対象になる。
+- カメラから見ている間に視点を動かすと、カメラは動かさず、そこから観察用の視点に移る。
+- 照明に使っていない HDRI、影を落とさないライト、未実装の撮影機能は、その場に書く。
 
 ## スマホ (iPhone 18 Pro、縦持ち)
 
