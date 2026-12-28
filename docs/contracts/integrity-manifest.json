@@ -918,6 +918,11 @@
           "file": "crates/kai-cli/tests/it/world.rs",
           "test": "e2e_the_window_shows_the_same_reflection_on_both_sides_of_an_edge",
           "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_world_reflections_show_what_could_not_be_drawn_at_first",
+          "layer": "e2e"
         }
       ]
     }

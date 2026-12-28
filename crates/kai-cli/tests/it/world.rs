@@ -525,6 +525,28 @@ fn e2e_world_reflections_catch_up_one_at_a_time_and_only_when_something_moved() 
     assert_eq!(high, [[3, 1, 2], [3, 1, 1], [3, 1, 0], [3, 0, 0]], "画質を変えたら、影の細かさに合わせて撮り直す");
 }
 
+// Integrity: INV-019
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_world_reflections_show_what_could_not_be_drawn_at_first() {
+    let s = Set::new();
+    let ball = s.make("球", json!({"shape": "sphere", "radius": 0.5, "segments": 16}), json!({"roughness": 0.1}));
+    let heavy = s.make("重い石", json!({"shape": "sphere", "radius": 0.5, "segments": 256}), json!({"roughness": 0.9}));
+    s.edit(json!([{"op": "place", "asset_id": ball}, {"op": "place", "asset_id": heavy, "location": [2, 0, 0]},
+        {"op": "set_camera", "name": "c", "location": [0, 0, 6], "look_at": [0, 0, 0], "focal_length_mm": 35}]));
+    let store = s.kai.open_project("p").unwrap();
+    let (_, w, _) = s.kai.world(&store, &s.world).unwrap();
+    let frame = s.kai.frame(&store, &w, None).unwrap();
+    let scene = kai_render::WorldScene { frame: &frame, view: w.camera(None).unwrap().view(None, 0.0), quality: Quality::Standard };
+    let mut r = s.gpu.renderer().unwrap();
+    r.resize([320, 180]);
+    r.budget = 100_000;
+    assert_eq!((r.render_world(&scene).len(), r.stats.reflections_made), (1, 1), "重い石は載らず、球の写しだけができる");
+    assert_eq!((r.render_world(&scene).len(), r.stats.reflections_made), (1, 0));
+    r.budget = kai_render::GEOMETRY_BUDGET;
+    assert_eq!((r.render_world(&scene).len(), r.stats.reflections_made), (0, 1), "石が載ったら、写しにも入れる");
+}
+
 // Integrity: INV-005, INV-019
 #[test]
 #[ignore = "e2e: 実物の Blender と GPU が要る"]
