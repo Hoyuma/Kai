@@ -1,4 +1,5 @@
 use crate::app::{ACCENT, App, Compare, MUTED, WARN};
+use crate::world::Stage;
 use eframe::egui::{self, Color32, Key, PointerButton, Sense, vec2};
 use eframe::{egui_wgpu, wgpu};
 use glam::{Mat4, Vec3};
@@ -15,7 +16,7 @@ pub enum Mode {
 }
 
 pub struct Viewport {
-    renderer: Renderer,
+    pub renderer: Renderer,
     texture: Option<egui::TextureId>,
     pub gpu: String,
     pub camera: Camera,
@@ -101,13 +102,24 @@ impl App {
         });
     }
 
-    fn draw_scene(&mut self, ui: &egui::Ui, frame: &eframe::Frame, r: &egui::Response) {
+    fn draw_scene(&mut self, ui: &egui::Ui, frame: &mut eframe::Frame, r: &egui::Response) {
         let rect = r.rect;
         self.view.rect = rect;
         let ppp = ui.ctx().pixels_per_point();
         let size = [(rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32];
         let aspect = size[0] as f32 / size[1] as f32;
         self.navigate(ui, r);
+        if self.stage != Stage::Modeling {
+            if !self.make_target(frame, size) {
+                return;
+            }
+            self.draw_world(ui, r, size);
+            if let (Some(t), true) = (self.view.texture, self.studio.loaded.is_some()) {
+                ui.painter().image(t, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+            }
+            self.world_marks(ui, rect);
+            return;
+        }
 
         // 描くものを集める
         let mut drawn: Vec<Drawn> = Vec::new();
@@ -155,14 +167,8 @@ impl App {
         }
         self.pick_and_move(ui, r, &drawn, aspect);
 
-        let Some(rs) = frame.wgpu_render_state() else { return };
-        if self.view.renderer.resize(size) || self.view.texture.is_none() {
-            let view = self.view.renderer.output().expect("resized");
-            let mut er = rs.renderer.write();
-            match self.view.texture {
-                Some(id) => er.update_egui_texture_from_wgpu_texture(&rs.device, &view, wgpu::FilterMode::Linear, id),
-                None => self.view.texture = Some(er.register_native_texture(&rs.device, &view, wgpu::FilterMode::Linear)),
-            }
+        if !self.make_target(frame, size) {
+            return;
         }
         let mut items = Vec::new();
         if let Some(o) = &self.open {
@@ -197,6 +203,20 @@ impl App {
                 }
             }
         }
+    }
+
+    /// 描く先の大きさを合わせる。GPU が無ければ false。
+    fn make_target(&mut self, frame: &eframe::Frame, size: [u32; 2]) -> bool {
+        let Some(rs) = frame.wgpu_render_state() else { return false };
+        if self.view.renderer.resize(size) || self.view.texture.is_none() {
+            let view = self.view.renderer.output().expect("resized");
+            let mut er = rs.renderer.write();
+            match self.view.texture {
+                Some(id) => er.update_egui_texture_from_wgpu_texture(&rs.device, &view, wgpu::FilterMode::Linear, id),
+                None => self.view.texture = Some(er.register_native_texture(&rs.device, &view, wgpu::FilterMode::Linear)),
+            }
+        }
+        true
     }
 
     fn navigate(&mut self, ui: &egui::Ui, r: &egui::Response) {
@@ -313,6 +333,22 @@ impl App {
                 ui.selectable_value(&mut v.mode, Mode::Select, "選択").on_hover_text("クリックで選択、ドラッグで回転");
                 ui.selectable_value(&mut v.mode, Mode::Move, "移動").on_hover_text("モデルをドラッグして水平に動かす。Shift で上下 (G)");
                 ui.separator();
+                if self.stage != Stage::Modeling {
+                    use kai_core::world::Quality;
+                    for (q, name) in [(Quality::Draft, "下書き"), (Quality::Standard, "標準"), (Quality::High, "高品質")] {
+                        ui.selectable_value(&mut self.studio.quality, q, name)
+                            .on_hover_text("影の細かさと、物の隙間の暗がり (AO) だけが変わる");
+                    }
+                    ui.separator();
+                    if ui.button("寄せる").on_hover_text("選んだもの、無ければ置いたもの全体を画面に収める (F)").clicked()
+                    {
+                        v.fit = true;
+                    }
+                    if self.studio.busy {
+                        ui.spinner();
+                    }
+                    return;
+                }
                 ui.selectable_value(&mut v.wireframe, false, "ソリッド");
                 ui.selectable_value(&mut v.wireframe, true, "ワイヤー").on_hover_text("W");
                 ui.separator();
@@ -334,7 +370,19 @@ impl App {
 
     fn overlay(&self, ui: &egui::Ui, rect: egui::Rect) {
         let mut lines = vec![(format!("表示: 界エンジン — {}", self.view.gpu), MUTED)];
-        if let Some(o) = &self.open {
+        if self.stage != Stage::Modeling {
+            let s = self.view.stats();
+            lines.push((format!("置いた数 {} / 視野の中 {}", s.instances, s.visible), MUTED));
+            if self
+                .studio
+                .loaded
+                .as_ref()
+                .is_some_and(|l| l.state.environment.hdri.as_ref().is_some_and(|h| h.mode == kai_core::world::HdriMode::Backdrop))
+            {
+                lines.push(("HDRI は背景だけで、照明には使っていません".into(), WARN));
+            }
+            lines.extend(self.studio.problems.iter().map(|p| (p.clone(), WARN)));
+        } else if let Some(o) = &self.open {
             if let Some(r) = o.node().and_then(|n| o.current(n)) {
                 lines.push((format!("生成: {} {}", crate::panels::engine_name(&r.provenance.engine), r.provenance.engine_version), ACCENT));
             }
@@ -347,7 +395,13 @@ impl App {
         let font = egui::FontId::proportional(12.0);
         for (i, (t, c)) in lines.iter().rev().enumerate() {
             let at = rect.left_bottom() + vec2(14.0, -12.0 - 18.0 * i as f32);
-            ui.painter().text(at, egui::Align2::LEFT_BOTTOM, t, font.clone(), *c);
+            let text = ui.painter().layout_no_wrap(t.clone(), font.clone(), *c);
+            let place = egui::Rect::from_min_size(at - vec2(0.0, text.size().y), text.size());
+            // 雪や空の上でも読めるように、下地を敷く
+            if self.stage != Stage::Modeling {
+                ui.painter().rect_filled(place.expand2(vec2(5.0, 1.0)), 2.0, Color32::from_black_alpha(130));
+            }
+            ui.painter().galley(place.min, text, *c);
         }
     }
 }

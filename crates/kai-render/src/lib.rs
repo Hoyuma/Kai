@@ -2,10 +2,12 @@
 
 mod camera;
 mod headless;
+mod world;
 
 pub use camera::Camera;
 pub use headless::Headless;
 pub use wgpu;
+pub use world::WorldScene;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
@@ -47,6 +49,8 @@ struct Vertex {
     p: [f32; 3],
     n: [f32; 3],
 }
+/// 2 組の UV。世界だけが使うので別の列に置き、造形の頂点を太らせない
+type Uv = [[f32; 2]; 2];
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -57,14 +61,18 @@ struct LineVertex {
 
 struct GpuPart {
     vertices: wgpu::Buffer,
+    uvs: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
     edges: Option<(wgpu::Buffer, u32)>,
     material: Material,
+    /// 世界を描くときに初めて送る
+    textures: Option<world::PartTextures>,
 }
 
 struct GpuModel {
     parts: Vec<GpuPart>,
+    bounds: Option<Bounds>,
     bytes: u64,
     used: u64,
 }
@@ -107,7 +115,13 @@ pub struct Scene<'a> {
 pub struct Stats {
     pub triangles: u64,
     pub draws: u32,
+    /// 形状とテクスチャ
     pub geometry_bytes: u64,
+    /// 世界の描画だけ: 視野に入った数 / 全体の数
+    pub visible: u32,
+    pub instances: u32,
+    /// 影などを含む、全部のパスで描いた三角形
+    pub submitted: u64,
 }
 
 pub struct Renderer {
@@ -131,6 +145,7 @@ pub struct Renderer {
     targets: Option<Targets>,
     models: HashMap<String, GpuModel>,
     frame: u64,
+    world: Option<world::World>,
     /// 形状に使ってよい GPU メモリ (バイト)
     pub budget: u64,
     pub stats: Stats,
@@ -295,6 +310,7 @@ impl Renderer {
             targets: None,
             models: HashMap::new(),
             frame: 0,
+            world: None,
             budget: GEOMETRY_BUDGET,
             stats: Stats::default(),
         }
@@ -317,7 +333,11 @@ impl Renderer {
         if self.models.contains_key(key) {
             return Ok(());
         }
-        let need: u64 = model.parts.iter().map(|p| (p.mesh.positions.len() * size_of::<Vertex>() + p.mesh.indices.len() * 4) as u64).sum();
+        let need: u64 = model
+            .parts
+            .iter()
+            .map(|p| (p.mesh.positions.len() * (size_of::<Vertex>() + size_of::<Uv>()) + p.mesh.indices.len() * 4) as u64)
+            .sum();
         self.reserve(need)?;
         let limit = self.device.limits().max_buffer_size;
         let mut parts = Vec::with_capacity(model.parts.len());
@@ -330,15 +350,22 @@ impl Renderer {
                 return Err(format!("部品「{}」が大きすぎて GPU に載りません", p.name));
             }
             let v: Vec<Vertex> = m.positions.iter().zip(&m.normals).map(|(p, n)| Vertex { p: *p, n: *n }).collect();
+            let at = |set: &Vec<[f32; 2]>, i: usize| set.get(i).copied().unwrap_or_default();
+            let uvs: Vec<Uv> = (0..m.positions.len()).map(|i| [at(&m.uvs, i), at(&m.uvs1, i)]).collect();
             parts.push(GpuPart {
                 vertices: self.buffer(bytemuck::cast_slice(&v), wgpu::BufferUsages::VERTEX),
+                uvs: self.buffer(bytemuck::cast_slice(&uvs), wgpu::BufferUsages::VERTEX),
                 indices: self.buffer(bytemuck::cast_slice(&m.indices), wgpu::BufferUsages::INDEX),
                 count: m.indices.len() as u32,
                 edges: None,
                 material: p.material.clone(),
+                textures: None,
             });
         }
-        self.models.insert(key.to_owned(), GpuModel { parts, bytes: need, used: self.frame });
+        self.models.insert(
+            key.to_owned(),
+            GpuModel { parts, bounds: kai_core::geom::measure::model_bounds(model, Mat4::IDENTITY), bytes: need, used: self.frame },
+        );
         Ok(())
     }
 

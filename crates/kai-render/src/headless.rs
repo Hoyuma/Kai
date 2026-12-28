@@ -1,11 +1,15 @@
-use crate::{Camera, Item, Renderer, Scene};
+use crate::{Camera, Item, Renderer, Scene, WorldScene};
 use kai_core::geom::{Bounds, measure::model_bounds};
+use kai_core::world::{WorldImage, WorldRequest};
 use kai_core::{KaiError, PreviewRenderer, PreviewRequest, Result};
 use std::sync::Mutex;
 
 /// 画面を持たない描画。MCP と CLI のプレビューに使う。GPU は初めて描くときに開く。
 #[derive(Default)]
 pub struct Headless(Mutex<Option<(wgpu::Device, wgpu::Queue, String)>>);
+
+/// 描いた 1 枚: 画面の色 (RGBA8)、頼まれたときだけ線形の値、描いた量、描けなかったもの
+pub type Drawn = (Vec<u8>, Option<Vec<[f32; 3]>>, crate::Stats, Vec<String>);
 
 fn gpu_error(e: impl std::fmt::Display) -> KaiError {
     KaiError::new("gpu", format!("GPU を使えません: {e}"))
@@ -19,9 +23,13 @@ impl Headless {
             ..Default::default()
         }))
         .map_err(gpu_error)?;
-        let (d, q) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: adapter.limits(), ..Default::default() }))
-                .map_err(gpu_error)?;
+        let (d, q) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_limits: adapter.limits(),
+            // 描画の時間を GPU の側で測る。無くても動く
+            required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+            ..Default::default()
+        }))
+        .map_err(gpu_error)?;
         let i = adapter.get_info();
         Ok((d, q, format!("{} ({:?})", i.name, i.backend)))
     }
@@ -142,34 +150,94 @@ impl Headless {
         if let Some(p) = problems.into_iter().next() {
             return Err(KaiError::new("limit_exceeded", p));
         }
-        let row = (req.width * 4).next_multiple_of(256);
-        let buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: u64::from(row * req.height),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut enc = device.create_command_encoder(&Default::default());
-        enc.copy_texture_to_buffer(
-            r.output_texture().as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buf,
-                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
-            },
-            wgpu::Extent3d { width: req.width, height: req.height, depth_or_array_layers: 1 },
-        );
-        queue.submit([enc.finish()]);
-        let (tx, rx) = std::sync::mpsc::channel();
-        buf.map_async(wgpu::MapMode::Read, .., move |r| {
-            let _ = tx.send(r);
-        });
-        device
-            .poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(20)) })
-            .map_err(gpu_error)?;
-        rx.recv().map_err(gpu_error)?.map_err(gpu_error)?;
-        let data = buf.get_mapped_range(..).map_err(gpu_error)?;
-        Ok(data.chunks(row as usize).flat_map(|r| r[..req.width as usize * 4].iter().copied()).collect())
+        read(device, queue, r.output_texture(), [req.width, req.height], 4)
     }
+
+    /// 世界を 1 枚描く。
+    pub fn world(&self, req: &WorldRequest) -> Result<Drawn> {
+        self.adapter()?;
+        let g = self.0.lock().unwrap();
+        let (device, queue, _) = g.as_ref().expect("set");
+        let mut r = Renderer::new(device.clone(), queue.clone());
+        r.resize([req.width, req.height]);
+        let scene = WorldScene { frame: req.frame, view: req.view, quality: req.quality };
+        let size = [req.width, req.height];
+        let (problems, linear) = if req.linear {
+            let (p, t) = r.render_world_linear(&scene);
+            let raw = read(device, queue, &t, size, 16)?;
+            let px = raw
+                .as_chunks::<16>()
+                .0
+                .iter()
+                .map(|p| std::array::from_fn(|k| f32::from_le_bytes(p[k * 4..k * 4 + 4].try_into().expect("4"))))
+                .collect();
+            (p, Some(px))
+        } else {
+            (r.render_world(&scene), None)
+        };
+        Ok((read(device, queue, r.output_texture(), size, 4)?, linear, r.stats, problems))
+    }
+
+    /// 世界を続けて描き、[CPU で命令を作る, GPU, 全体] の時間 (ms) を 1 枚ごとに返す。視点は少しずつ回す。
+    pub fn benchmark_world(&self, req: &WorldRequest, frames: usize) -> Result<(crate::Stats, Vec<[f64; 3]>, Vec<String>)> {
+        self.adapter()?;
+        let g = self.0.lock().unwrap();
+        let (device, queue, _) = g.as_ref().expect("set");
+        let mut r = Renderer::new(device.clone(), queue.clone());
+        r.resize([req.width, req.height]);
+        let mut out = Vec::new();
+        let mut problems = Vec::new();
+        for i in 0..frames + 5 {
+            let mut view = req.view;
+            view.pose *= glam::Mat4::from_rotation_y((i as f32 * 0.7).to_radians());
+            let t = std::time::Instant::now();
+            problems = r.render_world(&WorldScene { frame: req.frame, view, quality: req.quality });
+            let cpu = t.elapsed().as_secs_f64() * 1000.0;
+            read(device, queue, r.output_texture(), [1, 1], 4)?;
+            let all = t.elapsed().as_secs_f64() * 1000.0;
+            // 最初の数枚は転送と準備を含むので数えない
+            if i >= 5 {
+                out.push([cpu, r.world_gpu_ms().unwrap_or(f64::NAN), all]);
+            }
+        }
+        Ok((r.stats, out, problems))
+    }
+}
+
+/// テクスチャの左上から `size` の画素を読み戻す。GPU が描き終えるまで待つ。
+fn read(device: &wgpu::Device, queue: &wgpu::Queue, t: &wgpu::Texture, size: [u32; 2], texel: u32) -> Result<Vec<u8>> {
+    let row = (size[0] * texel).next_multiple_of(256);
+    let buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: u64::from(row) * u64::from(size[1]),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        t.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buf,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
+        },
+        wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+    );
+    queue.submit([enc.finish()]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    buf.map_async(wgpu::MapMode::Read, .., move |r| {
+        let _ = tx.send(r);
+    });
+    device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(60)) }).map_err(gpu_error)?;
+    rx.recv().map_err(gpu_error)?.map_err(gpu_error)?;
+    let data = buf.get_mapped_range(..).map_err(gpu_error)?;
+    Ok(data.chunks(row as usize).flat_map(|r| r[..(size[0] * texel) as usize].iter().copied()).collect())
+}
+
+fn png(width: u32, height: u32, px: Vec<u8>) -> Result<Vec<u8>> {
+    let img = image::RgbaImage::from_raw(width, height, px).ok_or_else(|| gpu_error("画像の大きさが合いません"))?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).map_err(gpu_error)?;
+    Ok(out.into_inner())
 }
 
 impl PreviewRenderer for Headless {
@@ -178,10 +246,19 @@ impl PreviewRenderer for Headless {
     }
 
     fn render(&self, req: &PreviewRequest) -> Result<Vec<u8>> {
-        let px = self.pixels(req)?;
-        let img = image::RgbaImage::from_raw(req.width, req.height, px).ok_or_else(|| gpu_error("画像の大きさが合いません"))?;
-        let mut out = std::io::Cursor::new(Vec::new());
-        img.write_to(&mut out, image::ImageFormat::Png).map_err(gpu_error)?;
-        Ok(out.into_inner())
+        png(req.width, req.height, self.pixels(req)?)
+    }
+
+    fn render_world(&self, req: &WorldRequest) -> Result<WorldImage> {
+        let start = std::time::Instant::now();
+        let (px, linear, s, problems) = self.world(req)?;
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        Ok(WorldImage {
+            png: png(req.width, req.height, px)?,
+            linear,
+            // 形状の転送を含む 1 枚きりの時間なので、FPS の目安にはならない
+            stats: serde_json::json!({"triangles": s.triangles, "draws": s.draws, "instances": s.instances, "visible_instances": s.visible, "gpu_model_bytes": s.geometry_bytes, "first_frame_ms": ms.round()}),
+            problems,
+        })
     }
 }

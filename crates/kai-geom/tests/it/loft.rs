@@ -8,7 +8,7 @@ fn loft(v: Value) -> Loft {
 }
 fn seen(l: &Loft) -> Measurement {
     let mesh = l.build().unwrap();
-    let part = Part { name: "p".into(), parent: None, object: None, mesh, material: Material::default() };
+    let part = Part { name: "p".into(), parent: None, object: None, mesh, material: Material::default(), textures: Default::default() };
     measure(&Model { parts: vec![part], warnings: vec![] })
 }
 /// 半径 r の輪。回る向きは `turn` の符号で選ぶ。

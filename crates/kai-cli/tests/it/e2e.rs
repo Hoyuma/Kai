@@ -134,8 +134,10 @@ fn e2e_gpu_draws_the_right_shape_and_colour() {
     use kai_core::service::{PreviewItem, PreviewRequest};
     let mesh = Primitive::Box { size: [2.0, 1.0, 1.0] }.build().unwrap();
     let material = Material { base_color: [0.8, 0.02, 0.02, 1.0], ..Default::default() };
-    let model =
-        std::sync::Arc::new(Model { parts: vec![Part { name: "b".into(), parent: None, object: None, mesh, material }], warnings: vec![] });
+    let model = std::sync::Arc::new(Model {
+        parts: vec![Part { name: "b".into(), parent: None, object: None, mesh, material, textures: Default::default() }],
+        warnings: vec![],
+    });
     let draw = |wireframe| {
         let items = vec![PreviewItem { model: model.clone(), world: glam::Mat4::IDENTITY, material: None }];
         kai_render::Headless::default()
@@ -215,7 +217,7 @@ fn e2e_gpu_mirrored_objects_show_their_outside() {
     let gpu = kai_render::Headless::default();
     let draw = |p: Primitive, double_sided: bool, world: Mat4| {
         let material = Material { base_color: [0.8, 0.02, 0.02, 1.0], double_sided, ..Default::default() };
-        let part = Part { name: "m".into(), parent: None, object: None, mesh: p.build().unwrap(), material };
+        let part = Part { name: "m".into(), parent: None, object: None, mesh: p.build().unwrap(), material, textures: Default::default() };
         let items = vec![PreviewItem { model: std::sync::Arc::new(Model { parts: vec![part], warnings: vec![] }), world, material: None }];
         gpu.pixels(&PreviewRequest { items, width: 300, height: 300, yaw_deg: 35.0, pitch_deg: 30.0, wireframe: false }).unwrap()
     };
@@ -237,8 +239,17 @@ fn e2e_gpu_wireframe_stays_within_the_memory_budget() {
     use kai_core::geom::{Material, Model, Part, Primitive, measure::model_bounds};
     use kai_render::{Camera, Item, Scene};
     let mesh = Primitive::Sphere { radius: 1.0, segments: 64 }.build().unwrap();
-    let model =
-        Model { parts: vec![Part { name: "s".into(), parent: None, object: None, mesh, material: Material::default() }], warnings: vec![] };
+    let model = Model {
+        parts: vec![Part {
+            name: "s".into(),
+            parent: None,
+            object: None,
+            mesh,
+            material: Material::default(),
+            textures: Default::default(),
+        }],
+        warnings: vec![],
+    };
     let mut r = kai_render::Headless::default().renderer().unwrap();
     r.resize([64, 64]);
     let scene = |wireframe| Scene {

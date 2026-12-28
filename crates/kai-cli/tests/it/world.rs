@@ -1,0 +1,322 @@
+//! 世界の描画を、実物の GPU と Blender で確かめる。
+use kai_core::service::JobOptions;
+use kai_core::world::{Quality, WorldRenderParams, WorldRequest};
+use kai_core::{Kai, PreviewRenderer, tools};
+use kai_render::Headless;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::Duration;
+
+struct Set {
+    _dir: tempfile::TempDir,
+    kai: Kai,
+    gpu: Arc<Headless>,
+    world: String,
+}
+
+fn call(k: &Kai, name: &str, v: Value) -> Value {
+    tools::call(k, name, v).map(|o| o.value).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+impl Set {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let gpu = Arc::new(Headless::default());
+        let kai = Kai::new(dir.path().into(), "cli").with_renderer(gpu.clone());
+        kai.create_project("p").unwrap();
+        let world = call(&kai, "world_create", json!({"project": "p", "name": "w"}))["world_id"].as_str().unwrap().to_string();
+        Self { _dir: dir, kai, gpu, world }
+    }
+    fn make(&self, name: &str, primitive: Value, material: Value) -> String {
+        let v =
+            call(&self.kai, "mesh_create_primitive", json!({"project": "p", "name": name, "primitive": primitive, "material": material}));
+        v["asset_id"].as_str().unwrap().into()
+    }
+    fn edit(&self, ops: Value) -> Value {
+        let g = call(&self.kai, "world_inspect", json!({"project": "p", "world_id": self.world}))["generation"].clone();
+        call(&self.kai, "world_edit", json!({"project": "p", "world_id": self.world, "base_generation": g, "operations": ops}))
+    }
+    /// 露出前の線形の値と、画面の色。
+    fn draw(&self, size: u32, quality: Quality) -> (Vec<[f32; 3]>, Vec<u8>) {
+        let store = self.kai.open_project("p").unwrap();
+        let (_, s, _) = self.kai.world(&store, &self.world).unwrap();
+        let frame = self.kai.frame(&store, &s, None).unwrap();
+        let view = s.camera(None).unwrap().view(None, s.environment.exposure_ev);
+        let (px, linear, _, problems) =
+            self.gpu.world(&WorldRequest { frame: &frame, view, width: size, height: size, quality, linear: true }).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        (linear.unwrap(), px)
+    }
+}
+
+fn mean(px: &[[f32; 3]], size: u32, x: std::ops::Range<u32>, y: std::ops::Range<u32>) -> [f32; 3] {
+    let n = (x.len() * y.len()) as f32;
+    let s =
+        y.flat_map(|j| x.clone().map(move |i| (j * size + i) as usize)).fold([0.0f32; 3], |s, k| std::array::from_fn(|c| s[c] + px[k][c]));
+    s.map(|v| v / n)
+}
+/// 真上から原点を見るカメラ
+fn above(height: f32) -> Value {
+    json!({"op": "set_camera", "name": "上", "location": [0, height, 0.001], "look_at": [0, 0, 0], "focal_length_mm": 35})
+}
+fn flat_gray(s: &Set) -> String {
+    s.make("板", json!({"shape": "plane", "size": [40, 40]}), json!({"name": "灰", "base_color": [0.5, 0.5, 0.5, 1], "roughness": 1}))
+}
+
+// Integrity: INV-005
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_world_light_has_the_stated_strength() {
+    let s = Set::new();
+    let plate = flat_gray(&s);
+    s.edit(json!([{"op": "place", "asset_id": plate}, above(10.0), {"op": "set_environment", "environment": {"sun_elevation_deg": 50, "sky_intensity": 0}}]));
+    let sun = call(&s.kai, "world_inspect", json!({"project": "p", "world_id": s.world}))["light"]["sun_irradiance_kw_m2"].clone();
+    // 完全な拡散面: 放射輝度 = 反射率 / π × 放射照度 × sin(高度)。残りは表面の反射なので、暗い側へは外れない
+    let (px, _) = s.draw(128, Quality::Draft);
+    let got = mean(&px, 128, 54..74, 54..74);
+    for k in 0..3 {
+        let want = 0.5 / std::f32::consts::PI * sun[k].as_f64().unwrap() as f32 * 50f32.to_radians().sin();
+        assert!((0.93..1.10).contains(&(got[k] / want)), "{k}: {} / {want}", got[k]);
+    }
+    // 点光源: 真下の放射照度 = P / (4π d²)
+    s.edit(json!([{"op": "set_environment", "environment": {"sun_intensity": 0}}, {"op": "set_light", "light": {"name": "灯", "kind": "point", "location": [0, 2, 0], "power_w": 1000}}]));
+    let (px, _) = s.draw(128, Quality::Draft);
+    let want = 0.5 / std::f32::consts::PI / (4.0 * std::f32::consts::PI * 4.0);
+    let got = mean(&px, 128, 63..65, 63..65)[1];
+    assert!((0.93..1.10).contains(&(got / want)), "{got} / {want}");
+}
+
+// Integrity: INV-005
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_world_shadows_fall_away_from_the_sun() {
+    let s = Set::new();
+    let plate = flat_gray(&s);
+    let post = s.make("柱", json!({"shape": "box", "size": [0.5, 2, 0.5]}), json!({"base_color": [0.5, 0.5, 0.5, 1]}));
+    // 太陽は +X の側、45 度。影は -X へ 2 m 伸びる
+    s.edit(json!([{"op": "place", "asset_id": plate}, {"op": "place", "asset_id": post, "location": [0, 1, 0]}, above(12.0),
+        {"op": "set_environment", "environment": {"sun_elevation_deg": 45, "sun_azimuth_deg": 90}}]));
+    for q in [Quality::Draft, Quality::Standard, Quality::High] {
+        let (px, _) = s.draw(256, q);
+        // 画面の幅は 12 × 24 / 35 = 8.23 m。右が +X
+        let at = |x: f32| {
+            let c = (128.0 + x / 8.23 * 256.0) as u32;
+            mean(&px, 256, c - 2..c + 2, 126..130)[1]
+        };
+        assert!(at(-1.2) < at(1.2) * 0.45, "{q:?}: 影 {} 日なた {}", at(-1.2), at(1.2));
+        assert!(at(-2.8) > at(1.2) * 0.9, "{q:?}: 影は 2 m で終わる");
+    }
+}
+
+// Integrity: INV-005
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_world_textures_use_srgb_and_the_right_channels() {
+    use kai_core::geom::glb::{self, ExportNode};
+    use kai_core::geom::{AlphaMode, Image, Material, Model, Part, Primitive, Texture, Textures, Transform};
+    let s = Set::new();
+    // 左右で違う色。sRGB の 188 は、光の量で半分
+    let img = |l: [u8; 4], r: [u8; 4]| Texture::clamped(Arc::new(Image::new(2, 1, [l, r].concat())));
+    let mut textures = Textures { base_color: Some(img([188, 188, 188, 255], [255, 255, 255, 0])), ..Default::default() };
+    textures.metallic_roughness = Some(img([0, 255, 0, 255], [0, 255, 0, 255]));
+    let mut mesh = Primitive::Plane { size: [4.0, 4.0] }.build().unwrap();
+    mesh.uvs1 = vec![];
+    let m = Model {
+        parts: vec![Part {
+            name: "p".into(),
+            parent: None,
+            object: None,
+            mesh,
+            material: Material { base_color: [1.0; 4], roughness: 1.0, metallic: 1.0, alpha_mode: AlphaMode::Mask, ..Default::default() },
+            textures,
+        }],
+        warnings: vec![],
+    };
+    let bytes = glb::write(&[ExportNode { name: "p".into(), parent: None, transform: Transform::default(), model: Some(&m) }]).unwrap();
+    let store = s.kai.open_project("p").unwrap();
+    std::fs::write(store.path("imports/t.glb").unwrap(), bytes).unwrap();
+    let a = call(&s.kai, "asset_import", json!({"project": "p", "path": "imports/t.glb"}));
+    assert_eq!(a["revision"]["warnings"], json!([]));
+    s.edit(json!([{"op": "place", "asset_id": a["asset_id"]}, above(6.0), {"op": "set_environment", "environment": {"sun_elevation_deg": 60, "sky_intensity": 0, "ground_albedo": [0, 0, 0]}}]));
+    let sun = call(&s.kai, "world_inspect", json!({"project": "p", "world_id": s.world}))["light"]["sun_irradiance_kw_m2"][1]
+        .as_f64()
+        .unwrap() as f32;
+    let (px, _) = s.draw(128, Quality::Draft);
+    // 画面の幅は 4.11 m
+    let (left, right) = (mean(&px, 128, 12..20, 60..68)[1], mean(&px, 128, 108..116, 60..68)[1]);
+    let want = 0.5 / std::f32::consts::PI * sun * 60f32.to_radians().sin();
+    assert!((0.9..1.15).contains(&(left / want)), "金属 0・粗さ 1・線形で半分の色: {left} / {want}");
+    assert!(right < left * 0.05, "右半分は切り抜かれて、暗い空の下が見える: {right}");
+}
+
+// Integrity: INV-005
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_world_normal_maps_lean_the_right_way() {
+    use kai_core::geom::terrain::{Ground, Relief, Terrain};
+    // 地形の外側は、粗い格子に細かい法線マップを重ねる。向きを間違えると、焼いた法線で明暗が逆になる
+    let t = Terrain {
+        generator: 1,
+        seed: 5,
+        size_m: 400.0,
+        cells: 16,
+        focus: 1.0,
+        relief: Relief::Mountains { height_m: 80.0, feature_m: 120.0, valley_m: 0.0, rolling_m: 0.0 },
+        surface: kai_core::geom::terrain::Surface { soil: [0.3; 3], rock: [0.3; 3], ..Default::default() },
+    };
+    let s = Set::new();
+    s.edit(json!([{"op": "set_terrain", "terrain": t}, {"op": "set_environment", "environment": {"sun_elevation_deg": 35, "sun_azimuth_deg": 90, "sky_intensity": 0}},
+        // 遠くから望遠で見て、高さによる位置のずれを 1 m 未満にする
+        {"op": "set_camera", "name": "上", "location": [150, 6000, 0.1], "look_at": [150, 0, 0], "focal_length_mm": 1700}]));
+    let (px, _) = s.draw(256, Quality::Draft);
+    let g = Ground::new(Some(&t), &[], None).unwrap();
+    let sun = kai_core::geom::sky::sun_direction(35.0, 90.0);
+    // 画素ごとの明るさと、式から求めた細かい法線での明るさが、同じ向きに変わる
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    let wide = 6000.0 * 24.0 / 1700.0;
+    for j in (8..248).step_by(4) {
+        for i in (8..248).step_by(4) {
+            let (x, z) = (150.0 + (i as f32 / 256.0 - 0.5) * wide, (j as f32 / 256.0 - 0.5) * wide);
+            a.push(px[j * 256 + i][1]);
+            b.push(glam::Vec3::from(g.probe(x, z).normal).dot(sun).max(0.0));
+        }
+    }
+    let n = a.len() as f32;
+    let (ma, mb) = (a.iter().sum::<f32>() / n, b.iter().sum::<f32>() / n);
+    let dot = |p: &[f32], mp: f32, q: &[f32], mq: f32| p.iter().zip(q).map(|(x, y)| (x - mp) * (y - mq)).sum::<f32>();
+    let r = dot(&a, ma, &b, mb) / (dot(&a, ma, &a, ma) * dot(&b, mb, &b, mb)).sqrt();
+    assert!(r > 0.8, "相関 {r}");
+}
+
+// Integrity: INV-005, INV-008
+#[test]
+#[ignore = "e2e: 実物の Blender と GPU が要る"]
+fn e2e_world_agrees_with_cycles_under_the_same_light() {
+    let s = Set::new();
+    let plate = flat_gray(&s);
+    let ball =
+        s.make("球", json!({"shape": "sphere", "radius": 1}), json!({"name": "赤", "base_color": [0.6, 0.05, 0.03, 1], "roughness": 0.45}));
+    s.edit(json!([{"op": "place", "asset_id": plate}, {"op": "place", "asset_id": ball, "location": [0, 1, 0]},
+        {"op": "set_light", "light": {"name": "点", "kind": "point", "location": [-3, 2, 1], "power_w": 2000, "color": [1, 0.6, 0.3]}},
+        {"op": "set_light", "light": {"name": "スポット", "kind": "spot", "location": [3, 4, 1], "direction": [0, -1, 0], "power_w": 3000, "cone_deg": 50}},
+        {"op": "set_camera", "name": "c", "location": [0, 3, 9], "look_at": [0, 0.6, 0], "focal_length_mm": 35},
+        {"op": "set_environment", "environment": {"sun_elevation_deg": 40, "sun_azimuth_deg": 50, "sun_intensity": 0.2, "sky_intensity": 0.5, "haze": {"visibility_km": 1}}}]));
+    let store = s.kai.open_project("p").unwrap();
+    let p: WorldRenderParams = serde_json::from_value(json!({"world_id": s.world, "width": 480, "height": 270, "samples": 64})).unwrap();
+    let j = s.kai.render_world(&store, p, JobOptions::default()).unwrap();
+    let j = s.kai.wait_job(&store, &j.id, Duration::from_secs(120)).unwrap();
+    let r = j.result.unwrap_or_else(|| panic!("{:?}", j.error));
+    let d = &r["difference"];
+    let v = |k: &str| d[k].as_f64().unwrap();
+    // 影の無い点光源の回り込みと間接光の近似の分は残る。直接光の単位・向き・空の向きが違えば、ここで大きく外れる
+    assert!(v("median_abs_ev") < 0.12 && v("bias_ev").abs() < 0.12, "{d}");
+    for c in d["regions"].as_array().unwrap() {
+        let ratio = c["mean_a"].as_f64().unwrap() / c["mean_b"].as_f64().unwrap();
+        assert!((0.8..1.25).contains(&ratio), "{c}");
+    }
+    assert!(!r["not_same"].as_array().unwrap().is_empty());
+    for k in ["path", "kai_path"] {
+        assert!(store.path(r[k].as_str().unwrap()).unwrap().is_file());
+    }
+}
+
+// Integrity: INV-002, INV-008
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_world_reports_what_does_not_fit_and_keeps_the_work() {
+    let s = Set::new();
+    let ball = s.make("球", json!({"shape": "sphere", "radius": 1, "segments": 256}), json!({}));
+    s.edit(json!([{"op": "place", "asset_id": ball}, above(8.0)]));
+    let store = s.kai.open_project("p").unwrap();
+    let (_, w, _) = s.kai.world(&store, &s.world).unwrap();
+    let frame = s.kai.frame(&store, &w, None).unwrap();
+    let mut r = s.gpu.renderer().unwrap();
+    r.budget = 100_000;
+    r.resize([64, 64]);
+    let scene = kai_render::WorldScene { frame: &frame, view: w.camera(None).unwrap().view(None, 0.0), quality: Quality::Standard };
+    let problems = r.render_world(&scene);
+    assert!(problems.len() == 1 && problems[0].contains("「球」") && problems[0].contains("上限"), "{problems:?}");
+    // 余裕ができれば、同じ画面のまま描ける
+    r.budget = kai_render::GEOMETRY_BUDGET;
+    assert!(r.render_world(&scene).is_empty() && r.stats.triangles > 60_000);
+}
+
+// Integrity: INV-009
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_world_repeats_one_shape_without_copying_it() {
+    let s = Set::new();
+    let ball = s.make("球", json!({"shape": "sphere", "radius": 0.4, "segments": 64}), json!({}));
+    s.edit(json!([{"op": "place", "asset_id": ball}, {"op": "set_camera", "name": "c", "location": [0, 30, 60], "look_at": [0, 0, 0]}]));
+    let shot = || call(&s.kai, "world_capture", json!({"project": "p", "world_id": s.world, "width": 320, "height": 180}))["stats"].clone();
+    let one = shot();
+    s.edit(
+        json!([{"op": "set_scatter", "name": "球", "asset_id": ball, "rules": {"size": [200, 200], "spacing_m": 3, "max_count": 2000}}]),
+    );
+    let many = shot();
+    assert_eq!(one["gpu_model_bytes"], many["gpu_model_bytes"]);
+    let (all, seen) = (many["instances"].as_u64().unwrap(), many["visible_instances"].as_u64().unwrap());
+    assert!(all > 1500 && seen > 100 && seen < all, "視野の外は描かない: {seen} / {all}");
+    assert!(many["draws"].as_u64().unwrap() <= 14, "{many}");
+    // 画面なしの描画も、保存した同じ世界を使う
+    assert_eq!(s.gpu.shader(), Headless::default().shader());
+}
+
+// Integrity: INV-009, INV-013
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_world_golden_scene_is_built_with_tools_alone_and_survives_a_restart() {
+    let s = Set::new();
+    let f: Value = serde_json::from_str(include_str!("../../../../fixtures/worlds/snow-road.json")).unwrap();
+    let mut ids = std::collections::HashMap::new();
+    for a in f["assets"].as_array().unwrap() {
+        ids.insert(
+            format!("${}", a["key"].as_str().unwrap()),
+            s.make(a["name"].as_str().unwrap(), a["primitive"].clone(), a.get("material").cloned().unwrap_or(json!({}))),
+        );
+    }
+    // 車は Blender が無くても試せるよう、同じ大きさの箱で代える
+    ids.insert(
+        "$car".into(),
+        s.make(
+            "車の代わり",
+            json!({"shape": "box", "size": [4.4, 1.2, 1.9]}),
+            json!({"base_color": [0.42, 0.012, 0.01, 1], "clearcoat": 1}),
+        ),
+    );
+    let mut ops = f["operations"].clone();
+    for o in ops.as_array_mut().unwrap() {
+        if let Some(k) = o["asset_id"].as_str().map(String::from) {
+            o["asset_id"] = json!(ids[&k]);
+        }
+    }
+    s.edit(ops);
+    let look = |k: &Kai| call(k, "world_inspect", json!({"project": "p", "world_id": s.world}));
+    let v = look(&s.kai);
+    assert_eq!(v["warnings"], json!([]));
+    assert!(v["scatters"].as_array().unwrap().iter().all(|x| x["placed"].as_u64().unwrap() > 50), "{v}");
+    assert!(v["nodes"][0]["ground_gap_m"].as_f64().unwrap().abs() < 0.1 && v["roads"][0]["length_m"].as_f64().unwrap() > 2000.0);
+    assert_eq!(look(&Kai::new(s.kai.workspace.clone(), "mcp")), v, "別のプロセスからも同じ世界");
+    let shot = |k: &Kai, cam: usize| {
+        let o = tools::call(
+            k,
+            "world_capture",
+            json!({"project": "p", "world_id": s.world, "camera_id": v["cameras"][cam]["id"], "width": 640, "height": 360}),
+        )
+        .unwrap();
+        assert_eq!(o.value["warnings"], json!([]));
+        o.png.unwrap()
+    };
+    let a = shot(&s.kai, 0);
+    assert_eq!(a, shot(&Kai::new(s.kai.workspace.clone(), "mcp").with_renderer(Arc::new(Headless::default())), 0), "同じ GPU なら同じ絵");
+    let img = image::load_from_memory(&a).unwrap().into_rgb8();
+    let part = |x: std::ops::Range<u32>, y: std::ops::Range<u32>| {
+        let n = (x.len() * y.len()) as f32;
+        y.flat_map(|j| x.clone().map(move |i| (i, j)))
+            .fold([0.0f32; 3], |s, (i, j)| std::array::from_fn(|k| s[k] + f32::from(img.get_pixel(i, j)[k]) / n))
+    };
+    let (sky, snow, car) = (part(200..300, 10..40), part(20..90, 200..300), part(330..440, 225..245));
+    assert!(sky[2] > sky[0] * 1.2, "空は青い: {sky:?}");
+    assert!(snow.iter().all(|c| *c > 110.0) && snow[0] / snow[2] < 1.4, "日なたの雪は明るく、色が偏らない: {snow:?}");
+    assert!(car[0] > 1.8 * car[1], "赤い車がある: {car:?}");
+}

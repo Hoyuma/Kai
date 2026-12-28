@@ -20,8 +20,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 const GENERATE_TIMEOUT: Duration = Duration::from_secs(300);
-const RENDER_TIMEOUT: Duration = Duration::from_secs(900);
-const MODEL_CACHE: usize = 32;
+pub(crate) const RENDER_TIMEOUT: Duration = Duration::from_secs(900);
+const MODEL_CACHE: usize = 64;
 
 /// 見つけた外部エンジン
 type Slot = Arc<Mutex<Option<Result<Install>>>>;
@@ -48,6 +48,8 @@ pub struct PreviewRequest {
 pub trait PreviewRenderer: Send + Sync {
     /// PNG を返す
     fn render(&self, req: &PreviewRequest) -> Result<Vec<u8>>;
+    /// 世界を描く
+    fn render_world(&self, req: &crate::world::WorldRequest) -> Result<crate::world::WorldImage>;
     /// 描画に使っている WGSL。スマホの画面でも同じものを使う
     fn shader(&self) -> &'static str;
 }
@@ -57,14 +59,16 @@ pub struct Kai {
     pub workspace: PathBuf,
     /// ui / mcp / cli
     pub origin: &'static str,
-    renderer: Option<Arc<dyn PreviewRenderer>>,
+    pub(crate) renderer: Option<Arc<dyn PreviewRenderer>>,
     pub(crate) link: Option<Arc<dyn crate::relay::Link>>,
     blender: Slot,
     solidcraft: Slot,
     heavy_lock: PathBuf,
     models: Arc<Mutex<ModelCache>>,
+    /// 世界のための重い前計算 (地形・散布・空)
+    pub(crate) derived: crate::world::Derived,
     threads: Arc<Mutex<Vec<JoinHandle<()>>>>,
-    stopping: Arc<AtomicBool>,
+    pub(crate) stopping: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -233,19 +237,19 @@ pub enum Imported {
 }
 
 /// 新しいリビジョンの中身。どのエンジンの結果も同じ道で登録する。
-struct Incoming {
-    asset_id: Option<String>,
-    base_revision: Option<String>,
-    name: String,
-    note: String,
-    provenance: Provenance,
-    recipe: Option<Recipe>,
-    files: Vec<(FileRole, String, PathBuf)>,
-    model: Model,
-    solid: Option<SolidMeasurement>,
-    checks: Vec<Check>,
-    warnings: Vec<String>,
-    transform: Transform,
+pub(crate) struct Incoming {
+    pub(crate) asset_id: Option<String>,
+    pub(crate) base_revision: Option<String>,
+    pub(crate) name: String,
+    pub(crate) note: String,
+    pub(crate) provenance: Provenance,
+    pub(crate) recipe: Option<Recipe>,
+    pub(crate) files: Vec<(FileRole, String, PathBuf)>,
+    pub(crate) model: Model,
+    pub(crate) solid: Option<SolidMeasurement>,
+    pub(crate) checks: Vec<Check>,
+    pub(crate) warnings: Vec<String>,
+    pub(crate) transform: Transform,
 }
 
 pub fn default_workspace() -> PathBuf {
@@ -266,6 +270,7 @@ impl Kai {
             solidcraft: Arc::default(),
             heavy_lock: std::env::temp_dir().join("kai-heavy-job.lock"),
             models: Arc::default(),
+            derived: Default::default(),
             threads: Arc::default(),
             stopping: Arc::default(),
         }
@@ -346,7 +351,7 @@ impl Kai {
                 continue;
             }
             out.push(match self.open_project(&name).and_then(|s| s.load()) {
-                Ok(s) => json!({"project": name, "id": s.project.id, "generation": s.project.generation, "nodes": s.state.nodes.len(), "updated_at": s.state.created_at}),
+                Ok(s) => json!({"project": name, "id": s.project.id, "generation": s.project.generation, "nodes": s.state.nodes.len(), "worlds": s.project.worlds.len(), "updated_at": s.state.created_at}),
                 Err(e) => json!({"project": name, "error": e}),
             });
         }
@@ -409,7 +414,7 @@ impl Kai {
     }
 
     /// すべてのエンジン共通の登録。リビジョンを公開してから、シーンを 1 回で差し替える。
-    fn register(&self, store: &Store, edit: &Edit, inc: Incoming) -> Result<Created> {
+    pub(crate) fn register(&self, store: &Store, edit: &Edit, inc: Incoming) -> Result<Created> {
         let mut tx = store.begin()?;
         if let Some(done) = tx.replay::<Created>(edit)? {
             return Ok(done);
@@ -435,6 +440,9 @@ impl Kai {
         if !activated {
             warnings.push("作成中にモデルが変更されたため、表示は切り替えていません。リビジョン一覧から選べます".into());
         }
+        if inc.recipe.as_ref().is_some_and(|r| r.primitive.is_natural()) || measurement.materials.iter().any(crate::store::newer_material) {
+            tx.need_format_2();
+        }
         let rev = tx.publish_revision(RevisionDraft {
             asset_id: asset_id.clone(),
             parent: inc.base_revision,
@@ -457,8 +465,10 @@ impl Kai {
                 name: inc.name,
                 parent: None,
                 asset: Some(asset_id.clone()),
+                revision: None,
                 transform: inc.transform,
                 material: None,
+                materials: vec![],
                 visible: true,
                 keyframes: vec![],
             });
@@ -566,8 +576,10 @@ impl Kai {
                 name: a.name.clone(),
                 parent: None,
                 asset: Some(a.id.clone()),
+                revision: None,
                 transform,
                 material: None,
+                materials: vec![],
                 visible: true,
                 keyframes: vec![],
             });
@@ -662,7 +674,7 @@ impl Kai {
     // ---- 書き出し・プレビュー ----
 
     /// 既にあるファイルは上書きしない。
-    fn write_new(&self, store: &Store, dir: &str, name: &str, bytes: &[u8]) -> Result<String> {
+    pub(crate) fn write_new(&self, store: &Store, dir: &str, name: &str, bytes: &[u8]) -> Result<String> {
         paths::check_name(name)?;
         let rel = format!("{dir}/{name}");
         let path = store.path(&rel)?;
@@ -1038,7 +1050,15 @@ impl Kai {
         store.add_review(reply, self.origin)
     }
 
-    fn start_job(&self, store: &Store, engine: &str, kind: &str, params: Value, asset: Option<String>, opt: JobOptions) -> Result<Job> {
+    pub(crate) fn start_job(
+        &self,
+        store: &Store,
+        engine: &str,
+        kind: &str,
+        params: Value,
+        asset: Option<String>,
+        opt: JobOptions,
+    ) -> Result<Job> {
         let base_revision = asset.map(|id| Ok::<_, KaiError>(find_asset(&store.load()?.state, &id)?.current.clone())).transpose()?;
         // 記録を作る前に、エンジンが無いことをはっきり返す。界の作品には何も起きない (INV-007)
         let install = match engine {
@@ -1107,6 +1127,9 @@ impl Kai {
             return self.run_solidcraft(store, install, owner, &job, &dir);
         }
         owner.progress(Some(0.02), "Blender を起動しています");
+        if job.kind == "world_render" {
+            return self.run_world_render(store, install, owner, &job, &dir);
+        }
         if job.kind == "review" {
             return self.run_review(store, install, owner, &job, &dir);
         }
@@ -1396,7 +1419,7 @@ impl Kai {
         };
         json!([
             {"id": "kai", "name": "界", "status": "available", "version": env!("CARGO_PKG_VERSION"),
-             "capabilities": {"primitives": ["box", "sphere", "cylinder", "plane"], "measure": true, "validate": true, "import": ["glb"], "export": ["glb"], "preview": self.renderer.is_some(), "keyframes": true}},
+             "capabilities": {"primitives": ["box", "sphere", "cylinder", "plane", "conifer", "rock"], "measure": true, "validate": true, "import": ["glb"], "export": ["glb"], "preview": self.renderer.is_some(), "keyframes": true, "world": crate::world::capabilities()}},
             blender,
             cad,
             {"id": "unreal", "name": "Unreal Engine", "status": "not_implemented", "reason": "ADR 0007 の計画の段階です", "capabilities": {}},
@@ -1419,7 +1442,7 @@ fn companion(store: &Store, rel: &str, role: FileRole) -> Result<(PathBuf, Strin
     Ok((path, ext))
 }
 
-fn from_params<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T> {
+pub(crate) fn from_params<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T> {
     serde_json::from_value(v.clone()).map_err(|e| KaiError::corrupt(format!("ジョブの内容を読めません: {e}")))
 }
 
@@ -1446,7 +1469,14 @@ fn recipe_incoming(
             job_id: None,
             original_name: None,
         },
-        checks: vec![Check::size("request.size", "寸法が依頼どおり", recipe.primitive.nominal_size(), size)],
+        checks: vec![if recipe.primitive.is_natural() {
+            // 枝や割れ方は seed で変わる。頼んだ大きさから大きく外れていないことだけを見る
+            let want = recipe.primitive.nominal_size();
+            let ok = (0..3).all(|i| (0.6..=1.4).contains(&(size[i] / want[i])));
+            Check::new("request.size", "大きさが依頼のおよそ ±40% 以内", ok, format!("依頼 {want:?} m / 実測 {size:?} m"))
+        } else {
+            Check::size("request.size", "寸法が依頼どおり", recipe.primitive.nominal_size(), size)
+        }],
         recipe: Some(recipe),
         files: vec![],
         model,
@@ -1472,7 +1502,7 @@ pub fn find_asset<'a>(s: &'a SceneState, id: &str) -> Result<&'a Asset> {
     s.assets.iter().find(|a| a.id == id).ok_or_else(|| KaiError::not_found(format!("モデル {id} がありません")))
 }
 
-fn find_node<'a>(nodes: &'a [Node], id: &str) -> Result<&'a Node> {
+pub(crate) fn find_node<'a>(nodes: &'a [Node], id: &str) -> Result<&'a Node> {
     nodes.iter().find(|n| n.id == id).ok_or_else(|| KaiError::not_found(format!("ノード {id} がありません")))
 }
 

@@ -1,0 +1,354 @@
+//! 世界の保存・版の固定・まとめての編集・接地。
+use crate::bench;
+use kai_core::Store;
+use kai_core::service::JobOptions;
+use kai_core::tools;
+use kai_core::world::WorldRenderParams;
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+fn call(k: &kai_core::Kai, name: &str, v: Value) -> kai_core::Result<Value> {
+    tools::call(k, name, v).map(|o| o.value)
+}
+fn cube(k: &kai_core::Kai, name: &str) -> Value {
+    call(k, "mesh_create_primitive", json!({"project": "試作", "name": name, "primitive": {"shape": "box", "size": [2, 1, 4]}})).unwrap()
+}
+fn terrain() -> Value {
+    json!({"op": "set_terrain", "terrain": {"seed": 3, "size_m": 600, "cells": 32, "relief": {"kind": "mountains", "height_m": 120, "feature_m": 200, "valley_m": 20, "rolling_m": 3}, "surface": {"snow": 0.5}}})
+}
+fn edit(k: &kai_core::Kai, w: &str, g: u64, ops: Value) -> kai_core::Result<Value> {
+    call(k, "world_edit", json!({"project": "試作", "world_id": w, "base_generation": g, "operations": ops}))
+}
+fn look(k: &kai_core::Kai, w: &str) -> Value {
+    call(k, "world_inspect", json!({"project": "試作", "world_id": w})).unwrap()
+}
+fn new_world(k: &kai_core::Kai) -> String {
+    call(k, "world_create", json!({"project": "試作", "name": "峠"})).unwrap()["world_id"].as_str().unwrap().into()
+}
+
+// Integrity: INV-002, INV-013
+#[test]
+fn a_world_comes_back_after_restart_with_everything_and_pinned_revisions() {
+    let b = bench();
+    let car = cube(&b.kai, "車");
+    let w = new_world(&b.kai);
+    let ops = json!([
+        terrain(),
+        {"op": "set_road", "name": "道", "road": {"points": [[0, -250], [10, 0], [0, 250]]}},
+        {"op": "place", "asset_id": car["asset_id"], "location": [3, 0, 5], "rotation_deg": [0, 30, 0], "snap": "align"},
+        {"op": "set_scatter", "name": "石", "asset_id": car["asset_id"], "rules": {"seed": 2, "size": [200, 200], "spacing_m": 15}},
+        {"op": "set_light", "light": {"name": "街灯", "kind": "spot", "location": [0, 5, 0], "power_w": 500}},
+        {"op": "set_camera", "name": "前", "location": [0, 2, 12], "look_at": [3, 1, 5], "focal_length_mm": 50, "exposure_ev": 2.5},
+        {"op": "set_environment", "environment": {"sun_elevation_deg": 12, "haze": {"visibility_km": 8}}},
+    ]);
+    let done = edit(&b.kai, &w, 1, ops).unwrap();
+    let node = done["ids"][2].as_str().unwrap().to_string();
+    edit(
+        &b.kai,
+        &w,
+        2,
+        json!([{"op": "update", "node_id": node, "materials": [{"name": "標準", "base_color": [0.5, 0, 0, 1], "clearcoat": 1}]}]),
+    )
+    .unwrap();
+    let before = look(&b.kai, &w);
+    assert!(before["scatters"][0]["placed"].as_u64().unwrap() > 20, "{before}");
+    assert!(before["nodes"][0]["ground_gap_m"].as_f64().unwrap().abs() < 0.2);
+
+    // 造形で新しい版を作っても、世界は変わらない
+    let rev = call(&b.kai, "mesh_revise_primitive", json!({"project": "試作", "asset_id": car["asset_id"], "base_generation": b.store.load().unwrap().project.generation, "primitive": {"shape": "box", "size": [3, 3, 3]}})).unwrap();
+    let again = kai_core::Kai::new(b.kai.workspace.clone(), "cli");
+    let mut after = look(&again, &w);
+    assert_eq!(after["nodes"][0]["revision_id"], car["revision_id"]);
+    assert_eq!(after["nodes"][0]["newer_revision_id"], rev["revision_id"], "新しい版があることは伝える");
+    assert_eq!(after["scatters"][0]["revision_id"], car["revision_id"]);
+    after["nodes"][0]["newer_revision_id"] = Value::Null;
+    after["scatters"][0]["newer_revision_id"] = Value::Null;
+    assert_eq!(after, before);
+
+    // 明示したときだけ替わる。別のモデルの版は断る
+    let other = cube(&b.kai, "別");
+    let swap = |r: &Value| edit(&b.kai, &w, 3, json!([{"op": "update", "node_id": node, "revision_id": r}]));
+    assert_eq!(swap(&other["revision_id"]).unwrap_err().code, "invalid_argument");
+    swap(&rev["revision_id"]).unwrap();
+    assert_eq!(look(&b.kai, &w)["nodes"][0]["revision_id"], rev["revision_id"]);
+    // 散布を直しても、書かなければ版は動かない
+    let id = &before["scatters"][0]["id"];
+    edit(&b.kai, &w, 4, json!([{"op": "set_scatter", "id": id, "name": "石", "asset_id": car["asset_id"], "rules": {"seed": 9, "size": [100, 100], "spacing_m": 15}}])).unwrap();
+    assert_eq!(look(&b.kai, &w)["scatters"][0]["revision_id"], car["revision_id"]);
+}
+
+// Integrity: INV-002
+#[test]
+fn a_batch_applies_entirely_or_not_at_all() {
+    let b = bench();
+    let car = cube(&b.kai, "車");
+    let w = new_world(&b.kai);
+    let before = look(&b.kai, &w);
+    let good = json!({"op": "place", "asset_id": car["asset_id"]});
+    for (bad, code) in [
+        (json!({"op": "remove", "id": "nod_x"}), "not_found"),
+        (json!({"op": "place", "asset_id": car["asset_id"], "location": [1e9, 0, 0]}), "invalid_argument"),
+        (json!({"op": "place", "asset_id": car["asset_id"], "parent": "nod_none"}), "not_found"),
+        (
+            json!({"op": "set_scatter", "name": "x", "asset_id": car["asset_id"], "rules": {"size": [10, 10], "spacing_m": 1, "along_road": {"road": 3, "offset_m": 1, "side": "left"}}}),
+            "not_found",
+        ),
+        (
+            json!({"op": "set_scatter", "name": "x", "asset_id": car["asset_id"], "rules": {"size": [20000, 20000], "spacing_m": 0.05}}),
+            "limit_exceeded",
+        ),
+        (json!({"op": "set_terrain", "terrain": {"generator": 99, "size_m": 100, "relief": {"kind": "flat"}}}), "unsupported"),
+        (
+            json!({"op": "set_terrain", "terrain": {"size_m": 100, "relief": {"kind": "height_map", "resource": "../x.png", "low_m": 0, "high_m": 1}}}),
+            "invalid_argument",
+        ),
+        (json!({"op": "set_environment", "environment": {"hdri": {"resource": "none.hdr", "mode": "lighting"}}}), "invalid_argument"),
+        (json!({"op": "set_environment", "environment": {"sun": 3}}), "invalid_argument"),
+        (json!({"op": "set_camera", "name": "c", "location": [0, 0, 0], "look_at": [0, 0, 0]}), "invalid_argument"),
+    ] {
+        let e = edit(&b.kai, &w, 1, json!([good, bad])).unwrap_err();
+        assert_eq!(e.code, code, "{bad} {e}");
+        assert_eq!(look(&b.kai, &w), before, "{bad}");
+    }
+    // 親の循環
+    let done = edit(&b.kai, &w, 1, json!([{"op": "group", "name": "a"}, {"op": "group", "name": "b"}])).unwrap();
+    let (p, q) = (&done["ids"][0], &done["ids"][1]);
+    let e =
+        edit(&b.kai, &w, 2, json!([{"op": "update", "node_id": p, "parent": q}, {"op": "update", "node_id": q, "parent": p}])).unwrap_err();
+    assert_eq!(e.code, "invalid_argument");
+}
+
+// Integrity: INV-001, INV-002
+#[test]
+fn a_failure_while_saving_a_world_keeps_the_world_and_the_models() {
+    for point in ["commit.state", "commit.head"] {
+        let b = bench();
+        let car = cube(&b.kai, "車");
+        let w = new_world(&b.kai);
+        edit(&b.kai, &w, 1, json!([{"op": "place", "asset_id": car["asset_id"]}])).unwrap();
+        let (before, models) = (look(&b.kai, &w), b.store.load().unwrap().state);
+        let broken =
+            b.store.clone().with_fault(Arc::new(move |p| if p == point { Err(std::io::Error::other("注入した障害")) } else { Ok(()) }));
+        let ops: Vec<kai_core::world::WorldOp> = serde_json::from_value(json!([{"op": "rename", "name": "別の名前"}])).unwrap();
+        assert!(b.kai.edit_world(&broken, &Default::default(), &w, &ops).is_err(), "{point}");
+        assert_eq!(look(&b.kai, &w), before, "{point}");
+        assert_eq!(b.store.load().unwrap().state, models);
+        b.kai.edit_world(&b.store, &Default::default(), &w, &ops).unwrap();
+        assert_eq!(look(&b.kai, &w)["name"], "別の名前");
+    }
+}
+
+// Integrity: INV-002
+#[test]
+fn a_damaged_world_opens_from_the_version_before_it() {
+    let b = bench();
+    let w = new_world(&b.kai);
+    edit(&b.kai, &w, 1, json!([{"op": "rename", "name": "二"}])).unwrap();
+    let dir = b.store.root().join("worlds").join(&w);
+    let last = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).max().unwrap();
+    std::fs::write(&last, b"{}").unwrap();
+    let v = look(&b.kai, &w);
+    assert_eq!(v["name"], "峠");
+    assert_eq!(v["warnings"].as_array().unwrap().len(), 1);
+    // そのまま編集を続けられ、壊れた版は上書きしない
+    edit(&b.kai, &w, 2, json!([{"op": "rename", "name": "三"}])).unwrap();
+    let v = look(&b.kai, &w);
+    assert_eq!((v["name"].as_str(), v["warnings"].as_array().unwrap().len()), (Some("三"), 0));
+    assert_eq!(std::fs::read(&last).unwrap(), b"{}");
+    let g = v["generation"].as_u64().unwrap();
+    call(&b.kai, "world_undo", json!({"project": "試作", "world_id": w, "base_generation": g})).unwrap();
+    assert_eq!(look(&b.kai, &w)["name"], "峠");
+}
+
+// Integrity: INV-003, INV-004
+#[test]
+fn stale_and_resent_world_edits_do_not_apply_twice() {
+    let b = bench();
+    let (w, other) = (new_world(&b.kai), new_world(&b.kai));
+    let send = |id: &str, name: &str, g: u64| {
+        call(
+            &b.kai,
+            "world_edit",
+            json!({"project": "試作", "world_id": w, "base_generation": g, "request_id": id, "operations": [{"op": "group", "name": name}]}),
+        )
+    };
+    let one = send("r1", "a", 1).unwrap();
+    assert_eq!(send("r1", "a", 1).unwrap(), one, "再送は、世代が進んでいても同じ答え");
+    assert_eq!(send("r1", "b", 1).unwrap_err().code, "idempotency_mismatch");
+    assert_eq!(send("r2", "b", 1).unwrap_err().code, "conflict");
+    assert_eq!(look(&b.kai, &w)["nodes"].as_array().unwrap().len(), 1);
+    // 別の世界と造形の編集は、この世界の世代を進めない
+    edit(&b.kai, &other, 1, json!([{"op": "group", "name": "x"}])).unwrap();
+    cube(&b.kai, "車");
+    send("r3", "c", 2).unwrap();
+}
+
+#[test]
+fn undo_is_separate_for_each_world_and_for_modeling() {
+    let b = bench();
+    let (w, other) = (new_world(&b.kai), new_world(&b.kai));
+    cube(&b.kai, "車");
+    edit(&b.kai, &w, 1, json!([{"op": "group", "name": "a"}])).unwrap();
+    edit(&b.kai, &other, 1, json!([{"op": "group", "name": "b"}])).unwrap();
+    let step = |t: &str, w: &str, g: u64| call(&b.kai, t, json!({"project": "試作", "world_id": w, "base_generation": g}));
+    step("world_undo", &w, 2).unwrap();
+    let count = |w: &str| look(&b.kai, w)["nodes"].as_array().unwrap().len();
+    assert_eq!((count(&w), count(&other)), (0, 1));
+    assert_eq!(b.store.load().unwrap().state.nodes.len(), 1);
+    b.kai.undo(&b.store, None).unwrap();
+    assert_eq!((count(&w), count(&other)), (0, 1));
+    step("world_redo", &w, 3).unwrap();
+    assert_eq!(count(&w), 1);
+    assert_eq!(step("world_redo", &w, 4).unwrap_err().code, "nothing_to_redo");
+    assert_eq!(step("world_undo", &w, 1).unwrap_err().code, "conflict");
+}
+
+// Integrity: INV-001
+#[test]
+fn projects_without_a_world_stay_in_format_1() {
+    let b = bench();
+    let text = || std::fs::read_to_string(b.store.root().join("project.json")).unwrap();
+    cube(&b.kai, "車");
+    assert!(text().contains("\"format_version\": 1") && !b.store.root().join("worlds").exists());
+    Store::open(b.store.root()).unwrap();
+    assert!(!b.store.root().join("worlds").exists(), "開いただけでは何も足さない");
+    new_world(&b.kai);
+    assert!(text().contains("\"format_version\": 2"));
+    // 世界の無い作品でも、形式 1 で読めないモデルを足せば 2 になる
+    let b = bench();
+    call(&b.kai, "mesh_create_primitive", json!({"project": "試作", "name": "木", "primitive": {"shape": "conifer", "height": 6}}))
+        .unwrap();
+    assert!(std::fs::read_to_string(b.store.root().join("project.json")).unwrap().contains("\"format_version\": 2"));
+}
+
+// Integrity: INV-001, INV-006
+#[test]
+fn models_are_copied_between_projects_with_their_origin() {
+    let b = bench();
+    let car = cube(&b.kai, "車");
+    b.kai.create_project("別の作品").unwrap();
+    let before = std::fs::read(b.store.root().join("project.json")).unwrap();
+    let copy = || {
+        call(&b.kai, "asset_copy", json!({"project": "別の作品", "from_project": "試作", "asset_id": car["asset_id"], "request_id": "c1"}))
+    };
+    let made = copy().unwrap();
+    assert_eq!(copy().unwrap()["revision_id"], made["revision_id"], "再送しても 1 つ");
+    assert_eq!(std::fs::read(b.store.root().join("project.json")).unwrap(), before);
+    let v = call(&b.kai, "revision_inspect", json!({"project": "別の作品", "revision_id": made["revision_id"]})).unwrap();
+    assert_eq!(v["revision"]["provenance"]["params"]["copied_from"]["revision_id"], car["revision_id"]);
+    assert_eq!((&v["matches_record"], &v["revision"]["measurement"]["size"]), (&json!(true), &json!([2.0, 1.0, 4.0])));
+    let e = call(&b.kai, "asset_copy", json!({"project": "別の作品", "from_project": "../外", "asset_id": car["asset_id"]})).unwrap_err();
+    assert_eq!(e.code, "invalid_argument");
+}
+
+// Integrity: INV-006, INV-008
+#[test]
+fn world_images_are_checked_when_registered_and_when_used() {
+    let b = bench();
+    let w = new_world(&b.kai);
+    let sky = kai_core::geom::sky::EnvMap { width: 16, height: 8, data: vec![[0.2, 0.3, 0.5]; 128] };
+    std::fs::write(b.store.root().join("imports/sky.hdr"), sky.write_hdr()).unwrap();
+    std::fs::write(b.store.root().join("imports/bad.hdr"), b"#?RADIANCE\nbroken").unwrap();
+    let add = |p: &str| call(&b.kai, "world_resource_import", json!({"project": "試作", "path": p}));
+    let name = add("imports/sky.hdr").unwrap()["resource"].as_str().unwrap().to_string();
+    assert_eq!(add("imports/bad.hdr").unwrap_err().code, "invalid_file");
+    assert_eq!(add("../sky.hdr").unwrap_err().code, "path_denied");
+    let up = |v: Value| v["light"]["sky_irradiance_kw_m2"][0].as_f64().unwrap();
+    let use_it = |g, mode: &str| {
+        edit(&b.kai, &w, g, json!([{"op": "set_environment", "environment": {"hdri": {"resource": name, "mode": mode}}}])).unwrap()
+    };
+    let computed = up(look(&b.kai, &w));
+    use_it(1, "lighting");
+    assert!((up(look(&b.kai, &w)) - 0.2 * std::f64::consts::PI).abs() < 0.02);
+    // 背景だけのときは照明が変わらず、そう書いてある
+    use_it(2, "backdrop");
+    let v = look(&b.kai, &w);
+    assert_eq!(up(v.clone()), computed);
+    assert!(v["warnings"][0].as_str().unwrap().contains("照明には使っていません"));
+    // 保存した後に書き換えられた画像は使わない
+    std::fs::write(b.store.root().join("resources").join(&name), b"x").unwrap();
+    let fresh = kai_core::Kai::new(b.kai.workspace.clone(), "cli");
+    assert_eq!(call(&fresh, "world_inspect", json!({"project": "試作", "world_id": w})).unwrap_err().code, "corrupt");
+}
+
+#[test]
+fn placing_follows_the_ground_and_groups_keep_positions() {
+    let b = bench();
+    let car = cube(&b.kai, "車");
+    let w = new_world(&b.kai);
+    let slope = json!({"op": "set_terrain", "terrain": {"size_m": 200, "cells": 32, "relief": {"kind": "slope", "grade_percent": 20, "direction_deg": 0}}});
+    let done = edit(&b.kai, &w, 1, json!([slope, {"op": "place", "asset_id": car["asset_id"], "location": [0, 0, 10], "snap": "align"}, {"op": "place", "asset_id": car["asset_id"], "location": [5, 1.5, 10], "snap": "ground"}])).unwrap();
+    let p = call(&b.kai, "world_probe", json!({"project": "試作", "world_id": w, "points": [[0, 10], [500, 0]]})).unwrap();
+    assert!(
+        (p["points"][0]["height_m"].as_f64().unwrap() - 2.0).abs() < 1e-4
+            && (p["points"][0]["slope_deg"].as_f64().unwrap() - 11.31).abs() < 0.01
+    );
+    assert_eq!((&p["points"][0]["inside_terrain"], &p["points"][1]["inside_terrain"]), (&json!(true), &json!(false)));
+    let v = look(&b.kai, &w);
+    // 傾けた箱の底の中心が、ちょうど斜面の上にある
+    let (at, tilt) = (&v["nodes"][0]["location"], v["nodes"][0]["rotation_deg"][0].as_f64().unwrap());
+    let t = 11.31f64.to_radians();
+    assert!((tilt.abs() - 11.31).abs() < 0.02 && (at[1].as_f64().unwrap() - (2.0 + 0.5 * t.cos())).abs() < 1e-3, "{v}");
+    // 水平のまま置いた箱は、指定した分だけ浮く
+    assert!((v["nodes"][1]["location"][1].as_f64().unwrap() - (2.0 + 1.5 + 0.5)).abs() < 1e-3);
+    let place = |i: usize| look(&b.kai, &w)["nodes"][i]["world_size"].clone();
+    let size = place(0);
+    let g =
+        edit(&b.kai, &w, 2, json!([{"op": "group", "name": "組", "location": [3, 0, 0], "children": [done["ids"][1], done["ids"][2]]}]))
+            .unwrap();
+    assert!((place(0)[0].as_f64().unwrap() - size[0].as_f64().unwrap()).abs() < 1e-5);
+    let copy = edit(&b.kai, &w, 3, json!([{"op": "duplicate", "node_id": g["ids"][0], "offset": [20, 0, 0]}])).unwrap();
+    let v = look(&b.kai, &w);
+    assert_eq!(v["nodes"].as_array().unwrap().len(), 6, "まとまりは中身ごと複製する");
+    assert_eq!(v["nodes"][4]["parent"], copy["ids"][0]);
+    edit(&b.kai, &w, 4, json!([{"op": "remove", "id": g["ids"][0]}])).unwrap();
+    let v = look(&b.kai, &w);
+    assert!(
+        (v["nodes"][0]["location"][2].as_f64().unwrap() - 10.0).abs() < 0.2 && v["nodes"][0]["parent"].is_null(),
+        "外しても中身は動かない: {v}"
+    );
+}
+
+#[test]
+fn export_shares_shapes_and_reads_back() {
+    let b = bench();
+    let car = cube(&b.kai, "車");
+    let w = new_world(&b.kai);
+    let ops = json!([{"op": "set_scatter", "name": "箱", "asset_id": car["asset_id"], "rules": {"size": [300, 300], "spacing_m": 6, "scale": [1, 1]}},
+        {"op": "set_camera", "name": "c", "location": [0, 5, 20], "look_at": [0, 0, 0]}]);
+    edit(&b.kai, &w, 1, ops).unwrap();
+    let r = call(&b.kai, "world_export", json!({"project": "試作", "world_id": w, "file": "w.glb"})).unwrap();
+    let n = r["instances"].as_u64().unwrap();
+    assert!(n > 500 && r["bytes"].as_u64().unwrap() < n * 400, "形は 1 つだけ書く: {r}");
+    let back = kai_core::geom::glb::read(&std::fs::read(b.store.root().join("exports/w.glb")).unwrap()).unwrap();
+    assert_eq!(back.parts.len() as u64, n);
+    assert_eq!(
+        call(&b.kai, "world_export", json!({"project": "試作", "world_id": w, "file": "w.glb"})).unwrap_err().code,
+        "already_exists"
+    );
+}
+
+// Integrity: INV-003, INV-004
+#[test]
+fn a_cycles_render_uses_the_version_it_was_asked_for() {
+    let b = bench();
+    let car = cube(&b.kai, "車");
+    let w = new_world(&b.kai);
+    let p: WorldRenderParams = serde_json::from_value(json!({"world_id": w, "width": 512, "height": 256})).unwrap();
+    let e = b.kai.render_world(&b.store, p.clone(), JobOptions::default()).unwrap_err();
+    assert_eq!(e.code, "invalid_argument", "カメラが無ければ始めない");
+    edit(&b.kai, &w, 1, json!([{"op": "place", "asset_id": car["asset_id"]}, {"op": "set_camera", "name": "c", "location": [0, 5, 20], "look_at": [0, 0, 0]}])).unwrap();
+    let opt = || JobOptions { request_id: Some("w1".into()), retry_of: None };
+    let j = b.kai.render_world(&b.store, p.clone(), opt()).unwrap();
+    edit(&b.kai, &w, 2, json!([{"op": "rename", "name": "後から変えた"}])).unwrap();
+    assert_eq!(b.kai.render_world(&b.store, p.clone(), opt()).unwrap().id, j.id, "世界が進んでも、再送は同じジョブ");
+    let other = WorldRenderParams { samples: 7, ..p };
+    assert_eq!(b.kai.render_world(&b.store, other, opt()).unwrap_err().code, "idempotency_mismatch");
+    let j = b.kai.wait_job(&b.store, &j.id, Duration::from_secs(20)).unwrap();
+    assert_eq!(j.status, kai_core::job::JobStatus::Succeeded, "{:?}", j.error);
+    assert_eq!(j.params["head"]["seq"], 1);
+    let path = j.result.unwrap()["path"].as_str().unwrap().to_string();
+    assert!(Path::new(b.store.root()).join(path).is_file());
+}

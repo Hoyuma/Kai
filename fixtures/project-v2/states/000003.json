@@ -1,0 +1,78 @@
+{
+  "seq": 3,
+  "parent": {
+    "seq": 2,
+    "sha256": "8002ec38956920aa87b13184b5666efe63fab2576031dac71fba05338b3d452a"
+  },
+  "created_at": "2026-12-28T03:36:01Z",
+  "origin": "cli",
+  "label": "寸法・材質を変更",
+  "assets": [
+    {
+      "id": "ast_8225c03967264a4e91cd7a9cc5c7063e",
+      "name": "車の代わり",
+      "current": "rev_d5a3ad3ae7c94ebfa55810425f81466a"
+    },
+    {
+      "id": "ast_007d148c6f0e4986a2ca334a3495adb7",
+      "name": "針葉樹",
+      "current": "rev_3993dcd2b7f5439a99a2c0d4b3e661b2"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "nod_349b57a915eb43b8b6bcf18fcf1f4436",
+      "name": "車の代わり",
+      "parent": null,
+      "asset": "ast_8225c03967264a4e91cd7a9cc5c7063e",
+      "transform": {
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "material": null,
+      "visible": true,
+      "keyframes": []
+    },
+    {
+      "id": "nod_4158e2a9f7fb40e095a569e41acb3f40",
+      "name": "針葉樹",
+      "parent": null,
+      "asset": "ast_007d148c6f0e4986a2ca334a3495adb7",
+      "transform": {
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "material": null,
+      "visible": true,
+      "keyframes": []
+    }
+  ]
+}

@@ -27,6 +27,9 @@ pub enum Msg {
     OpenFolder(PathBuf),
     Done(Result<String, KaiError>),
     Phone(crate::phone::News),
+    World(crate::world::News),
+    /// 選ぶのをやめた
+    Nothing,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -79,6 +82,11 @@ pub struct App {
     pub phone: crate::phone::Phone,
     pub tab: crate::panels::Tab,
     pub memory: (Instant, Option<u64>),
+    /// 造形・世界・撮影
+    pub stage: crate::world::Stage,
+    pub studio: crate::world::Studio,
+    /// 入力途中の名前 (ID ごと)
+    pub names: HashMap<String, String>,
 }
 
 impl App {
@@ -101,6 +109,9 @@ impl App {
             phone: Default::default(),
             tab: crate::panels::Tab::Jobs,
             memory: (Instant::now(), None),
+            stage: crate::world::Stage::Modeling,
+            studio: Default::default(),
+            names: HashMap::new(),
         };
         app.background(&cc.egui_ctx, |kai| Msg::Engines(kai.engines()));
         crate::phone::watch(&app.kai, &app.tx, &cc.egui_ctx, app.phone.opened.clone());
@@ -137,6 +148,9 @@ impl App {
                     self.say(w.clone(), WARN);
                 }
                 self.view.reset();
+                // 裏で動いている仕事の結果は、前の作品のものなので受け取らない
+                self.studio = Default::default();
+                self.names.clear();
                 self.show_open = None;
                 self.new_name = None;
                 *self.phone.opened.lock().unwrap() = Some(store.clone());
@@ -199,6 +213,8 @@ impl App {
                 Msg::Done(Ok(s)) => self.say(s, GOOD),
                 Msg::Done(Err(e)) => self.say(e.message, BAD),
                 Msg::Phone(n) => self.phone_news(n),
+                Msg::World(n) => self.studio_news(n),
+                Msg::Nothing => {}
             }
         }
         let Some(open) = &mut self.open else { return };
@@ -369,10 +385,22 @@ impl eframe::App for App {
         if let Some(o) = &mut self.open {
             o.discard = o.discard.saturating_sub(1);
         }
+        if self.studio.playing {
+            let d = self.studio.loaded.as_ref().map_or(0.0, |l| l.state.duration());
+            self.studio.time += ctx.input(|i| i.stable_dt).min(0.1);
+            if d <= 0.0 {
+                self.studio.playing = false;
+            } else if self.studio.time > d {
+                self.studio.time %= d;
+            }
+            ctx.request_repaint();
+        }
+        self.studio_step(&ctx);
         self.panels(ui);
         self.viewport(ui, frame);
         self.dialogs(&ctx);
         self.phone_window(&ctx);
+        self.world_window(&ctx);
         self.toasts(&ctx);
     }
 

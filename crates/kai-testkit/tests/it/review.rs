@@ -8,6 +8,9 @@ use std::sync::Arc;
 
 pub struct NoGpu;
 impl PreviewRenderer for NoGpu {
+    fn render_world(&self, _: &kai_core::world::WorldRequest) -> kai_core::Result<kai_core::world::WorldImage> {
+        unreachable!()
+    }
     fn render(&self, _: &PreviewRequest) -> Result<Vec<u8>> {
         Ok(vec![])
     }

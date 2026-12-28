@@ -1,8 +1,9 @@
 //! プロジェクトフォルダの読み書き。不変の版と、差し替える 1 つのポインタ (ADR 0003)。
 
 use crate::model::*;
+use crate::world::WorldState;
 use crate::{KaiError, Result, paths, time};
-use kai_geom::{Model, Part, glb};
+use kai_geom::{Model, glb};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -127,6 +128,8 @@ pub struct Tx<'a> {
     store: &'a Store,
     _lock: File,
     pub snap: Snapshot,
+    /// 形式 1 では表せないものを書く
+    format_2: bool,
 }
 
 impl Store {
@@ -155,7 +158,7 @@ impl Store {
         let head = store.write_state(&state)?;
         store.write_project(&ProjectFile {
             format: FORMAT.into(),
-            format_version: FORMAT_VERSION,
+            format_version: BASE_VERSION,
             id: new_id("prj"),
             name: name.into(),
             created_at: time::now(),
@@ -165,6 +168,7 @@ impl Store {
             head,
             redo: vec![],
             applied: vec![],
+            worlds: vec![],
         })?;
         Ok(store)
     }
@@ -175,7 +179,7 @@ impl Store {
         }
         let store = Store { root: root.to_path_buf(), fault: None };
         // 内部のフォルダがリンクだと、中を読むつもりで外へ出てしまう。読む前に断る (INV-006)
-        for d in DIRS {
+        for d in DIRS.into_iter().chain(["worlds", "resources"]) {
             store.path(d)?;
         }
         store.load()?;
@@ -232,12 +236,79 @@ impl Store {
     }
 
     fn read_state(&self, head: &HeadRef) -> Result<SceneState> {
-        let bytes = fs::read(self.path(&format!("states/{:06}.json", head.seq))?)
-            .map_err(|e| KaiError::corrupt(format!("シーンの版 {} がありません: {e}", head.seq)))?;
+        self.read_version("states", "シーン", head)
+    }
+
+    fn read_version<T: DeserializeOwned>(&self, dir: &str, what: &str, head: &HeadRef) -> Result<T> {
+        let bytes = fs::read(self.path(&format!("{dir}/{:06}.json", head.seq))?)
+            .map_err(|e| KaiError::corrupt(format!("{what}の版 {} がありません: {e}", head.seq)))?;
         if sha256(&bytes) != head.sha256 {
-            return Err(KaiError::corrupt(format!("シーンの版 {} の内容が記録と一致しません", head.seq)));
+            return Err(KaiError::corrupt(format!("{what}の版 {} の内容が記録と一致しません", head.seq)));
         }
-        parse(&bytes, "シーン")
+        parse(&bytes, what)
+    }
+
+    /// 世界の今の版。壊れていれば、1 つ前の保存が指す版で開き、理由を添える。
+    pub fn load_world(&self, project: &ProjectFile, id: &str) -> Result<(WorldRef, WorldState, Vec<String>)> {
+        let find = |p: &ProjectFile| p.worlds.iter().find(|w| w.id == id).cloned();
+        let r = find(project).ok_or_else(|| KaiError::not_found(format!("世界 {id} がありません")))?;
+        // ID は project.json の中の文字なので、フォルダの名前に使う前に形を確かめる (INV-006)
+        if !valid_id(id, "wld") {
+            return Err(KaiError::corrupt("世界の ID の形式が不正です"));
+        }
+        let dir = format!("worlds/{id}");
+        match self.read_version(&dir, "世界", &r.head) {
+            Ok(s) => Ok((r, s, vec![])),
+            Err(e) => {
+                let bak: ProjectFile =
+                    fs::read(self.path("project.json.bak")?).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or_else(|| e.clone())?;
+                let old = find(&bak).ok_or_else(|| e.clone())?;
+                let s = self.read_version(&dir, "世界", &old.head).map_err(|_| e.clone())?;
+                Ok((WorldRef { generation: r.generation, ..old }, s, vec![format!("{}。1 つ前の版で開きました", e.message)]))
+            }
+        }
+    }
+
+    /// 世界の、決まった 1 つの版。
+    pub(crate) fn world_version(&self, id: &str, head: &HeadRef) -> Result<WorldState> {
+        if !valid_id(id, "wld") {
+            return Err(KaiError::invalid("世界の ID の形式が不正です"));
+        }
+        self.read_version(&format!("worlds/{id}"), "世界", head)
+    }
+
+    fn write_world(&self, id: &str, s: &WorldState) -> Result<HeadRef> {
+        // ジャンクションを挟まれて外へ書くのを防ぐため、作る前と後の両方で確かめる
+        fs::create_dir_all(self.path(&format!("worlds/{id}"))?)?;
+        let bytes = to_json(s)?;
+        write_atomic(&self.path(&format!("worlds/{id}/{:06}.json", s.seq))?, &bytes)?;
+        Ok(HeadRef { seq: s.seq, sha256: sha256(&bytes) })
+    }
+
+    /// 世界が使う画像を、中身のハッシュの名前で置く。
+    pub(crate) fn add_resource(&self, ext: &str, bytes: &[u8]) -> Result<String> {
+        fs::create_dir_all(self.path("resources")?)?;
+        let name = format!("{}.{ext}", sha256(bytes));
+        let path = self.path(&format!("resources/{name}"))?;
+        if path.is_file() && self.resource(&name).is_ok() {
+            return Ok(name);
+        }
+        write_atomic(&path, bytes)?;
+        Ok(name)
+    }
+
+    /// 置いたときのハッシュと照合して読む。
+    pub(crate) fn resource(&self, name: &str) -> Result<Vec<u8>> {
+        let sha = name.split('.').next().unwrap_or("");
+        if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) || name.contains(['/', '\\']) {
+            return Err(KaiError::invalid("画像の名前が不正です。world_resource_import が返した名前を使ってください"));
+        }
+        let bytes =
+            fs::read(self.path(&format!("resources/{name}"))?).map_err(|_| KaiError::not_found(format!("画像 {name} がありません")))?;
+        if sha256(&bytes) != sha {
+            return Err(KaiError::corrupt("世界が使う画像が、保存後に書き換えられています"));
+        }
+        Ok(bytes)
     }
 
     pub fn load(&self) -> Result<Snapshot> {
@@ -252,7 +323,17 @@ impl Store {
                 warnings.push(format!("{}。1 つ前の版で開きました", e.message));
                 // 適用済みの依頼や、やり直しの列も、戻した版のものに揃える。失われた変更を「適用済み」と答えないため。
                 // 世代だけは進んだ値を保ち、古い編集を見分けられるようにする
-                Ok(Snapshot { project: ProjectFile { generation: project.generation, ..bak }, state, warnings })
+                // 世界は造形と別に進むので、戻さない
+                Ok(Snapshot {
+                    project: ProjectFile {
+                        generation: project.generation,
+                        format_version: project.format_version,
+                        worlds: project.worlds,
+                        ..bak
+                    },
+                    state,
+                    warnings,
+                })
             }
         }
     }
@@ -270,7 +351,7 @@ impl Store {
     pub fn begin(&self) -> Result<Tx<'_>> {
         let lock = lock_file(&self.path(".lock")?, Duration::from_secs(10))?
             .ok_or_else(|| KaiError::new("busy", "ほかの界がこのプロジェクトに書き込み中です。少し待ってやり直してください"))?;
-        Ok(Tx { store: self, _lock: lock, snap: self.load()? })
+        Ok(Tx { store: self, _lock: lock, snap: self.load()?, format_2: false })
     }
 
     // ---- リビジョン ----
@@ -321,16 +402,7 @@ impl Store {
 
 pub fn build_recipe(r: &Recipe) -> Result<Model> {
     r.material.check()?;
-    Ok(Model {
-        parts: vec![Part {
-            name: r.primitive.label().into(),
-            parent: None,
-            object: None,
-            mesh: r.primitive.build()?,
-            material: r.material.clone(),
-        }],
-        warnings: vec![],
-    })
+    Ok(Model { parts: r.primitive.parts(&r.material)?, warnings: vec![] })
 }
 
 /// 時間内に取れなければ None。プロセスが落ちれば OS が解放する。
@@ -435,19 +507,71 @@ impl Tx<'_> {
         let head = self.store.write_state(&state)?;
         self.store.fault("commit.state")?;
         let mut next = ProjectFile { head, redo: vec![], ..p.clone() };
-        if let Some(id) = &edit.request_id {
-            next.applied.push(Applied {
-                request_id: id.clone(),
-                payload_sha256: sha256(edit.payload.as_bytes()),
-                result: serde_json::to_value(result).map_err(|e| KaiError::new("internal", e.to_string()))?,
-            });
-            let extra = next.applied.len().saturating_sub(MAX_APPLIED);
-            next.applied.drain(..extra);
-        }
+        remember(&mut next, edit, result)?;
         self.finish(next, state)
     }
 
+    /// 形式 1 では表せないものを書く前に呼ぶ。
+    pub fn need_format_2(&mut self) {
+        self.format_2 = true;
+    }
+
+    /// 世界の新しい版を書き、最後に `project.json` を差し替える。`state.seq` と `parent` はここで決める。
+    pub fn commit_world<T: Serialize>(mut self, edit: &Edit, id: &str, mut state: WorldState, result: &T) -> Result<WorldRef> {
+        self.need_format_2();
+        // 今の版が壊れていれば、読めた版を親にする
+        let old = match self.snap.project.worlds.iter().any(|w| w.id == id) {
+            true => Some(self.store.load_world(&self.snap.project, id)?.0),
+            false => None,
+        };
+        let mut seq = old.as_ref().map_or(0, |w| w.head.seq.max(w.redo.iter().map(|r| r.seq).max().unwrap_or(0)) + 1);
+        while self.store.path(&format!("worlds/{id}/{seq:06}.json"))?.exists() {
+            seq += 1;
+        }
+        state.seq = seq;
+        state.parent = old.as_ref().map(|w| w.head.clone());
+        state.created_at = time::now();
+        state.origin = edit.origin.clone();
+        state.label = edit.label.clone();
+        let head = self.store.write_world(id, &state)?;
+        self.store.fault("commit.state")?;
+        let made = WorldRef { id: id.into(), generation: old.map_or(1, |w| w.generation + 1), head, redo: vec![] };
+        let mut next = self.snap.project.clone();
+        match next.worlds.iter_mut().find(|w| w.id == id) {
+            Some(w) => *w = made.clone(),
+            None => next.worlds.push(made.clone()),
+        }
+        remember(&mut next, edit, result)?;
+        let state = self.snap.state.clone();
+        self.finish(next, state)?;
+        Ok(made)
+    }
+
+    /// 世界だけを 1 つ戻す・進める。
+    pub fn step_world(self, id: &str, forward: bool) -> Result<WorldRef> {
+        let (mut w, now, _) = self.store.load_world(&self.snap.project, id)?;
+        let to = if forward {
+            w.redo.pop().ok_or_else(|| KaiError::new("nothing_to_redo", "やり直す操作はありません"))?
+        } else {
+            now.parent.ok_or_else(|| KaiError::new("nothing_to_undo", "これより前の状態はありません"))?
+        };
+        self.store.read_version::<WorldState>(&format!("worlds/{id}"), "世界", &to)?;
+        let from = std::mem::replace(&mut w.head, to);
+        if !forward {
+            w.redo.push(from);
+        }
+        w.generation += 1;
+        let mut next = self.snap.project.clone();
+        *next.worlds.iter_mut().find(|x| x.id == id).expect("loaded") = w.clone();
+        let state = self.snap.state.clone();
+        self.finish(next, state)?;
+        Ok(w)
+    }
+
     fn finish(self, mut next: ProjectFile, state: SceneState) -> Result<Snapshot> {
+        if self.format_2 || state.nodes.iter().any(|n| !n.materials.is_empty() || n.material.as_ref().is_some_and(newer_material)) {
+            next.format_version = FORMAT_VERSION;
+        }
         next.generation += 1;
         if self.snap.warnings.is_empty() {
             write_atomic(&self.store.path("project.json.bak")?, &to_json(&self.snap.project)?)?;
@@ -472,4 +596,23 @@ impl Tx<'_> {
         next.head = head;
         self.finish(next, state)
     }
+}
+
+/// 適用した依頼を覚える。
+fn remember<T: Serialize>(next: &mut ProjectFile, edit: &Edit, result: &T) -> Result<()> {
+    if let Some(id) = &edit.request_id {
+        next.applied.push(Applied {
+            request_id: id.clone(),
+            payload_sha256: sha256(edit.payload.as_bytes()),
+            result: serde_json::to_value(result).map_err(|e| KaiError::new("internal", e.to_string()))?,
+        });
+        let extra = next.applied.len().saturating_sub(MAX_APPLIED);
+        next.applied.drain(..extra);
+    }
+    Ok(())
+}
+
+/// 形式 1 の界が読めない指定を含む材質か。
+pub fn newer_material(m: &kai_geom::Material) -> bool {
+    m.alpha_mode != kai_geom::AlphaMode::Opaque || m.clearcoat != 0.0 || m.clearcoat_roughness != 0.0
 }

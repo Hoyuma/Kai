@@ -1,0 +1,27 @@
+{
+  "format": "kai.project",
+  "format_version": 2,
+  "id": "prj_d41edf00aef645e3bb7e0aae19c6b977",
+  "name": "v2",
+  "created_at": "2026-12-28T03:35:59Z",
+  "units": "meter",
+  "axes": "right_handed_y_up",
+  "generation": 5,
+  "head": {
+    "seq": 2,
+    "sha256": "8002ec38956920aa87b13184b5666efe63fab2576031dac71fba05338b3d452a"
+  },
+  "redo": [],
+  "applied": [],
+  "worlds": [
+    {
+      "id": "wld_e230436f95ff441a94e278ef29770f47",
+      "generation": 2,
+      "head": {
+        "seq": 1,
+        "sha256": "3bb9803fc20dc025e799261458f5ac401584a10cb3ae06be4ddff3fa58663c9f"
+      },
+      "redo": []
+    }
+  ]
+}

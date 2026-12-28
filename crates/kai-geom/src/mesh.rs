@@ -1,3 +1,4 @@
+use crate::Textures;
 use glam::{Mat3, Mat4, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -7,6 +8,8 @@ pub struct Mesh {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub uvs: Vec<[f32; 2]>,
+    /// 2 組目の UV。無ければ空
+    pub uvs1: Vec<[f32; 2]>,
     pub indices: Vec<u32>,
 }
 
@@ -45,6 +48,7 @@ impl Mesh {
             positions: self.positions.iter().map(|p| m.transform_point3(Vec3::from(*p)).to_array()).collect(),
             normals: self.normals.iter().map(|n| (normal * Vec3::from(*n)).try_normalize().unwrap_or(Vec3::Y).to_array()).collect(),
             uvs: self.uvs.clone(),
+            uvs1: self.uvs1.clone(),
             indices,
         }
     }
@@ -66,6 +70,33 @@ pub struct Material {
     pub emissive: [f32; 3],
     #[serde(default)]
     pub double_sided: bool,
+    /// 透け方。base_color の 4 つ目 (とテクスチャの A) の使い方を決める
+    #[serde(default, skip_serializing_if = "AlphaMode::is_opaque")]
+    pub alpha_mode: AlphaMode,
+    /// 塗装の上の透明な層 (0〜1)。屈折率 1.5
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub clearcoat: f32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub clearcoat_roughness: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlphaMode {
+    #[default]
+    Opaque,
+    /// 0.5 未満を切り抜く
+    Mask,
+    /// 奥のものと混ぜる。屈折はしない
+    Blend,
+}
+impl AlphaMode {
+    fn is_opaque(&self) -> bool {
+        *self == Self::Opaque
+    }
+}
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
 }
 
 fn default_name() -> String {
@@ -87,6 +118,9 @@ impl Default for Material {
             roughness: default_roughness(),
             emissive: [0.0; 3],
             double_sided: false,
+            alpha_mode: AlphaMode::Opaque,
+            clearcoat: 0.0,
+            clearcoat_roughness: 0.0,
         }
     }
 }
@@ -94,8 +128,10 @@ impl Default for Material {
 impl Material {
     pub fn check(&self) -> Result<(), crate::GeomError> {
         let unit = |v: f32| (0.0..=1.0).contains(&v);
-        if !self.base_color.iter().all(|v| unit(*v)) || !unit(self.metallic) || !unit(self.roughness) {
-            return Err(crate::GeomError::new("invalid_argument", "材質の色・金属・粗さは 0〜1 で指定してください"));
+        if !self.base_color.iter().all(|v| unit(*v))
+            || ![self.metallic, self.roughness, self.clearcoat, self.clearcoat_roughness].into_iter().all(unit)
+        {
+            return Err(crate::GeomError::new("invalid_argument", "材質の色・金属・粗さ・クリアコートは 0〜1 で指定してください"));
         }
         if !self.emissive.iter().all(|v| v.is_finite() && (0.0..=1000.0).contains(v)) {
             return Err(crate::GeomError::new("invalid_argument", "発光は 0〜1000 で指定してください"));
@@ -113,6 +149,7 @@ pub struct Part {
     pub object: Option<String>,
     pub mesh: Mesh,
     pub material: Material,
+    pub textures: Textures,
 }
 
 impl Part {
