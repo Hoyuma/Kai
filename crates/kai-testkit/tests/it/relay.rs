@@ -182,10 +182,10 @@ fn a_review_reaches_the_phone_and_the_reply_comes_back_once() {
     let got = tools::call(&r.ai, "review_receive", json!({})).unwrap().value;
     assert_eq!((got["received"].as_array().unwrap().len(), got["received"][0]["project"].as_str()), (1, Some("試作")), "{got}");
     assert_eq!(r.b.store.reviews().unwrap()[0].reply.comments[0].text, "角を丸く");
-    assert_eq!(r.ui.receive_replies().unwrap(), json!({"received": [], "waiting": []}));
+    assert_eq!(r.ui.receive_replies(&[]).unwrap(), json!({"received": [], "waiting": []}));
     // 受け取った後に同じ返事が届いても、記録は増えない
     r.phone("POST", &format!("{path}/reply"), &cookie, &r.reply());
-    r.ui.receive_replies().unwrap();
+    r.ui.receive_replies(&[]).unwrap();
     assert_eq!(r.b.store.reviews().unwrap().len(), 1);
     let after = r.b.store.load().unwrap();
     assert_eq!((after.state, after.project.generation), (before.state, before.project.generation));
@@ -217,7 +217,7 @@ fn nothing_is_sent_until_a_person_sets_the_destination_and_allows_the_ai() {
     r.ui.relay_forget().unwrap();
     r.wire.sent.lock().unwrap().clear();
     assert_eq!(ask(&r.ai).unwrap_err(), "not_configured");
-    assert_eq!(r.ui.receive_replies().unwrap_err().code, "not_configured");
+    assert_eq!(r.ui.receive_replies(&[]).unwrap_err().code, "not_configured");
     assert_eq!(ask(&r.b.kai).unwrap_err(), "unsupported");
     assert!(r.wire.sent.lock().unwrap().is_empty());
 }
@@ -370,6 +370,27 @@ fn a_code_works_once_for_ten_minutes_and_dies_after_wrong_guesses() {
     assert_eq!(r.phone("GET", "/", c, &json!({})).status, 401);
 }
 
+#[test]
+fn a_reply_reaches_a_project_opened_from_another_folder() {
+    let r = rig();
+    // 保存先の外へ移した作品を、画面で開いて送る
+    let outside = r.b.dir.path().join("ほかの場所");
+    std::fs::rename(r.b.store.root(), &outside).unwrap();
+    let store = kai_core::Store::open(&outside).unwrap();
+    let p: ReviewParams = serde_json::from_value(json!({"revision_ids": [r.made.revision_id], "frames": 0})).unwrap();
+    let job = r.ui.export_review(&store, p, JobOptions::default()).unwrap().id;
+    let share = r.ui.share_review(&store, &job, 7, None).unwrap();
+    let print = kai_core::review::fingerprint(&store.load_model(&store.revision(&r.made.revision_id).unwrap()).unwrap());
+    let reply = json!({"format": "kai.review", "version": 1, "revision_id": r.made.revision_id, "fingerprint": print, "verdict": "hold",
+        "comments": [], "created_at": "2026-12-28T00:00:00.000Z"});
+    assert_eq!(r.phone("POST", &format!("{}/reply", Rig::path(&share)), &r.pair(), &reply).status, 200);
+    // 開いていない間は、理由を付けて預かったまま。開いていれば届く
+    assert_eq!(r.ai.receive_replies(&[]).unwrap()["waiting"][0]["error"]["code"], "not_found");
+    let got = r.ui.receive_replies(std::slice::from_ref(&store)).unwrap();
+    assert_eq!((got["received"].as_array().unwrap().len(), got["waiting"].as_array().unwrap().len()), (1, 0), "{got}");
+    assert_eq!(store.reviews().unwrap().len(), 1);
+}
+
 // Integrity: INV-003
 #[test]
 fn a_reply_that_does_not_match_is_kept_waiting_with_a_reason() {
@@ -387,7 +408,7 @@ fn a_reply_that_does_not_match_is_kept_waiting_with_a_reason() {
     assert_eq!(send("revision_id", json!(format!("rev_{}", "a".repeat(32)))), 200);
     // 受け取れないものがあっても、後ろの正しい返事は届く
     assert_eq!(send("verdict", json!("accept")), 200);
-    let got = r.ui.receive_replies().unwrap();
+    let got = r.ui.receive_replies(&[]).unwrap();
     let codes: Vec<&str> = got["waiting"].as_array().unwrap().iter().map(|w| w["error"]["code"].as_str().unwrap()).collect();
     assert_eq!((codes, got["received"].as_array().unwrap().len()), (vec!["conflict", "not_found"], 1), "{got}");
     assert_eq!(r.ui.relay_state().unwrap()["waiting_replies"], 2);

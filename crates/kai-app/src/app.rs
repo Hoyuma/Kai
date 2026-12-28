@@ -103,7 +103,7 @@ impl App {
             memory: (Instant::now(), None),
         };
         app.background(&cc.egui_ctx, |kai| Msg::Engines(kai.engines()));
-        crate::phone::watch(&app.kai, &app.tx, &cc.egui_ctx);
+        crate::phone::watch(&app.kai, &app.tx, &cc.egui_ctx, app.phone.opened.clone());
         match project {
             Some(p) => app.open_folder(&cc.egui_ctx, p),
             None => app.show_open = Some(app.kai.list_projects().unwrap_or_default()),
@@ -139,6 +139,7 @@ impl App {
                 self.view.reset();
                 self.show_open = None;
                 self.new_name = None;
+                *self.phone.opened.lock().unwrap() = Some(store.clone());
                 self.open = Some(Open {
                     watch: watch::start(self.kai.clone(), store.clone(), ctx.clone()),
                     snap,

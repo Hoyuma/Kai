@@ -227,7 +227,8 @@ impl Kai {
     }
 
     /// 返事を、対象の版を持つプロジェクトへ残す。残せてから預かり先を消す。
-    pub fn receive_replies(&self) -> Result<Value> {
+    /// `opened` は、保存先の外のフォルダから開いているプロジェクト。
+    pub fn receive_replies(&self, opened: &[Store]) -> Result<Value> {
         let p = self.peer()?;
         let (mut received, mut waiting, mut after) = (Vec::new(), Vec::new(), 0);
         loop {
@@ -236,7 +237,7 @@ impl Kai {
             for r in &list {
                 let (id, body) = (r["id"].as_str().unwrap_or(""), r["body"].as_str().unwrap_or(""));
                 check_id(id, "rpl")?;
-                match self.file_reply(body) {
+                match self.file_reply(body, opened) {
                     Ok((project, review)) => {
                         p.delete(&format!("replies/{id}"))?;
                         received.push(json!({"project": project, "review": review}));
@@ -251,15 +252,20 @@ impl Kai {
         }
     }
 
-    fn file_reply(&self, body: &str) -> Result<(String, review::Review)> {
+    fn file_reply(&self, body: &str, opened: &[Store]) -> Result<(String, review::Review)> {
         let id = review::parse(body)?.revision_id;
+        if let Some(store) = opened.iter().find(|s| s.revision(&id).is_ok()) {
+            return Ok((store.load()?.project.name, self.import_review(store, body)?));
+        }
         for name in self.list_projects()?.iter().filter_map(|v| v["project"].as_str()) {
             let Ok(store) = self.open_project(name) else { continue };
             if store.revision(&id).is_ok() {
                 return Ok((name.into(), self.import_review(&store, body)?));
             }
         }
-        Err(KaiError::not_found("この返事の対象の版が、この保存先のプロジェクトにありません"))
+        Err(KaiError::not_found(
+            "この返事の対象の版が、この保存先のプロジェクトにありません。ほかのフォルダの作品なら、界で開くと受け取れます",
+        ))
     }
 
     /// 端末を 1 台登録するためのコード。前のコードは使えなくなる。

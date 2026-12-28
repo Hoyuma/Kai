@@ -2,9 +2,10 @@
 
 use crate::app::{ACCENT, App, BAD, GOOD, MUTED, Msg, WARN};
 use eframe::egui::{self, RichText};
-use kai_core::{Kai, KaiError};
+use kai_core::{Kai, KaiError, Store};
 use serde_json::Value;
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// 返事を取りに行く間隔
@@ -29,12 +30,15 @@ pub struct Phone {
     state: Value,
     code: Option<(String, Instant)>,
     trouble: String,
+    /// いま開いている作品。返事を待つ裏の処理と共有する
+    pub opened: Arc<Mutex<Option<Store>>>,
     /// もう一度押すと外す・消すもの
     sure: Option<String>,
 }
 
 /// 界を開いている間、設定してあれば返事を取りに行く。つながらない間は黙って次を待つ。
-pub fn watch(kai: &Kai, tx: &Sender<Msg>, ctx: &egui::Context) {
+/// 開いている作品が保存先の外にあっても届くよう、それも探す。
+pub fn watch(kai: &Kai, tx: &Sender<Msg>, ctx: &egui::Context, opened: Arc<Mutex<Option<Store>>>) {
     let (kai, tx, ctx) = (kai.clone(), tx.clone(), ctx.clone());
     std::thread::spawn(move || {
         let first = kai.relay_settings();
@@ -42,8 +46,10 @@ pub fn watch(kai: &Kai, tx: &Sender<Msg>, ctx: &egui::Context) {
             return;
         }
         loop {
+            // 通信の間は鍵を放しておく。持ったままだと、画面が作品を開くのを待たせる
+            let stores: Vec<Store> = opened.lock().unwrap().iter().cloned().collect();
             if kai.relay_settings().is_ok_and(|s| s["configured"] == true)
-                && let Ok(v) = kai.receive_replies()
+                && let Ok(v) = kai.receive_replies(&stores)
                 && v["received"].as_array().is_some_and(|a| !a.is_empty())
             {
                 if tx.send(Msg::Phone(News::Replies(v))).is_err() {
@@ -237,7 +243,7 @@ impl App {
         }
         ui.separator();
         if self.confirm(ui, "この PC の設定を消す", "settings") {
-            self.phone = Phone { show: true, ..Default::default() };
+            self.phone = Phone { show: true, opened: self.phone.opened.clone(), ..Default::default() };
             self.phone_task(&ctx, |k| News::Settings(k.relay_forget().and_then(|()| k.relay_settings())));
         }
     }

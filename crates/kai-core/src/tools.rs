@@ -572,7 +572,7 @@ pub fn all() -> Vec<Tool> {
             obj(&[], json!({})),
             |k, v| {
                 let _: NoArg = args(v)?;
-                Ok(k.receive_replies()?.into())
+                Ok(k.receive_replies(&[])?.into())
             },
         ),
     ]
