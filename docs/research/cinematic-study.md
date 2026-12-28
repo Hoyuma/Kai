@@ -1,0 +1,32 @@
+# 冬の峠の比較撮影と UE 5.9 の評価
+
+2026-12-29。Windows 11、i9-9900K、RAM 32 GB、RTX 2070 SUPER 8 GB。開発版 CLI、MCP の実プロセスを使用。作品の複製を別の置き場に作り、決定・送信を行わずに試した。作品・生成スクリプト・UE プロジェクト・キャッシュはリポジトリに含めない。
+
+## 界の原本と各エンジンの担当
+
+- [冬の峠](winter-pass.md) の飛来・着地、照明、カメラを共通にする。world_inspect → mesh_detail → world_edit → world_capture → world_render → world_unreal_export。表面を再生成するときは revision_inspect の生成元と規則を使う。元版を変更せず、別のモデルとして作り、世界では動く物の子に置く。撮影時は同じ world_id・base_generation・camera_id・time を指定する。world_movie は投入時に姿勢列を焼く。静止画の lens は動画に適用しない。
+- 制作用は界の 640×360、プレビューは 1920×1080。映画用の静止画は Cycles で 1920×1080 または 3840×2160。絞りを変えても明るさは維持する。界の表示品質と表面ごとの proxy / preview / film は別々。密度の自動変更、投影面積による LOD 切り替え、骨格変形への追従は未実装。
+- [GLB](https://dev.epicgames.com/documentation/en-us/unreal-engine/gltf-file-format-support-in-unreal-engine) と [Python](https://dev.epicgames.com/documentation/en-us/unreal-engine/scripting-the-unreal-editor-using-python) を使う [独立アダプター](unreal-exchange.md) は静止姿勢の交換用。全キーと配置の編集交換には [USD](https://dev.epicgames.com/documentation/en-us/unreal-engine/universal-scene-description-in-unreal-engine) を候補に残す。同一に再現できない情報は台帳・警告を残す。界から任意の Python や Editor を起動しない。
+
+## 最初の比較
+
+着地 5.95 秒、85 mm、1056×704、high、各回新規 MCP、1回ずつ。モデルの GPU バイトは統計値で、全 VRAM のピークではない。木にも揺れを加えたので細部だけの因果推定には使えない。
+
+|状態|表示三角形|モデル bytes|draw 数|初回 ms|
+|---|---:|---:|---:|---:|
+|元 (世代8)|137206|3147852|12452|661|
+|表面6層と風 (世代9)|466398|16939374|18496|714|
+
+- seed 6、film、variation 0.73。モデル空間で背・頭・尾の scale0 に scale 間隔 0.098 / 0.056 / 0.079 m、法線と上向きの内積 ≥ −0.45 で 600 / 1390 / 517 枚。青灰の石に stone 0.53 m で 2208 個、青い粘板岩に tile 0.34 m で 770 枚、霜の草は平面の x=−7〜−3、z=6〜15 m に grass 0.14 m で 1836 株。輪郭と目地が現れた。草の矩形、足の棒状の関節、白飛びした目が残った。
+- 望遠追従は 39 mm の7キーの視線を保ち、注視点からの距離を 85/39 倍にした。界の MP4 は high 1600×900、30 fps、6 秒、180 枚、ジョブ 32.107 秒。近接は同じ時刻の 85 mm、合焦距離 4.05 m、羽根7枚、OptiX 32 samples。F1.8 で 7.109 秒、F11 で 6.895 秒。頬の鱗と後方の枝を比較し開放側で枝がぼけた。Cycles には界の霞がない。時刻 2.4 秒の交換は 63 配置とカメラ6台、GLB 12712664 bytes。独立 Python の入力検査で69件。UE の照合数とは区別する。
+- 観察用に [イリエワニの目](https://commons.wikimedia.org/wiki/File%3ACrocodile_marin_Thoiry_19801.jpg)、[オオコウモリの翼](https://commons.wikimedia.org/wiki/File%3AGreat_Indian_Flying_Fox_%28Bat%29_%2840813744885%29.jpg)、[ハクトウワシの足](https://commons.wikimedia.org/wiki/File%3ABald_eagle_foot_closeup.jpg) を参照。写真や画素をテクスチャ・学習データ・配布物に使っていない。まぶた、虹彩、腕から伸びる指と翼膜、鉤爪を独自の曲面で造形。再生成は頭・胴・脚・尾に seed 730、variation 0.87、scale0、間隔 0.039 / 0.068 / 0.044 / 0.048 m。脚は下向き、ほかは尾側、後者だけ法線マスク −0.77。4499 / 1567 / 9963 / 1646 枚。
+
+## 採用条件
+
+- [導入](https://dev.epicgames.com/documentation/en-us/unreal-engine/install-unreal-engine) は Launcher 配布の Windows 版 5.9.0 を D の HDD に置く。ソースからのビルドは保守・容量・再配布条件を増やすため行わない。C の空きと [ハードウェア要件](https://dev.epicgames.com/documentation/en-us/unreal-engine/hardware-and-software-specifications-for-unreal-engine) を見て初回のシェーダー構築・キャッシュを別に測る。8 GB では待つだけで解決できない。VRAM が足りない場合は理由を示し、Cycles CPU、領域分割、対象を絞った比較を別々に提案する。
+- [Nanite](https://dev.epicgames.com/documentation/en-us/unreal-engine/nanite-virtualized-geometry-in-unreal-engine) は城壁・岩など静的な不透明メッシュから検証する。翼の変形・透過にはその結果を一般化しない。[PCG](https://dev.epicgames.com/documentation/en-us/unreal-engine/procedural-content-generation-overview-for-unreal-engine) は標高・斜度別の分布を同じ面積で比較する。[Lumen](https://dev.epicgames.com/documentation/en-us/unreal-engine/lumen-technical-details-in-unreal-engine) は対話用、[Path Tracer](https://dev.epicgames.com/documentation/en-us/unreal-engine/path-tracer-in-unreal-engine) と [MRQ](https://dev.epicgames.com/documentation/en-us/unreal-engine/movie-render-pipeline-in-unreal-engine) は完成用候補。タイルは出力の作業領域を減らしてもシーン全体を収められる保証にはならない。カメラの [センサーと焦点距離](https://dev.epicgames.com/documentation/en-us/unreal-engine/cinematic-cameras-in-unreal-engine) を合わせ、同じフレームを出せるまで色や速度の優劣は保留する。
+- [IK Rig / Retargeter](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-animation-retargeting-in-unreal-engine)、Control Rig と Sequencer は翼端・足裏の軌跡を比較する次の段階。現状の受け渡しでは骨格や動画の一致は検証できない。
+
+## 個人の検証と公開の境界
+
+[UE EULA](https://www.unrealengine.com/eula/unrealengine) と導入時の契約を照合する。5.9 の同意画面は 2026-12-10 更新。8(e) の AI 操作は利用者が責任を負う。1・7 節を踏まえて界には自作の呼び出し側だけを置き、Engine Code、ツール、SDK、サンプル、購入素材を同梱しない。17 節で対象になるレンダー済み映像と、実行にエンジンが必要な配布物を区別する。19 節の映像制作専用・非商用・売上等のシート例外には個別の条件がある。アプリ開発を伴うため映像制作だけの例外を前提にしない。公開や商用化の前に対象版の条件、クレジット、利用主体、配布方法を再確認する。[Fab](https://www.fab.com/eula) は個々の素材の許諾・出典・改変・再配布範囲を別途記録する。今回は購入・使用ともなし。
