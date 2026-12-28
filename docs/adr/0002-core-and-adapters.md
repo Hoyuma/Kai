@@ -10,6 +10,7 @@ kai-cli (CLI・MCP) ─┴→ kai-core (Application Service・保存・ジョブ
         └→ kai-render (wgpu) ────────────────────────────────────────────────→ kai-geom
 ```
 
+- 気流の計算は `kai-flow` (wgpu)。`kai-render` と同じ位置に置き、`kai-core` はその約束だけを知る ([ADR 0012](0012-aero.md))。
 - `kai-geom` はファイルもプロセスも GPU も知らない純粋な計算。研究の中核。
 - 外部プロセスの起動は `kai-core::process` だけ。ネットワークを使うコードはどこにも置かない ([ADR 0010](0010-phone-relay.md) で、`kai-net` だけを例外にした)。
 - UI・CLI・MCP は別プロセスで同時に動く。共有する状態は**プロジェクトフォルダだけ**で、書き込みはプロセス間ロックと世代番号で直列にする。常駐サーバーは作らない。
