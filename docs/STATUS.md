@@ -1,6 +1,6 @@
 # STATUS
 
-最終更新: 2026-12-28 / 版 0.2.0 (作成中) / PR [1](https://github.com/Hoyuma/Kai/pull/1) (初期版)・[2](https://github.com/Hoyuma/Kai/pull/2) (SolidCraft)・[4](https://github.com/Hoyuma/Kai/pull/4) (依存の更新)・[5](https://github.com/Hoyuma/Kai/pull/5) (スマホのレビュー) は `main` にマージ済み。[3](https://github.com/Hoyuma/Kai/pull/3) (wgpu 31) は egui と版が合わないため入れずに閉じた
+最終更新: 2026-12-28 / 版 0.3.0 / PR [1](https://github.com/Hoyuma/Kai/pull/1) (初期版)・[2](https://github.com/Hoyuma/Kai/pull/2) (SolidCraft)・[4](https://github.com/Hoyuma/Kai/pull/4) (依存の更新)・[5](https://github.com/Hoyuma/Kai/pull/5) (スマホのレビュー) は `main` にマージ済み。[3](https://github.com/Hoyuma/Kai/pull/3) (wgpu 31) は egui と版が合わないため入れずに閉じた
 
 ## いま動くもの
 
