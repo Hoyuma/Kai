@@ -35,6 +35,9 @@ Claude Code・Codex・その他の自動化に同じ強さで適用する。**AI
 - テストを通すために、assertion を弱める・ignore にする・Guard の例外を足すことをしない。
 - 不変条件のテストを足したら、直前に `// Integrity: INV-xxx` を書き、manifest に登録する。ID は再利用しない。
 - 確かめていないことを「確認済み」と書かない。測っていない数字を載せない。Blender・GPU・画面・Claude Code・Codex は、それぞれ別に確かめる。
+- PC はほかのセッションと分け合う ([ADR 0019](docs/adr/0019-shared-pc-turns.md))。重い検査は `cargo xtask` から流す。順番待ちと時間の上限は xtask が守る。1 つだけ動かすときも `cargo xtask cargo test -p <名前> …` を使い、`cargo test`・`build`・`clippy`・`check` を直接流さない。
+- 「順番待ち」と出たら、そのまま待つ。ほかのセッションの処理を止めない・鍵のファイルを消さない・空くのを見張って自分で始める仕組みを作らない。
+- GPU は `kai-render` の共有の口から使う。テストごとに開かない。
 - 見た目だけの機能を置かない。未実装なら画面と `engine_list` に「未実装」と出す。
 - `crates/kai-net` のほかに通信するコード、任意のコードを実行する口、利用者の設定ファイルを書き換える処理を足さない。
 - 作品・素材・鍵・Blender 本体を Git に入れない。`git add -f` は使わない。
@@ -42,7 +45,7 @@ Claude Code・Codex・その他の自動化に同じ強さで適用する。**AI
 
 ## 終えるとき
 
-1. `cargo xtask full`。Blender・描画・画面に触れたら `cargo xtask e2e` も。依存を変えたら `cargo deny check`。
+1. `cargo xtask full`。Blender・描画・画面に触れたら `cargo xtask full e2e` (順番を持ったまま続ける)。依存を変えたら `cargo deny check`。
 2. 画面を変えたら `docs/design/` のモックとスクリーンショットを直す。
 3. `docs/STATUS.md` に、確かめたこと・確かめていないこと・次の一手・再現コマンドを書く。
 4. 意図した差分だけをコミットする。push と公開は、人に頼まれたときだけ。作者のメールは GitHub の noreply アドレスを使う (公開リポジトリのため)。

@@ -7,7 +7,7 @@ pub struct Rule {
     pub title: &'static str,
 }
 
-pub const RULES: [Rule; 8] = [
+pub const RULES: [Rule; 9] = [
     Rule { id: "AG-DEP-01", title: "クレートの依存は ADR 0002 の向きだけ" },
     Rule { id: "AG-NET-01", title: "通信は crates/kai-net の WinHTTP だけ。HTTP のクレートとソケットは置かない" },
     Rule { id: "AG-PROC-01", title: "外部プロセスの起動は kai-core/src/process.rs だけ" },
@@ -15,6 +15,9 @@ pub const RULES: [Rule; 8] = [
     Rule { id: "AG-GEOM-01", title: "形状エンジンはファイル・プロセス・GPU を知らない" },
     Rule { id: "AG-PY-01", title: "Blender で動くのは界のワーカーだけで、任意のコードを実行しない" },
     Rule { id: "AG-LOG-01", title: "コアは標準出力・標準エラーへ書かない" },
+    Rule {
+        id: "AG-GPU-01", title: "GPU を開くのは kai-render の共有の口と、画面の試験の共有だけ。同時に何度も開け閉めすると止まる"
+    },
     Rule { id: "AG-TEST-01", title: "ignore できるのは理由が e2e で始まるテストだけ" },
 ];
 
@@ -84,8 +87,11 @@ pub fn files(dir: &Path) -> Vec<PathBuf> {
 
 /// 行コメントと、末尾の `#[cfg(test)]` 以降を除く。
 fn code(text: &str) -> String {
-    let body = text.split("#[cfg(test)]").next().unwrap_or("");
-    body.lines().map(|l| if l.trim_start().starts_with("//") { "" } else { l }).collect::<Vec<_>>().join("\n")
+    uncommented(text.split("#[cfg(test)]").next().unwrap_or(""))
+}
+
+fn uncommented(text: &str) -> String {
+    text.lines().map(|l| if l.trim_start().starts_with("//") { "" } else { l }).collect::<Vec<_>>().join("\n")
 }
 
 pub fn check(rel: &str, text: &str) -> Vec<String> {
@@ -143,8 +149,12 @@ pub fn check(rel: &str, text: &str) -> Vec<String> {
             }
         }
     }
-    if area != "src" || krate == "kai-testkit" {
-        return bad;
+    // 固まるのは主に試験なので、GPU だけは試験のコードも見る
+    if !["crates/kai-render/src/headless.rs", "crates/kai-app/src/ui_test.rs"].contains(&rel) {
+        let all = uncommented(text);
+        for w in ["wgpu::Instance", "request_adapter", "request_device"].iter().filter(|w| all.contains(**w)) {
+            hit("AG-GPU-01", w);
+        }
     }
     let c = code(text);
     let mut ban = |rule: &str, words: &[&str]| {
@@ -152,6 +162,9 @@ pub fn check(rel: &str, text: &str) -> Vec<String> {
             hit(rule, w);
         }
     };
+    if area != "src" || krate == "kai-testkit" {
+        return bad;
+    }
     ban("AG-NET-01", &["std::net", "TcpStream", "TcpListener", "UdpSocket", "WinSock", "WinInet"]);
     if krate != "kai-net" {
         ban("AG-NET-01", &["WinHttp"]);
@@ -218,6 +231,9 @@ mod tests {
             ("AG-PY-01", "crates/kai-core/worker/kai_worker.py", "exec(req['code'])"),
             ("AG-PY-01", "crates/kai-core/src/blender.rs", "\"--background\""),
             ("AG-LOG-01", "crates/kai-core/src/x.rs", "println!(\"{prompt}\")"),
+            ("AG-GPU-01", "crates/kai-flow/src/lib.rs", "wgpu::Instance::new(d)"),
+            ("AG-GPU-01", "crates/kai-flow/src/lib.rs", "fn a() {}\n#[cfg(test)]\nmod tests { fn t() { wgpu::Instance::new(d); } }"),
+            ("AG-GPU-01", "crates/kai-cli/tests/it/x.rs", "adapter.request_device(&d)"),
             ("AG-TEST-01", "crates/kai-core/tests/it/x.rs", "#[ignore]"),
             ("AG-TEST-01", "crates/kai-core/tests/it/x.rs", "#[ignore = \"flaky\"]"),
         ] {
@@ -232,6 +248,7 @@ mod tests {
             ("crates/kai-core/src/process.rs", "Command::new(exe)"),
             ("crates/kai-net/src/lib.rs", "WinHttpOpen(a)"),
             ("crates/kai-core/src/store.rs", "fs::rename(a, b)"),
+            ("crates/kai-render/src/headless.rs", "wgpu::Instance::new(d)"),
             ("crates/kai-app/src/x.rs", "// std::fs::write は使わない\nstd::fs::read(font)"),
             ("crates/kai-cli/tests/it/x.rs", "#[ignore = \"e2e: Blender\"]\nCommand::new(x)"),
         ] {

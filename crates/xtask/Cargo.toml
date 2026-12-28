@@ -9,3 +9,6 @@ description = "Kai Architecture Integrity (docs/adr/0006)。Guard・不変条件
 [dependencies]
 serde_json.workspace = true
 sha2.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }

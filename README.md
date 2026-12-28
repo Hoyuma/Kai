@@ -101,7 +101,7 @@ cargo xtask full
 cargo xtask e2e
 ```
 
-`fast` は構造の検査だけ (1 秒程度)、`full` は全テスト、`e2e` は実物の Blender と GPU を使う。決まりは [AGENTS.md](AGENTS.md)。
+`fast` は構造の検査だけ (1 秒程度)、`full` は全テスト、`e2e` は実物の Blender と GPU を使う。重い検査は PC 全体で同時に 1 つだけ動き、使われていれば待つ。決まりは [AGENTS.md](AGENTS.md)。
 
 Blender (GPL) と SolidCraft は同梱せず、利用者が導入したものを別のプロセスとして使う。
 

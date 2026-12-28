@@ -5,10 +5,14 @@
 //!   cargo xtask test   全テストと、登録したテストが本当に走ったかの確認
 //!   cargo xtask e2e    実物の Blender と GPU を使うテスト (この PC でだけ)
 //!   cargo xtask installer  full に合格したものから、インストーラーを作る (ADR 0018)
+//!   cargo xtask cargo <引数>  cargo を 1 つだけ動かす
+//! fast のほかは、PC 全体で同時に 1 つだけ動く (ADR 0019)。full e2e のように並べると、順番を持ったまま続ける
 
+mod group;
 mod guard;
 mod installer;
 mod manifest;
+mod turn;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -28,12 +32,33 @@ fn main() {
         passed.set(passed.get() && ok);
         rows.push((name, ok, note.lines().next().unwrap_or("").into()));
     };
-    if !["fast", "lint", "test", "full", "e2e", "installer"].contains(&mode.as_str()) {
-        eprintln!("使い方: cargo xtask fast | lint | test | full | e2e | installer");
+    let modes: Vec<String> = std::env::args().skip(1).collect();
+    let known = |m: &String| ["fast", "lint", "test", "full", "e2e", "installer"].contains(&m.as_str());
+    if modes.is_empty() || (mode != "cargo" && !modes.iter().all(known)) || (mode == "cargo" && modes.len() == 1) {
+        eprintln!(
+            "使い方: cargo xtask fast | lint | test | full | e2e | installer (full e2e のように並べると、順番を持ったまま続ける)\n        cargo xtask cargo <引数>  cargo を 1 つだけ、順番を守って動かす"
+        );
         std::process::exit(2);
     }
-    let full = mode == "full" || mode == "installer";
-    if mode == "installer" {
+    let has = |m: &str| modes.iter().any(|x| x == m);
+    // fast はコンパイルしないので、いつでも動かせる
+    let _turn = if modes.iter().all(|m| m == "fast") {
+        None
+    } else {
+        turn::take(&root, &modes.join(" ")).unwrap_or_else(|e| {
+            eprintln!("{e}");
+            std::process::exit(1)
+        })
+    };
+    if mode == "cargo" {
+        let r = turn::run(Command::new(cargo_exe()).args(&modes[1..]), turn::limit(20), true);
+        if let Err(e) = &r {
+            eprintln!("{e}");
+        }
+        std::process::exit(i32::from(!matches!(r, Ok((true, _)))));
+    }
+    let full = has("full") || has("installer");
+    if has("installer") {
         step("作れる状態か", &mut || installer::ready(&root));
         if !passed.get() {
             std::process::exit(1);
@@ -41,25 +66,25 @@ fn main() {
     }
     step("Architecture Guard", &mut || guard::run(&root));
     step("Core Invariants", &mut || manifest::check(&root));
-    if full || mode == "lint" {
+    if full || has("lint") {
         step("rustfmt", &mut || cargo(&root, &["fmt", "--all", "--check"]).map(|_| "整形済み".into()));
         step("clippy", &mut || {
             cargo(&root, &["clippy", "-q", "--workspace", "--all-targets", "--", "-D", "warnings"]).map(|_| "警告なし".into())
         });
     }
-    if full || mode == "test" {
+    if full || has("test") {
         step("Tests", &mut || {
             let out = cargo(&root, &["test", "--workspace", "--no-fail-fast"])?;
             manifest::check_ran(&root, &out, "auto")
         });
     }
-    if mode == "e2e" {
+    if has("e2e") {
         step("E2E (Blender・GPU)", &mut || {
             let out = cargo(&root, &["test", "-p", "kai-cli", "-p", "kai-app", "--no-fail-fast", "--", "--ignored"])?;
             manifest::check_ran(&root, &out, "e2e")
         });
     }
-    if mode == "installer" {
+    if has("installer") {
         // 1 つでも不合格なら作らない
         step("インストーラー", &mut || {
             if passed.get() { installer::build(&root) } else { Err("上の不合格を直してから作ります".into()) }
@@ -77,13 +102,15 @@ fn main() {
     std::process::exit(i32::from(failed));
 }
 
+fn cargo_exe() -> String {
+    std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())
+}
+
 fn cargo(root: &Path, args: &[&str]) -> Result<String, String> {
-    let exe = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     // CI は毎回ほぼ最初からビルドするので、依存の最適化を省いて時間を縮める。確かめる内容は変わらない
-    let fast: &[&str] = if std::env::var_os("CI").is_some() { &["--config", "profile.dev.package.\"*\".opt-level=0"] } else { &[] };
-    let o = Command::new(exe).args(fast).args(args).current_dir(root).output().map_err(|e| e.to_string())?;
-    let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-    if o.status.success() {
+    let fast: &[&str] = if turn::ci() { &["--config", "profile.dev.package.\"*\".opt-level=0"] } else { &[] };
+    let (ok, text) = turn::run(Command::new(cargo_exe()).args(fast).args(args).current_dir(root), turn::limit(20), false)?;
+    if ok {
         return Ok(text);
     }
     let lines: Vec<&str> = text.lines().filter(|l| !l.contains("... ok") && !l.trim().is_empty()).collect();
