@@ -211,9 +211,15 @@ addEventListener("resize",()=>{dirty=true});
 // ---- 下から出る紙 ----
 const sheet=$("sheet"),open=(...x)=>{sheet.replaceChildren(...x);sheet.hidden=false;sheet.scrollTop=0},close=()=>{sheet.hidden=true;update()};
 const row=(...b)=>{const d=el("div",null,"seg");d.append(...b);return d},btn=(t,f,on)=>{const b=el("button",t);b.onclick=f;if(on!=null)b.setAttribute("aria-pressed",on);return b};
-function ask(position){const a=el("textarea");a.maxLength=2000;a.placeholder="例: ここの角をもう少し丸く";
-  open(el("h2",position?"この場所へのコメント":"全体へのコメント"),a,row(btn("やめる",close),btn("付ける",()=>{const t=a.value.trim();if(!t)return;
-    R().notes.push({text:t,...(position?{position}:{}),view:{yaw:cam.yaw,pitch:cam.pitch,distance:cam.distance,target:[...cam.target]}});save();close()})));a.focus()}
+// 界が受け取れる大きさの返事だけを渡す。上限の値は界から来る
+const replyText=(r,notes=r.notes)=>JSON.stringify({format:"kai.review",version:1,revision_id:r.id,fingerprint:r.fingerprint,verdict:r.verdict||"revise",comments:notes,created_at:new Date().toISOString()});
+const tooBig=(r,notes=r.notes)=>notes.length>D.limits.comments?`コメントは ${D.limits.comments} 件までです。いまのコメントで一度返事を送ってください`
+  :new TextEncoder().encode(replyText(r,notes)).length>D.limits.bytes?"返事が長すぎます。この文を短くするか、いまのコメントで一度返事を送ってください":"";
+function ask(position){const a=el("textarea"),bad=el("p","","fail");a.maxLength=D.limits.text;a.placeholder="例: ここの角をもう少し丸く";
+  open(el("h2",position?"この場所へのコメント":"全体へのコメント"),a,bad,row(btn("やめる",close),btn("付ける",()=>{const t=a.value.trim();if(!t)return;
+    const n={text:t,...(position?{position}:{}),view:{yaw:cam.yaw,pitch:cam.pitch,distance:cam.distance,target:[...cam.target]}},why=tooBig(R(),[...R().notes,n]);
+    if(why){bad.textContent=why;return}
+    R().notes.push(n);save();close()})));a.focus()}
 function info(){const t=el("table"),rs=D.revisions,tr=(c,h)=>{const r=el("tr");c.forEach(x=>r.append(el(h?"th":"td",x)));t.append(r)},f=(v,n)=>v==null?"—":v.toFixed(n);
   tr(["",...rs.map(r=>"r"+r.number)],1);["X (m)","Y (m)","Z (m)"].forEach((k,i)=>tr([k,...rs.map(r=>f(r.size[i],4))]));
   tr(["体積 (m³)",...rs.map(r=>f(r.volume,6))]);tr(["表面積 (m²)",...rs.map(r=>f(r.area,4))]);tr(["三角形",...rs.map(r=>r.triangles.toLocaleString())]);tr(["作ったもの",...rs.map(r=>r.engine)]);
@@ -225,11 +231,12 @@ function reply(){const r=R(),out=[el("h2",`r${r.number} への返事`)];
   out.push(row(...[["accept","採用"],["revise","直す"],["hold","保留"]].map(([k,n])=>btn(n,()=>{r.verdict=k;save();reply()},r.verdict===k))));
   r.notes.forEach((n,i)=>{const d=el("div",null,"note"),x=btn("消す",()=>{r.notes.splice(i,1);save();reply()});d.append(el("span",i+1),el("div",n.text+(n.position?"":"\n(全体)")),x);out.push(d)});
   out.push(el("p"),row(btn("全体にコメント",()=>ask(null)),btn("閉じる",close)),el("p"));
+  const big=tooBig(r);if(big)out.push(el("p","返事が大きすぎます。コメントをいくつか消してください","fail"));
   const c=btn(r.verdict?"返事をコピー":"採用・直す・保留を選んでください",async()=>{
-    const text=JSON.stringify({format:"kai.review",version:1,revision_id:r.id,fingerprint:r.fingerprint,verdict:r.verdict,comments:r.notes,created_at:new Date().toISOString()});
+    const text=replyText(r);
     try{await navigator.clipboard.writeText(text);c.textContent="コピーしました。AI との会話か、界の画面に貼ってください"}
     catch{const a=el("textarea");a.readOnly=true;a.value=text;c.replaceWith(el("p","下の文字を長押しして、すべてコピーしてください"),a);a.select()}});
-  c.disabled=!r.verdict;c.id="send";out.push(row(c));open(...out)}
+  c.disabled=!r.verdict||!!big;c.id="send";out.push(row(c));open(...out)}
 const key="kai-review:"+D.revisions.map(r=>r.id+"."+r.fingerprint.slice(0,16)).join();
 const save=()=>{try{localStorage.setItem(key,JSON.stringify(D.revisions.map(r=>({n:r.notes,v:r.verdict}))))}catch{}};
 try{JSON.parse(localStorage.getItem(key)||"[]").forEach((s,i)=>{const r=D.revisions[i];if(r&&Array.isArray(s.n)){r.notes=s.n;r.verdict=s.v}})}catch{}

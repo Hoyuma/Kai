@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 const PAGE: &str = include_str!("../assets/review.html");
 pub const MAX_HTML: usize = 15 * 1024 * 1024;
 const MAX_REPLY: usize = 256 * 1024;
+/// 返事と一緒に貼られる、会話の前後の文のために残す分
+const PASTE_MARGIN: usize = 4 * 1024;
 const MAX_COMMENTS: usize = 200;
 const MAX_TEXT: usize = 2000;
 
@@ -76,7 +78,7 @@ pub fn html(project: &str, entries: &[Entry], shader: &str) -> Result<String> {
         .collect();
     let page = PAGE.replacen("/*KAI_SHADER*/", &inert(&json!(shader)), 1).replacen(
         "/*KAI_DATA*/",
-        &inert(&json!({"project": project, "revisions": revisions})),
+        &inert(&json!({"project": project, "revisions": revisions, "limits": {"comments": MAX_COMMENTS, "text": MAX_TEXT, "bytes": MAX_REPLY - PASTE_MARGIN}})),
         1,
     );
     if page.len() > MAX_HTML {

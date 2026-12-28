@@ -122,3 +122,22 @@ fn unsent_comments_are_kept_per_revision() {
     let key = html.lines().find(|l| l.starts_with("const key=")).unwrap();
     assert!(key.contains("r.id") && key.contains("r.fingerprint"), "{key}");
 }
+
+#[test]
+fn the_page_is_told_the_limits_that_the_import_enforces() {
+    let (b, c) = setup();
+    let d = data(&page(&b, &c).1);
+    let limit = |k: &str| d["limits"][k].as_u64().unwrap() as usize;
+    let send = |comments: Vec<String>, around: usize| {
+        let comments: Vec<Value> = comments.into_iter().map(|t| json!({"text": t})).collect();
+        let r = &d["revisions"][0];
+        let reply = json!({"format": "kai.review", "version": 1, "revision_id": r["id"], "fingerprint": r["fingerprint"], "verdict": "hold", "comments": comments, "created_at": "x"}).to_string();
+        (reply.len(), b.kai.import_review(&b.store, &format!("{reply}{}", "x".repeat(around))).map(drop).map_err(|e| e.code))
+    };
+    // 画面が許すぎりぎりの返事は、会話の文が少し付いていても受け取れる
+    assert_eq!(send(vec!["あ".into(); limit("comments")], 0).1, Ok(()));
+    assert_eq!(send(vec!["あ".into(); limit("comments") + 1], 0).1, Err("invalid_argument".into()));
+    let long = "あ".repeat(limit("text"));
+    let fit = (1..).take_while(|n| send(vec![long.clone(); *n], 0).0 <= limit("bytes")).last().unwrap();
+    assert_eq!(send(vec![long; fit], 4000).1, Ok(()));
+}
