@@ -47,6 +47,7 @@ pub struct Open {
     pub models: HashMap<String, Result<Arc<Model>, KaiError>>,
     pub jobs: Vec<Job>,
     pub reviews: Vec<kai_core::review::Review>,
+    pub finals: HashMap<String, watch::Decision>,
     pub selected: Option<String>,
     /// 動かしている途中の値。確定するまで保存しない
     pub draft: Option<(String, Transform)>,
@@ -166,6 +167,7 @@ impl App {
                     models: HashMap::new(),
                     jobs: vec![],
                     reviews: vec![],
+                    finals: HashMap::new(),
                     selected: None,
                     draft: None,
                     draft_name: None,
@@ -290,6 +292,7 @@ impl App {
                     open.models.insert(id, m);
                 }
                 News::Reviews(r) => open.reviews = r,
+                News::Finals(f) => open.finals = f,
                 News::Trouble(e) => notes.push((e.message, BAD)),
             }
         }

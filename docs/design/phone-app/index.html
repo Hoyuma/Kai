@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>界のスマホアプリ案</title>
+<meta name="claude:search" content="3D 制作アプリ「界」のスマホ版の操作見本。世界の中を見回す「窓」、決定版のモデルと動画を整理する「棚」、PC に動画を頼む「依頼」の 3 画面を触って確かめる。雪山の道路と赤いスポーツカーの画像を全面に使った、暗い紺のモバイルアプリのプロトタイプ。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+@import url("https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@600;700&display=swap");
+:root{color-scheme:dark;--bg:#141b2b;--up:#202a40;--line:#36425c;--ink:#f1efec;--dim:#b3bbcb;--red:#d9322f;--snow:#e9e6e1}
+*{box-sizing:border-box;min-width:0}html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif;overflow:hidden}
+h1,h2,h3,p{margin:0}h1,h2{font-family:"Shippori Mincho","Hiragino Mincho ProN",serif;font-weight:700;line-height:1.2}
+button,input,select{font:inherit;color:inherit}button{min-height:44px;border:0;background:none;cursor:pointer;padding:0 14px;border-radius:22px}
+:focus-visible{outline:2px solid var(--snow);outline-offset:2px}img{display:block}
+#app{position:relative;height:100%;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+main{flex:1;position:relative;overflow:hidden}section{position:absolute;inset:0;overflow-y:auto;padding:22px 16px 24px}section[hidden]{display:none}
+nav{display:grid;grid-template-columns:repeat(3,1fr);background:var(--bg);padding:4px 8px 10px;z-index:2}
+nav button{border-radius:12px;color:var(--dim);font-family:"Shippori Mincho",serif;font-size:19px;min-height:50px}nav button[aria-current=true]{color:var(--ink);box-shadow:inset 0 3px var(--red);border-radius:0}
+nav i{font:13px/1 -apple-system,sans-serif;background:var(--red);color:#fff;border-radius:9px;padding:3px 7px;margin-left:6px;vertical-align:3px}
+#mado{padding:0;overflow:hidden}#look{position:absolute;inset:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}#look img{height:100%;max-width:none;width:auto;min-width:100%;object-fit:cover}
+.top{position:absolute;inset:0 0 auto;padding:18px 18px 60px;background:linear-gradient(#141b2bd0,#141b2b00);pointer-events:none}.top h1{font-size:32px}.top p{color:var(--snow)}
+.low{position:absolute;inset:auto 0 0;padding:70px 14px 14px;background:linear-gradient(#141b2b00,#141b2bee 60%);pointer-events:none}.low>*{pointer-events:auto}
+.row{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}.row button{flex:none}
+.chip{background:#141b2ba8;border:1px solid #ffffff40}.chip[aria-pressed=true]{background:var(--snow);color:#182036;border-color:var(--snow)}
+.go{background:var(--red);color:#fff;font-weight:700}.acts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}.acts button{padding:0 4px;background:#202a40e6}.acts .go{background:var(--red)}
+#diff{position:absolute;inset:0;background:var(--bg);display:grid;align-content:center;gap:14px;padding:16px}#diff[hidden]{display:none}
+.two{position:relative;aspect-ratio:16/9;overflow:hidden;border-radius:4px}.two img{position:absolute;inset:0;width:100%;height:100%}.two b{position:absolute;top:0;bottom:0;width:2px;background:#fff}.two span{position:absolute;bottom:8px;font-size:13px;background:#141b2bcc;padding:2px 8px;border-radius:4px}
+input[type=range]{width:100%;height:44px;accent-color:var(--red)}
+h2{font-size:30px;margin-bottom:4px}.dim{color:var(--dim);font-size:14px}h3{font-size:16px;margin:24px 0 8px}
+#kind{margin:14px 0 4px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 12px}
+.it{padding:0;border-radius:4px;text-align:left;line-height:1.4}.it.wide{grid-column:1/-1}.pic{position:relative;overflow:hidden;border-radius:6px;background:#2a2e31;aspect-ratio:4/3}.wide .pic{aspect-ratio:16/8}.pic img{width:100%;height:100%;object-fit:cover}
+.pic em{position:absolute;left:8px;top:8px;font:700 13px/1 "Shippori Mincho",serif;background:var(--red);color:#fff;padding:6px 7px;border-radius:3px}.pic u{position:absolute;right:8px;bottom:8px;text-decoration:none;font-size:13px;background:#141b2bd9;padding:1px 8px;border-radius:4px}
+.it strong{display:block;margin-top:7px}.it small{font-size:13px;color:var(--dim)}
+#sheet{position:absolute;inset:0;background:#0b101cb8;z-index:5;display:flex;align-items:flex-end}#sheet[hidden]{display:none}
+#card{background:var(--up);width:100%;max-height:92%;overflow-y:auto;border-radius:18px 18px 0 0;padding:18px 18px 26px}#card .pic{aspect-ratio:16/9;margin-bottom:14px}#card h2{font-size:26px}
+dl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}dt{font-size:13px;color:var(--dim)}dd{margin:0;font-size:20px;font-variant-numeric:tabular-nums}
+.li{display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid var(--line);min-height:52px;width:100%;text-align:left;border-radius:0;padding:6px 0}.li span:last-child{color:var(--dim);font-size:14px;text-align:right}
+.yr{display:flex;gap:4px;margin:6px 0 2px}.yr div{flex:1;border-top:6px solid var(--line);padding-top:6px;font-size:13px;color:var(--dim)}.yr div.on{border-color:var(--red);color:var(--ink)}
+.pick{display:flex;flex-wrap:wrap;gap:8px}.pick button{background:var(--bg);border:1px solid var(--line)}.pick button[aria-pressed=true]{background:var(--snow);color:#182036}
+.full{width:100%;margin-top:16px;min-height:50px}.job{border-top:1px solid var(--line);padding:14px 0}.bar{height:6px;background:var(--line);border-radius:3px;margin-top:8px;overflow:hidden}.bar div{height:100%;background:var(--red)}
+.film img{animation:pan 8s ease-in-out infinite alternate;width:130%!important;max-width:none}@keyframes pan{to{transform:translateX(-23%)}}
+#say{position:absolute;left:16px;right:16px;bottom:84px;background:var(--snow);color:#182036;padding:11px 16px;border-radius:10px;z-index:9;font-size:15px}#say[hidden]{display:none}
+aside{display:none}
+@media(min-width:760px){body{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5vw;align-items:center;padding:3vh 6vw;background:var(--bg) url(valley.jpg) center/cover;background-blend-mode:multiply}#app{width:390px;height:min(94vh,844px);border-radius:36px;box-shadow:0 0 0 9px #05070d,0 30px 60px #0009}aside{display:block;max-width:26em}aside h1{font-size:46px;margin-bottom:16px}aside p{margin-bottom:12px}}
+@media(prefers-reduced-motion:reduce){.film img{animation:none}}
+</style></head><body>
+<aside><h1>作った世界へ、手のひらから入る</h1><p>窓で見回し、棚に決定版を置き、依頼で PC に撮らせる。</p><p class="dim">画像と寸法は界の実物。動画と依頼の進み方は見本で、通信も保存もしない。</p></aside>
+<div id="app"><main>
+<section id="mado"><div id="look" tabindex="0" aria-label="世界を見回す"><img id="view" src="front.jpg" alt="雪山の道路に立つ赤いスポーツカー"></div>
+<div class="top"><h1>雪山の道路</h1><p id="where">正面の低い位置</p></div>
+<div class="low"><div class="row" id="places"></div><div class="acts"><button id="cmp">くらべる</button><button class="go" id="shoot">動画を頼む</button><button id="note">書きとめる</button></div></div>
+<div id="diff" hidden><h2>界と Cycles の差</h2><div class="two"><img src="cyc.jpg" alt="Cycles の絵"><img id="kai" src="kai.jpg" alt="界の絵"><b id="cut"></b><span style="left:8px">界</span><span style="right:8px">Cycles</span></div><input type="range" id="cutr" min="0" max="100" value="50" aria-label="境目の位置"><p class="dim">同じ形・光・カメラ。界が全体に約 1 割明るい (実測)。</p><button class="chip" id="back">窓に戻る</button></div></section>
+<section id="tana" hidden><h2>棚</h2><p class="dim">決定版だけが並ぶ。途中の版は PC にある。</p><div class="row" id="kind"></div><div id="shelf"></div></section>
+<section id="irai" hidden><h2>依頼</h2><p class="dim">PC の界が動いている間に進む。</p><button class="go full" id="ask">動画を頼む</button><h3>いま</h3><div id="jobs"></div></section>
+</main><nav id="nav"></nav><div id="sheet" hidden><div id="card" role="dialog" aria-modal="true"></div></div><p id="say" role="status" hidden></p></div>
+<script>{
+const $=i=>document.getElementById(i);
+const places=[['正面の低い位置','front.jpg'],['後ろ姿と山','back.jpg'],['谷の見晴らし','valley.jpg']];
+const items=[
+{k:'世界',n:'雪山の道路',p:'valley.jpg',s:'場所 3 か所',g:'雪の日',wide:1},
+{k:'モデル',n:'紅凪',p:'beni.jpg',s:'決定版 r1',g:'車',m:['4.44','1.21','2.09'],y:['r1'],t:'三角形 172,966 ・ 検証 合格'},
+{k:'モデル',n:'小型車',p:'small2.jpg',s:'決定版 r3',g:'車',m:['4.22','1.45','1.80'],y:['r1','r2','r3'],t:'三角形 52,968 ・ 検証 合格'},
+{k:'動画',n:'紅凪、雪道をゆく',p:'back.jpg',s:'見本',g:'雪の日',d:'0:08',film:1}];
+let tab='mado',place=0,kind='すべて',tick,jobs=[{n:'谷の見晴らしから、ゆっくり寄る',s:'届きました',v:100}],o={cam:0,mv:'寄る',sec:'8 秒',q:'界で速く'};
+const say=t=>{$('say').textContent=t;$('say').hidden=false;clearTimeout(tick);tick=setTimeout(()=>$('say').hidden=true,2600)};
+const close=()=>$('sheet').hidden=true,open=h=>{$('card').innerHTML=h;$('sheet').hidden=false;$('card').scrollTop=0;$('card').querySelector('button')?.focus({preventScroll:true})};
+const pick=(id,all,v)=>`<div class="pick" data-o="${id}">${all.map((x,i)=>`<button data-v="${id==='cam'?i:x}" aria-pressed="${(id==='cam'?i:x)===v}">${x}</button>`).join('')}</div>`;
+function draw(){
+ for(const s of ['mado','tana','irai'])$(s).hidden=s!==tab;
+ const run=jobs.filter(j=>j.v<100).length;
+ $('nav').innerHTML=[['mado','窓'],['tana','棚'],['irai','依頼']].map(([i,n])=>`<button data-t="${i}" aria-current="${i===tab}">${n}${i==='irai'&&run?`<i>${run}</i>`:''}</button>`).join('');
+ $('places').innerHTML=places.map((p,i)=>`<button class="chip" data-p="${i}" aria-pressed="${i===place}">${p[0]}</button>`).join('');
+ $('kind').innerHTML=['すべて','世界','モデル','動画'].map(k=>`<button class="chip" data-k="${k}" aria-pressed="${k===kind}">${k}</button>`).join('');
+ const show=items.filter(x=>!x.off&&(kind==='すべて'||x.k===kind));
+ $('shelf').innerHTML=[...new Set(show.map(x=>x.g))].map(g=>`<h3>${g}</h3><div class="grid">${show.filter(x=>x.g===g).map(x=>`<button class="it ${x.wide?'wide':''}" data-i="${items.indexOf(x)}"><div class="pic"><img src="${x.p}" alt="">${x.m?'<em>決</em>':''}${x.d?`<u>${x.d}</u>`:''}</div><strong>${x.n}</strong><small>${x.k} ・ ${x.s}</small></button>`).join('')}</div>`).join('')||'<p class="dim">まだありません。</p>';
+ $('jobs').innerHTML=jobs.map((j,i)=>`<div class="job"><strong>${j.n}</strong><div class="dim">${j.s}</div>${j.v<100?`<div class="bar"><div style="width:${j.v}%"></div></div>`:`<button class="chip" data-j="${i}" style="margin-top:8px">見る</button>`}</div>`).join('');
+}
+function look(i){place=i;$('view').src=places[i][1];$('where').textContent=places[i][0];requestAnimationFrame(()=>{$('look').scrollLeft=($('look').scrollWidth-$('look').clientWidth)*(i===0?.5:i===1?.56:.68)});draw()}
+function detail(i){const x=items[i];if(x.k==='世界'){tab='mado';return draw(),look(place)}
+ open(`<div class="pic ${x.film?'film':''}"><img src="${x.p}" alt="${x.n}"></div><h2>${x.n}</h2><p class="dim">${x.t||'見本の動き。実物は PC で描いた動画'}</p>${x.m?`<dl>${['長さ','高さ','幅'].map((n,j)=>`<div><dt>${n}</dt><dd>${x.m[j]} m</dd></div>`).join('')}</dl><h3>ここまでの版</h3><div class="yr">${x.y.map(v=>`<div class="${x.s.endsWith(v)?'on':''}">${v}${x.s.endsWith(v)?' 決定版':''}</div>`).join('')}</div><button class="go full" data-a="ar">原寸で目の前に置く</button>`:''}
+ <div style="margin-top:14px"><button class="li" data-a="keep" data-i="${i}"><span>圏外でも見る</span><span>${x.keep?'この端末に保存済み':'保存していない'}</span></button><button class="li" data-a="group" data-i="${i}"><span>まとまり</span><span>${x.g}</span></button><button class="li" data-a="off" data-i="${i}"><span>スマホから外す</span><span>PC の原本は残る</span></button></div><button class="chip full" data-a="x">閉じる</button>`)}
+function form(){open(`<h2>動画を頼む</h2><p class="dim">雪山の道路。描くのは PC。</p><h3>どこから</h3>${pick('cam',places.map(p=>p[0]),o.cam)}<h3>動き</h3>${pick('mv',['寄る','回り込む','車を追う','見わたす'],o.mv)}<h3>長さ</h3>${pick('sec',['4 秒','8 秒','15 秒'],o.sec)}<h3>描き方</h3>${pick('q',['界で速く','Cycles で丁寧に'],o.q)}<button class="go full" data-a="send">PC に頼む</button><button class="chip full" data-a="x">やめる</button>`)}
+function send(){const j={n:`${places[o.cam][0]}から、${o.mv} (${o.sec})`,s:'PC が受け取りました',v:4};jobs.unshift(j);close();tab='irai';draw();const t=setInterval(()=>{j.v=Math.min(100,j.v+12);j.s=j.v<100?'PC が描いています':'届きました';if(j.v===100){clearInterval(t);items.push({k:'動画',n:j.n,p:places[o.cam][1],s:'見本',g:'雪の日',d:'0:'+o.sec.split(' ')[0].padStart(2,'0'),film:1});j.i=items.length-1;say('動画が棚に届きました。PC にも同じものがあります')}draw()},600)}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b){if(e.target===$('sheet'))close();return}const d=b.dataset;
+ if(d.t){tab=d.t;draw();if(tab==='mado')look(place)}else if(d.p)look(+d.p);else if(d.k){kind=d.k;draw()}else if(d.j)detail(jobs[d.j].i??3);
+ else if(d.v){const k=b.parentNode.dataset.o;o[k]=k==='cam'?+d.v:d.v;for(const c of b.parentNode.children)c.setAttribute('aria-pressed',c===b)}
+ else if(d.a==='x')close();else if(d.a==='send')send();else if(d.a==='ar')say('実物では iPhone のカメラに原寸で重ねる');
+ else if(d.a==='note')close(),say('書きとめた場所と言葉が、PC の界に届く');
+ else if(d.a==='keep'){items[d.i].keep=!items[d.i].keep;detail(+d.i)}
+ else if(d.a==='group'){const g=['車','雪の日','お気に入り'];items[d.i].g=g[(g.indexOf(items[d.i].g)+1)%3];draw();detail(+d.i)}
+ else if(d.a==='off'){items[d.i].off=1;close();draw();say('スマホから外しました。PC の原本はそのままです')}
+ else if(d.i)detail(+d.i);
+ else if(b.id==='cmp')$('diff').hidden=false,cut();else if(b.id==='back')$('diff').hidden=true;
+ else if(b.id==='shoot'||b.id==='ask'){o.cam=place;form()}else if(b.id==='note')open('<h2>ここに書きとめる</h2><p class="dim">いま見ている場所と向きを添えて、PC に送る。</p><input id="memo" aria-label="書きとめる言葉" placeholder="例: 朝の光にしたい" style="width:100%;height:50px;margin-top:14px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg)"><button class="go full" data-a="note">送る</button><button class="chip full" data-a="x">閉じる</button>')});
+addEventListener('keydown',e=>{if(e.key==='Escape')close()});
+const cut=()=>{const v=$('cutr').value;$('kai').style.clipPath=`inset(0 ${100-v}% 0 0)`;$('cut').style.left=v+'%'};$('cutr').addEventListener('input',cut);
+$('view').addEventListener('load',()=>{$('look').scrollLeft=($('look').scrollWidth-$('look').clientWidth)*[.5,.56,.68][place]});
+draw();look(0);
+}</script></body></html>

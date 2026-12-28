@@ -1,14 +1,19 @@
 //! スマホへの受け渡し (ADR 0010、CONTRACTS §9)。何を、いつ送ってよいかをここで決める。
 //! 通信と鍵の保管そのものは `Link` の向こう側 (kai-net) にある。
 
-use crate::job::JobStatus;
+use crate::finals::Final;
+use crate::job::{Job, JobStatus};
+use crate::model::Revision;
 use crate::review;
+use crate::service::{PreviewItem, PreviewRequest, find_asset, pitch, yaw};
 use crate::store::{Store, sha256};
 use crate::{Kai, KaiError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 const CHUNK: usize = 1024 * 1024;
+/// 棚の一覧に出す説明の長さ。全文は中身の HTML にある
+const NOTE: usize = 200;
 pub const DAYS: std::ops::RangeInclusive<u32> = 1..=30;
 
 /// 宛先と鍵。鍵を表示しないため、Debug は付けない。
@@ -105,6 +110,35 @@ impl Peer<'_> {
     }
 }
 
+/// 中身を分けて送り、最後に「全部送った」と伝える。`last` は、伝える直前の確認。
+fn upload(p: &Peer, path: &str, about: &Value, page: &str, cover: &[u8], last: impl FnOnce() -> Result<()>) -> Result<Value> {
+    let state = p.json("PUT", path, about)?;
+    if state["state"] == "ready" {
+        return Ok(state);
+    }
+    for (n, part) in page.as_bytes().chunks(CHUNK).enumerate() {
+        p.call("PUT", &format!("{path}/{n}"), "application/octet-stream", part)?;
+    }
+    if !cover.is_empty() {
+        p.call("PUT", &format!("{path}/cover"), "application/octet-stream", cover)?;
+    }
+    last()?;
+    p.json("POST", &format!("{path}/ready"), &json!({}))
+}
+
+/// 預かり先でモデルを見分ける名前。作品の ID をそのまま見せない。
+pub fn shelf_item(project_id: &str, asset_id: &str) -> String {
+    sha256(json!([project_id, asset_id]).to_string().as_bytes())
+}
+
+/// いま、この版が決定版か。
+fn decided(store: &Store, rev: &Revision) -> Result<Final> {
+    store
+        .last_final(&rev.asset_id)?
+        .filter(|f| f.revision_id.as_ref() == Some(&rev.id))
+        .ok_or_else(|| KaiError::new("not_final", "棚へ送れるのは、人が PC の画面で決めた決定版だけです"))
+}
+
 /// パスに入れる前に、種類と 16 進 32 桁であることを確かめる。
 fn check_id(id: &str, prefix: &str) -> Result<()> {
     if crate::store::valid_id(id, prefix) { Ok(()) } else { Err(KaiError::not_found("指定したものがありません")) }
@@ -125,11 +159,11 @@ impl Kai {
         Ok(Peer { link, config })
     }
     /// 宛先・許可・端末は、画面の前の人だけが変えられる。
-    fn only_ui(&self) -> Result<()> {
+    pub(crate) fn only_ui(&self) -> Result<()> {
         if self.origin == "ui" {
             Ok(())
         } else {
-            Err(KaiError::new("not_allowed", "この設定は、PC の界の画面からだけ変えられます"))
+            Err(KaiError::new("not_allowed", "これは、PC の界の画面からだけ変えられます"))
         }
     }
 
@@ -162,15 +196,15 @@ impl Kai {
         self.link()?.save(None)
     }
 
-    /// 成功した書き出しを 1 つ送る。同じ書き出しと依頼 ID なら、何度送っても 1 つ。
-    pub fn share_review(&self, store: &Store, job_id: &str, days: u32, request_id: Option<&str>) -> Result<Value> {
-        let p = self.peer()?;
-        if self.origin != "ui" && !p.config.allow_ai {
-            return Err(KaiError::new("not_allowed", "AI からの送信は許可されていません。PC の界の「スマホ」で、人が許可できます"));
+    fn may_send(&self, p: &Peer) -> Result<()> {
+        if self.origin == "ui" || p.config.allow_ai {
+            return Ok(());
         }
-        if !DAYS.contains(&days) {
-            return Err(KaiError::invalid("期限は 1〜30 日で指定してください"));
-        }
+        Err(KaiError::new("not_allowed", "AI からの送信は許可されていません。PC の界の「スマホ」で、人が許可できます"))
+    }
+
+    /// 成功した書き出しを読み、書き出したときのままかを確かめて、配る形にする。
+    fn exported(&self, store: &Store, job_id: &str) -> Result<(Job, String)> {
         let job = store.job(job_id)?;
         let result = job.result.as_ref().filter(|_| job.kind == "review" && job.status == JobStatus::Succeeded);
         let result = result.ok_or_else(|| KaiError::invalid("送れるのは、完了した review_export のジョブだけです"))?;
@@ -181,21 +215,75 @@ impl Kai {
             return Err(again());
         }
         let page = review::for_relay(&String::from_utf8(html).map_err(|_| again())?).ok_or_else(again)?;
+        Ok((job, page))
+    }
 
+    /// 決定版の書き出しを棚へ送る。全部届くまで、棚は前の版のまま。
+    pub fn send_to_shelf(&self, store: &Store, job_id: &str, request_id: Option<&str>) -> Result<Value> {
+        let p = self.peer()?;
+        self.may_send(&p)?;
+        let (job, page) = self.exported(store, job_id)?;
+        let first = job.params["revision_ids"][0].as_str().ok_or_else(|| KaiError::corrupt("書き出しの記録に版がありません"))?;
+        let rev = store.revision(first)?;
+        let f = decided(store, &rev)?;
+        let snap = store.load()?;
+        let asset = find_asset(&snap.state, &rev.asset_id)?;
+        let cover = self.cover(store, &rev)?;
+
+        let id = format!("shf_{}", &sha256(json!([job.id, request_id, p.config.key, f.seq]).to_string().as_bytes())[..32]);
+        let about = json!({"digest": sha256(page.as_bytes()), "size": page.len(), "cover": cover.len(), "seq": f.seq,
+            "item": shelf_item(&snap.project.id, &asset.id),
+            "about": {"project": snap.project.name, "model": asset.name, "number": rev.number, "note": rev.note.chars().take(NOTE).collect::<String>(),
+                "size": rev.measurement.size, "triangles": rev.measurement.triangles, "status": rev.status}});
+        // 送っている間に決め直されていたら、棚を替えない
+        let state = upload(&p, &format!("shelf/{id}"), &about, &page, &cover, || match decided(store, &rev)? {
+            now if now.seq == f.seq => Ok(()),
+            _ => Err(KaiError::conflict("送っている間に決定版が変わりました。もう一度送ってください")),
+        });
+        state.map_err(|e| match e.code.as_str() {
+            "not_found" => KaiError::new("unsupported", "預かり先が古く、棚に対応していません。cloud/ を配置し直してください"),
+            _ => e,
+        })?;
+        Ok(
+            json!({"shelf_id": id, "url": format!("{}/s/{id}", p.config.url), "title": format!("{} r{}", asset.name, rev.number), "bytes": page.len()}),
+        )
+    }
+
+    /// 棚の表紙。大きすぎるものは付けない。
+    fn cover(&self, store: &Store, rev: &Revision) -> Result<Vec<u8>> {
+        let r = self.renderer.as_ref().ok_or_else(|| KaiError::new("unsupported", "この起動方法では、表紙を描けません"))?;
+        let items = vec![PreviewItem { model: self.model(store, rev)?, world: glam::Mat4::IDENTITY, material: None }];
+        let png = r.render(&PreviewRequest { items, width: 640, height: 480, yaw_deg: yaw(), pitch_deg: pitch(), wireframe: false })?;
+        Ok(if png.len() <= CHUNK { png } else { vec![] })
+    }
+
+    /// 棚から外す。PC の原本と決定は変わらない。外せるのは人だけ (INV-015)。
+    pub fn remove_from_shelf(&self, id: &str) -> Result<()> {
+        self.only_ui()?;
+        check_id(id, "shf")?;
+        self.peer()?.delete(&format!("shelf/{id}")).map(drop)
+    }
+
+    /// 成功した書き出しを 1 つ送る。同じ書き出しと依頼 ID なら、何度送っても 1 つ。
+    pub fn share_review(&self, store: &Store, job_id: &str, days: u32, request_id: Option<&str>) -> Result<Value> {
+        let p = self.peer()?;
+        self.may_send(&p)?;
+        if !DAYS.contains(&days) {
+            return Err(KaiError::invalid("期限は 1〜30 日で指定してください"));
+        }
+        let (job, page) = self.exported(store, job_id)?;
+        let project = store.load()?.project;
         let mut numbers = Vec::new();
+        let mut item = None;
         for id in job.params["revision_ids"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-            numbers.push(format!("r{}", store.revision(id)?.number));
+            let r = store.revision(id)?;
+            numbers.push(format!("r{}", r.number));
+            item.get_or_insert_with(|| shelf_item(&project.id, &r.asset_id));
         }
-        let title = format!("{} {}", store.load()?.project.name, numbers.join("・"));
+        let title = format!("{} {}", project.name, numbers.join("・"));
         let id = format!("shr_{}", &sha256(json!([job.id, request_id, p.config.key]).to_string().as_bytes())[..32]);
-        let about = json!({"digest": sha256(page.as_bytes()), "size": page.len(), "title": title, "days": days});
-        let mut state = p.json("PUT", &format!("reviews/{id}"), &about)?;
-        if state["state"] != "ready" {
-            for (n, part) in page.as_bytes().chunks(CHUNK).enumerate() {
-                p.call("PUT", &format!("reviews/{id}/{n}"), "application/octet-stream", part)?;
-            }
-            state = p.json("POST", &format!("reviews/{id}/ready"), &json!({}))?;
-        }
+        let about = json!({"digest": sha256(page.as_bytes()), "size": page.len(), "title": title, "days": days, "item": item});
+        let state = upload(&p, &format!("reviews/{id}"), &about, &page, &[], || Ok(()))?;
         Ok(json!({"share_id": id, "url": format!("{}/r/{id}", p.config.url), "title": title, "bytes": page.len(),
             "expires_at": state["expires"].as_u64().map(crate::time::iso)}))
     }
@@ -217,7 +305,18 @@ impl Kai {
             .iter()
             .map(|d| json!({"device_id": d["id"], "name": d["name"], "registered_at": at(&d["created"]), "last_seen_at": at(&d["seen"])}))
             .collect();
-        Ok(json!({"shares": shares, "devices": devices, "waiting_replies": s["replies"], "allow_ai": p.config.allow_ai}))
+        // 棚の口が無い古い預かり先では null
+        let shelf: Option<Vec<Value>> = s["shelf"].as_array().map(|v| {
+            v.iter()
+                .map(|x| {
+                    json!({"shelf_id": x["id"], "item": x["item"], "about": x["about"], "group": x["group"], "bytes": x["size"], "sent_at": at(&x["created"]),
+                        "url": x["id"].as_str().map(|id| format!("{}/s/{id}", p.config.url))})
+                })
+                .collect()
+        });
+        Ok(
+            json!({"shares": shares, "shelf": shelf, "shelf_ready": s["shelf_ready"], "devices": devices, "waiting_replies": s["replies"], "allow_ai": p.config.allow_ai}),
+        )
     }
 
     /// 取り消す。預けた中身はすぐ消え、同じ依頼では復活しない。

@@ -5,14 +5,15 @@
 | ファイル | 役割 |
 |---|---|
 | `worker.mjs` | 受け渡しの全部。Worker 1 つと、SQLite の Durable Object 1 種類 (`Relay`) |
-| `page.mjs` | 端末の登録・一覧・終了の画面 |
+| `page.mjs` | 端末の登録・棚の骨組み・終了の画面 |
+| `app.mjs`・`sw.mjs` | 棚の画面と、圏外用の部品 ([ADR 0017](../docs/adr/0017-phone-shelf.md)、契約 §13) |
 | `icon.mjs` | ホーム画面のアイコン。登録していない端末にも見せる |
 | `wrangler.toml` | 配置の設定。アカウントや実際の宛先は書かない |
 | `local.mjs` | 試験用。Cloudflare に触れず、`worker.mjs` を Node で動かす (`cargo test -p kai-testkit relay`) |
 
 ## 配置の手順
 
-配置するのは人の了承を得てから。**ログインと許可の画面は、本人が操作する。** 作られるのは、本人の Cloudflare アカウントの Worker `kai-review` と、その Durable Object だけ。R2・KV・有料プランは使わない。無料枠の値は ADR 0010 に、確かめた日と一緒に書いてある。
+配置するのは人の了承を得てから。**ログインと許可の画面は、本人が操作する。** 作られるのは、本人の Cloudflare アカウントの Worker `kai-review` と、その Durable Object だけ。KV・有料プランは使わない。棚の中身には、界専用の R2 のバケット `kai-shelf` を使う。バケットが無いと配置に失敗する。別のアカウントで使うときは、費用 (ADR 0017) を伝えて了承を得てから、先に `npx wrangler r2 bucket create kai-shelf` で作る。公開 URL は有効にしない。無料枠の値は ADR 0010 に、確かめた日と一緒に書いてある。
 
 1. `cloud` フォルダで `npx wrangler login`。ブラウザで本人がログインし、許可する。
 2. `npx wrangler deploy`。表示された `https://kai-review.….workers.dev` を控える。鍵を入れるまでは、何を開いても「PC の鍵がまだ設定されていません」と答える。
@@ -21,7 +22,19 @@
 5. iPhone の Safari で宛先を開き、使うなら先に「ホーム画面に追加」する。界で「登録コードを出す」を押し、**ホーム画面のアイコンから開いて** 10 分以内に 8 文字を入れる。Safari とホーム画面のアプリは登録を分けて持ち、アプリを消すと登録も消える。
 6. 外出先から AI に頼みたければ、界で「AI からの送信を許す」を入れる。
 
+## 更新の手順
+
+棚を足した版へ替えるときも同じ。表は足すだけなので、登録済みの端末・届いているレビュー・PC の鍵はそのまま残る (`shelf` の試験で確かめている)。
+
+1. `npx wrangler whoami` でアカウントが合っているか、`npx wrangler r2 bucket info kai-shelf` でバケットがあるかを確かめる。
+2. `npx wrangler deployments list` で、今の版の ID を控える。
+3. `npx wrangler deploy --dry-run` の後に `npx wrangler deploy`。**`PC_KEY_HASH` は入れ直さない。** 宛先も変わらない。
+4. PC の界で「スマホ」→「一覧を読み直す」。端末とレビューが前のまま並び、「スマホの棚」に R2 や古い預かり先の警告が出なければよい。
+5. iPhone のホーム画面のアイコンから開き、登録し直さずに棚が出ることを確かめる。
+6. おかしければ `npx wrangler rollback <控えた ID>`。足した表は、前の版では使われないだけで害は無い。棚は見えなくなるが、R2 の中身は残る。
+
 ## やめるとき
 
 - 1 件だけ: 界の「スマホ」で「取り消す」。
-- 全部: `npx wrangler delete`。預けた中身も消える。界では「この PC の設定を消す」。先に設定だけを消すと、界からは取り消せなくなり、中身は期限まで残る。
+- 棚の 1 つだけ: 界の「スマホ」で「棚から外す」か、スマホで「スマホから外す」。
+- 全部: 先に棚のモデルをすべて外してから `npx wrangler delete`。預けたレビューも消える。R2 のバケットは別なので、空になったのを確かめて `npx wrangler r2 bucket delete kai-shelf`。界では「この PC の設定を消す」。先に設定だけを消すと、界からは取り消せなくなり、中身は期限まで残る。

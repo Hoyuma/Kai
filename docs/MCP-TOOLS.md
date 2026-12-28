@@ -2462,9 +2462,38 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 }
 ```
 
+## shelf_send
+
+人が PC の画面で決めた決定版を、スマホの棚へ送る。job_id は、その版を先頭にした、完了した review_export のジョブの id。人に頼まれたときだけ使う。決定版を決める・外す・棚から外すことは人だけができ、ツールは無い。決定版は scene_inspect の finals で分かる。送信が許可されていなければ not_allowed、決定版でなければ not_final
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "job_id": {
+      "description": "完了した review_export のジョブの id",
+      "type": "string"
+    },
+    "project": {
+      "description": "プロジェクト名 (project_list で確認)",
+      "type": "string"
+    },
+    "request_id": {
+      "description": "再送しても二重に適用しないための依頼 ID。依頼ごとに新しい値を使い、再送のときだけ同じ値にする",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "job_id"
+  ],
+  "type": "object"
+}
+```
+
 ## review_shares
 
-預かり先にあるレビュー (リンク・期限・状態) と、登録済みの端末、まだ受け取っていない返事の数 (読み取りのみ)
+スマホの棚にある決定版 (shelf) と、預かり先にあるレビュー (リンク・期限・状態)、登録済みの端末、まだ受け取っていない返事の数 (読み取りのみ)
 
 ```json
 {

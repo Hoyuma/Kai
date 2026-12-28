@@ -67,6 +67,10 @@ fn code(c: &Carried) -> &str {
 #[test]
 fn works_are_taken_over_with_their_history_and_the_originals_stay() {
     let p = places();
+    // 人が決めた決定版も、作品の一部として移る
+    let first = Store::open(&p.old.join("一")).unwrap();
+    let asset = first.load().unwrap().state.assets[0].clone();
+    Kai::new(p.old.clone(), "ui").set_final(&first, &asset.id, Some(&asset.current), 0).unwrap();
     let before = tree(&p.old);
     assert_eq!(outcomes(&go(&p, false)), [Outcome::Waiting, Outcome::Waiting]);
     assert!(!p.kai.workspace.join("一").exists(), "確かめるだけなら写さない");
@@ -85,6 +89,8 @@ fn works_are_taken_over_with_their_history_and_the_originals_stay() {
         let k = c.contents.as_ref().unwrap();
         assert_eq!((k.format_version, k.worlds), (format, x.project.worlds.len()));
         assert!(k.revisions > 0 && k.scenes > 0);
+        assert_eq!(k.finals, usize::from(format == 1));
+        assert_eq!(p.kai.finals(&a).unwrap(), p.kai.finals(&b).unwrap());
         // 引き継いだ先でも続きを編集できる
         p.kai.undo(&b, None).unwrap();
     }

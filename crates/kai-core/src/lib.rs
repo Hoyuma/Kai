@@ -4,6 +4,7 @@ pub mod aero;
 pub mod blender;
 pub mod connect;
 pub mod error;
+pub mod finals;
 pub mod job;
 pub mod model;
 pub mod paths;

@@ -62,6 +62,8 @@ pub struct Contents {
     pub revisions: usize,
     pub worlds: usize,
     pub reviews: usize,
+    /// 決定版のあるモデル
+    pub finals: usize,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -400,6 +402,16 @@ impl Store {
             }
             revisions += 1;
         }
+        let mut finals = 0;
+        let decided = self.path("finals")?;
+        if decided.is_dir() {
+            for e in fs::read_dir(decided)? {
+                let id = e?.file_name().to_string_lossy().into_owned();
+                if valid_id(&id, "ast") && self.last_final(&id)?.is_some_and(|f| f.revision_id.is_some()) {
+                    finals += 1;
+                }
+            }
+        }
         Ok(Contents {
             id: p.id.clone(),
             format_version: p.format_version,
@@ -408,6 +420,7 @@ impl Store {
             revisions,
             worlds: p.worlds.len(),
             reviews: self.reviews()?.len(),
+            finals,
         })
     }
 }
