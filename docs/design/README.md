@@ -1,6 +1,7 @@
 # 画面
 
 - モック (構成の正本): [mock-desktop.html](mock-desktop.html) — ホーム・造形・世界・撮影・設定 ([ADR 0020](../adr/0020-desktop-ux.md))
+- 選択と履歴は [造形の右クリック](screens/model-context.png)・[世界の右クリック](screens/world-context.png)・[操作履歴](screens/edit-history.png)・[固定した版の計測](screens/world-measure.png)・[操作の比較](selection-history.md) を参照 ([ADR 0031](../adr/0031-selection-history.md))。
 - 入口: [ホーム](screens/home.png)・[操作を探す](screens/palette.png)・[見本の造形](screens/main-sample.png)・[一番小さい窓](screens/small.png)・[失敗した処理](screens/jobs.png)・設定の [描画と GPU](screens/settings-gpu.png) と [ショートカット](screens/settings-keys.png) と [エンジン](screens/settings-engines.png)
 - 実装の画面: [試作車](screens/main.png)・[2 つの版の比較](screens/compare.png)・[部品を作る窓](screens/part-dialog.png)・[スマホの窓](screens/phone-window.png)・[決定版と棚](screens/phone-shelf-window.png)・[スマホからの依頼](screens/phone-asks-window.png)・スマホの[棚](screens/phone-shelf.jpg)・[窓](screens/phone-world.jpg) (402 × 874。中身は `fixtures/` の見本)・[頼む](screens/phone-ask-form.jpg)・[依頼](screens/phone-asks.jpg) (中身は同梱の見本)・スマホの [3D](screens/phone-3d.jpg) と [レンダリング](screens/phone-turn.jpg) (402 × 780 で撮影)
 - 置き場と接続: [前の置き場からの引き継ぎ](screens/takeover.png)・[AI の設定](screens/ai-connect.png)
@@ -8,11 +9,12 @@
 - 画面は E2E テストが試作車 (`fixtures/screens/car.json`) を作って撮る。画面を変えたら撮り直す:
 
 ```powershell
-$env:KAI_UI_SHOTS="$PWD\docs\design\screens"; cargo xtask cargo test -p kai-app -- --ignored compares phone golden_world takes_works home_shows first_time smallest
+$env:KAI_UI_SHOTS="$PWD\docs\design\screens"; cargo xtask cargo test -p kai-app -- --ignored compares phone golden_world takes_works home_shows first_time smallest context_menu
 ```
 
 ## 方針
 
+- 3D ビューで右クリックすると、その場で使える操作が出る。下欄で「履歴」「計測」に切り替えると、造形・世界・撮影それぞれの対象を確認できる。
 - 3D ビューが主役。左は「何があるか」、右は「選んだものの中身」、下は「いま動いている処理」で、普段は 1 行。
 - 上の 1 段目は「どこにいるか」(ホーム・メニュー・探す・設定)、2 段目は「何をしているか」(モード・元に戻す・送る)。
 - 操作は `commands.rs` の一覧に足す。メニュー・パレット・ショートカットの表には、そこから出る。使えないときは隠さず、理由を出す。

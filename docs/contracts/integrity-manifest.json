@@ -9,6 +9,14 @@
       "status": "enforced",
       "enforcedBy": [
         {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "history_bounds_and_checks_the_records_it_reads"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "history_follows_the_current_branch_without_changing_the_scene_or_world"
+        },
+        {
           "file": "crates/kai-cli/tests/it/e2e.rs",
           "test": "e2e_four_views_use_one_revision_and_one_scale",
           "layer": "e2e"
@@ -583,6 +591,19 @@
       "status": "enforced",
       "enforcedBy": [
         {
+          "file": "crates/kai-app/src/ui_test.rs",
+          "test": "e2e_ui_context_menu_shows_the_pinned_model_and_each_edit_history",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "history_bounds_and_checks_the_records_it_reads"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "history_follows_the_current_branch_without_changing_the_scene_or_world"
+        },
+        {
           "guard": "AG-UI-01"
         },
         {
@@ -778,6 +799,15 @@
       "title": "世界は、置いたモデルの版を固定し、頼まれずに変えない",
       "status": "enforced",
       "enforcedBy": [
+        {
+          "file": "crates/kai-app/src/ui_test.rs",
+          "test": "e2e_ui_context_menu_shows_the_pinned_model_and_each_edit_history",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "history_follows_the_current_branch_without_changing_the_scene_or_world"
+        },
         {
           "file": "crates/kai-app/src/ui_test.rs",
           "test": "e2e_ui_builds_a_world_and_brings_it_back",

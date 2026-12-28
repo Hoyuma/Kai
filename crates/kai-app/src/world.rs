@@ -401,8 +401,12 @@ impl App {
                 if ui.checkbox(&mut v, "").on_hover_text("表示").changed() {
                     show = Some((n.id.clone(), v));
                 }
-                if ui.selectable_label(self.studio.pick == Pick::Node(n.id.clone()), &n.name).clicked() {
-                    go = Some(Pick::Node(n.id.clone()));
+                let row = ui.selectable_label(self.studio.pick == Pick::Node(n.id.clone()), &n.name);
+                if row.clicked() || row.secondary_clicked() {
+                    self.studio.pick = Pick::Node(n.id.clone());
+                }
+                if self.studio.pick == Pick::Node(n.id.clone()) {
+                    self.selection_menu(&row);
                 }
                 if let Some(r) = n.revision.as_ref().and_then(|r| self.open.as_ref()?.revision(r)) {
                     ui.label(RichText::new(format!("r{} 固定", r.number)).color(MUTED).size(11.5));
@@ -1281,7 +1285,7 @@ impl App {
             (view.pose.w_axis.truncate(), view.pose.transform_vector3(Vec3::new(x * ty * aspect, y * ty, -1.0)).normalize())
         };
         // 見えている所で選ぶ。要るときだけ作る
-        let shown = if r.clicked() || r.drag_started() { self.studio.shown() } else { None };
+        let shown = if r.clicked() || r.secondary_clicked() || r.drag_started() { self.studio.shown() } else { None };
         let hit = |p: egui::Pos2| -> Option<(String, Vec3)> {
             let (from, dir) = ray(p);
             let mut best: Option<(f32, &str)> = None;
@@ -1303,7 +1307,7 @@ impl App {
             }
             best.map(|(t, o)| (o.to_string(), from + dir * t))
         };
-        if r.clicked()
+        if (r.clicked() || r.secondary_clicked())
             && let Some(p) = r.interact_pointer_pos()
         {
             self.studio.pick = match hit(p) {

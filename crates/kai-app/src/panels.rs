@@ -12,6 +12,8 @@ use serde_json::json;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
+    History,
+    Measure,
     Jobs,
     Motion,
 }
@@ -74,7 +76,7 @@ pub fn job_name(j: &Job) -> &'static str {
     }
 }
 
-fn status(s: CheckStatus) -> (&'static str, Color32) {
+pub fn status(s: CheckStatus) -> (&'static str, Color32) {
     match s {
         CheckStatus::Pass => ("検証 合格", GOOD),
         CheckStatus::Fail => ("検証 不合格", BAD),
@@ -270,8 +272,9 @@ impl App {
                 if r.clicked() || r.secondary_clicked() {
                     click = Some(n.id.clone());
                 }
-                r.context_menu(|ui| {
-                    for c in [Cmd::Fit, Cmd::Final, Cmd::Phone, Cmd::Remove] {
+                let id = r.id.with((&o.snap.project.id, o.snap.project.generation, &n.id));
+                egui::Popup::context_menu(&r).id(id).show(|ui| {
+                    for c in [Cmd::Measure, Cmd::Fit, Cmd::History, Cmd::Final, Cmd::Phone, Cmd::Remove] {
                         if ui.button(entry(c).name).clicked() {
                             menu = Some(c);
                             ui.close();
@@ -383,7 +386,7 @@ impl App {
             ui.label(RichText::new("左の一覧か 3D ビューでモデルを選ぶと、寸法・材質・検証・スマホへの送信がここに出ます。").color(MUTED));
             section(ui, "3D ビューの操作");
             egui::Grid::new("mouse").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-                for (a, b) in crate::settings::MOUSE.iter().take(4) {
+                for (a, b) in crate::settings::MOUSE.iter().take(5) {
                     ui.label(RichText::new(*a).color(MUTED));
                     ui.label(*b);
                     ui.end_row();
@@ -846,7 +849,7 @@ impl App {
                 (None, Some(j)) if j.status == JobStatus::Failed => (format!("{} が失敗しました: {}", job_name(j), j.message), BAD),
                 _ => ("動いている処理はありません".into(), MUTED),
             };
-            for (t, name) in [(Tab::Jobs, tab.as_str()), (Tab::Motion, "動き")] {
+            for (t, name) in [(Tab::Jobs, tab.as_str()), (Tab::Motion, "動き"), (Tab::History, "履歴"), (Tab::Measure, "計測")] {
                 if ui.add(egui::Button::selectable(self.bottom && self.tab == t, name)).clicked() {
                     // 開いているものをもう一度押すと縮む
                     self.bottom = !(self.bottom && self.tab == t);
@@ -867,10 +870,12 @@ impl App {
     fn bottom(&mut self, ui: &mut egui::Ui) {
         ui.allocate_ui(egui::vec2(ui.available_width(), 28.0), |ui| self.bottom_bar(ui));
         ui.separator();
-        egui::ScrollArea::vertical().id_salt("bottom").auto_shrink(false).show(ui, |ui| match self.tab {
+        egui::ScrollArea::vertical().id_salt(("bottom", self.tab as u8)).auto_shrink(false).show(ui, |ui| match self.tab {
             Tab::Jobs => self.jobs(ui),
             Tab::Motion if self.stage != Stage::Modeling => self.world_motion(ui),
             Tab::Motion => self.motion(ui),
+            Tab::History => self.history_panel(ui),
+            Tab::Measure => self.measure_panel(ui),
         });
     }
 
@@ -1152,14 +1157,23 @@ impl App {
         if self.notes.is_empty() {
             return;
         }
-        egui::Area::new(egui::Id::unique("toasts")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -56.0]).interactable(false).show(ctx, |ui| {
-            for n in &self.notes {
-                egui::Frame::popup(ui.style()).stroke((1.0, n.color)).show(ui, |ui| {
-                    ui.set_max_width(520.0);
-                    ui.label(&n.text);
-                });
-            }
-        });
+        // 開いた下欄の計測値・履歴・処理結果を隠さない。
+        let above = if self.bottom && !self.home && self.page.is_none() && self.view.rect.is_positive() {
+            (ctx.content_rect().bottom() - self.view.rect.bottom() + 12.0).max(56.0)
+        } else {
+            56.0
+        };
+        egui::Area::new(egui::Id::unique("toasts")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -above]).interactable(false).show(
+            ctx,
+            |ui| {
+                for n in &self.notes {
+                    egui::Frame::popup(ui.style()).stroke((1.0, n.color)).show(ui, |ui| {
+                        ui.set_max_width(520.0);
+                        ui.label(&n.text);
+                    });
+                }
+            },
+        );
         ctx.request_repaint_after(std::time::Duration::from_millis(500));
     }
 }

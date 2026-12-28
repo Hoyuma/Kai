@@ -102,6 +102,7 @@ impl App {
             self.view.cpu_ms = self.view.cpu_ms * 0.9 + start.elapsed().as_secs_f32() * 100.0;
             self.toolbar(ui, rect);
             self.overlay(ui, rect);
+            self.selection_menu(&r);
         });
     }
 
@@ -260,7 +261,7 @@ impl App {
         };
         let cam = self.view.camera;
         let Some(o) = &mut self.open else { return };
-        if r.clicked()
+        if (r.clicked() || r.secondary_clicked())
             && let Some(p) = r.interact_pointer_pos()
         {
             let hit = find(o, p, &cam).map(|h| h.0);

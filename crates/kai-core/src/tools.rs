@@ -176,6 +176,22 @@ fn modeling() -> Vec<Tool> {
         ),
         t("project_list", true, "作品の一覧", obj(&[], json!({})), |k, _| Ok(json!({"projects": k.list_projects()?}).into())),
         t(
+            "edit_history",
+            true,
+            "造形または指定した世界の世代・現在の操作・直前からの履歴 (15 件まで) とやり直せる操作 (16 件まで)。保存時刻・編集元・操作名を返す",
+            obj(&["project"], with(project(), json!({"world_id": s("世界の ID。省くと造形の履歴")}))),
+            |k, v| {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct A {
+                    project: String,
+                    world_id: Option<String>,
+                }
+                let a: A = args(v)?;
+                Ok(json!(k.edit_history(&k.open_project(&a.project)?, a.world_id.as_deref())?).into())
+            },
+        ),
+        t(
             "scene_inspect",
             true,
             "シーンの階層・位置・寸法・使っている版と、編集に必要な generation を返す",

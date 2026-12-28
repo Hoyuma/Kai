@@ -6,6 +6,7 @@ pub mod blender;
 pub mod connect;
 pub mod error;
 pub mod finals;
+pub mod history;
 pub mod job;
 pub mod library;
 pub mod model;

@@ -1211,3 +1211,87 @@ fn e2e_ui_opens_the_chosen_one_of_two_copies() {
     click(&mut h, "箱");
     assert_eq!((source.load().unwrap().state.nodes.len(), copy.load().unwrap().state.nodes.len()), (1, 0));
 }
+
+fn secondary(h: &mut Ui, from: Pos2, to: Pos2) {
+    use eframe::egui::{Event, PointerButton};
+    h.hover_at(from);
+    h.run_steps(2);
+    // kittest の 1 コマは 0.25 秒。押して離すのは 1 コマで行う。
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE };
+    h.event(button(from, true));
+    h.run_steps(1);
+    if from != to {
+        h.hover_at(to);
+        h.run_steps(2);
+    }
+    h.event(button(to, false));
+    settle(h);
+}
+
+// Integrity: INV-009, INV-013
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_ui_context_menu_shows_the_pinned_model_and_each_edit_history() {
+    use crate::world::Pick;
+    use serde_json::json;
+    let d = tempfile::tempdir().unwrap();
+    let kai = Kai::new(d.path().into(), "mcp");
+    let store = kai.create_project("画面").unwrap();
+    let call = |name: &str, args| kai_core::tools::call(&kai, name, args).unwrap().value;
+    let made = call("mesh_create_primitive", json!({"project":"画面","name":"石の台座","primitive":{"shape":"box","size":[2,1,3]}}));
+    let w = call("world_create", json!({"project":"画面","name":"城の中庭"}));
+    call(
+        "world_edit",
+        json!({"project":"画面","world_id":w["world_id"],"base_generation":1,
+        "operations":[{"op":"place","asset_id":made["asset_id"],"snap":"ground"}]}),
+    );
+    let mut h = open(d.path());
+    let p = h.state().view.rect.center();
+    secondary(&mut h, p, p);
+    shoot(&mut h, "model-context.png");
+    assert!(h.state().open.as_ref().unwrap().node().is_some());
+    assert!(h.query_by_label("選んだものを外す Delete").is_some());
+    click(&mut h, "計測と検証を見る");
+    assert!(h.query_by_label("石の台座　r1（造形）").is_some());
+    assert_eq!(generation(&h), 2);
+    // 造形を r2 にしても世界には以前の r1 を表示する。
+    type_value(&mut h, 9, "3.5");
+    click(&mut h, "この寸法で新しい版を作る");
+    assert_eq!(h.state().measured().unwrap().1.measurement.size[0], 3.5);
+    click(&mut h, "履歴");
+    click(&mut h, "元に戻す");
+    assert!(h.query_by_label("やり直し 1").is_some());
+    assert!(h.query_by_label("AI の操作").is_some());
+    shoot(&mut h, "edit-history.png");
+    click(&mut h, "やり直す");
+    assert!(h.query_by_label("やり直し 1").is_none());
+    click(&mut h, "世界");
+    wait_world(&mut h);
+    settle(&mut h);
+    assert!(h.query_by_label("世界　城の中庭 の操作履歴").is_some());
+    let id = h.state().studio.state().unwrap().nodes[0].id.clone();
+    h.state_mut().studio.pick = Pick::Node(id.clone());
+    click(&mut h, "寄せる");
+    h.state_mut().studio.pick = Pick::Sky;
+    let p = h.state().view.rect.center();
+    secondary(&mut h, p, p);
+    assert!(matches!(&h.state().studio.pick, Pick::Node(v) if *v == id));
+    shoot(&mut h, "world-context.png");
+    click(&mut h, "計測と検証を見る");
+    let r = h.state().measured().unwrap().1;
+    assert_eq!((r.number, r.measurement.size[0]), (1, 2.0));
+    assert!(h.query_by_label("石の台座　r1（世界に固定）").is_some());
+    shoot(&mut h, "world-measure.png");
+    let before = store.load().unwrap().project;
+    let target = h.state().view.camera.target;
+    secondary(&mut h, p, p + vec2(80.0, 40.0));
+    assert_ne!(target, h.state().view.camera.target);
+    assert!(h.query_by_label("計測と検証を見る").is_none());
+    click(&mut h, "造形");
+    let p = h.state().view.rect.left_bottom() + vec2(16.0, -65.0);
+    secondary(&mut h, p, p);
+    assert!(h.state().open.as_ref().unwrap().selected.is_none());
+    assert!(h.query_by_label("選んだものを外す Delete").is_none());
+    assert!(h.query_by_label("操作履歴を見る").is_some());
+    assert_eq!(before, store.load().unwrap().project);
+}

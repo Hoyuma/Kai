@@ -41,6 +41,30 @@
 }
 ```
 
+## edit_history
+
+造形または指定した世界の世代・現在の操作・直前からの履歴 (15 件まで) とやり直せる操作 (16 件まで)。保存時刻・編集元・操作名を返す (読み取りのみ)
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "project": {
+      "description": "作品名 (project_list で確認)",
+      "type": "string"
+    },
+    "world_id": {
+      "description": "世界の ID。省くと造形の履歴",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project"
+  ],
+  "type": "object"
+}
+```
+
 ## scene_inspect
 
 シーンの階層・位置・寸法・使っている版と、編集に必要な generation を返す (読み取りのみ)
