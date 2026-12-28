@@ -168,7 +168,13 @@ fn ran(want: &BTreeSet<(&str, &str)>, output: &str) -> Result<String, String> {
     let missing: Vec<String> = want
         .iter()
         .filter(|(f, t)| {
-            let module = f.rsplit('/').next().unwrap_or("").trim_end_matches(".rs");
+            // src/world/lens.rs は world::lens。別の階層の同名テストを数えない。
+            let module = f
+                .split_once("/src/")
+                .map_or_else(|| f.rsplit('/').next().unwrap_or(""), |(_, path)| path)
+                .trim_end_matches(".rs")
+                .trim_end_matches("/mod")
+                .replace('/', "::");
             let full = [format!("{module}::{t}"), format!("{module}::tests::{t}")];
             !ok.iter().any(|o| full.iter().any(|x| x == o))
         })
@@ -228,5 +234,9 @@ mod tests {
         assert!(ran(&want, "test jobs::a ... FAILED\ntest jobs::b ... ok").is_err());
         assert!(ran(&want, "test jobs::a ... ok").is_ok());
         assert!(ran(&BTreeSet::new(), "test jobs::a ... ok").is_err());
+        let nested = BTreeSet::from([("crates/x/src/world/lens.rs", "a")]);
+        assert!(ran(&nested, "test lens::tests::a ... ok").is_err());
+        assert!(ran(&nested, "test other::lens::tests::a ... ok").is_err());
+        assert!(ran(&nested, "test world::lens::tests::a ... ok").is_ok());
     }
 }

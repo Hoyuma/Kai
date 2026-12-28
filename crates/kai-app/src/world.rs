@@ -8,7 +8,7 @@ use glam::{Mat4, Vec3};
 use kai_core::geom::terrain::{Relief, Road, Surface, Terrain};
 use kai_core::geom::{Bounds, Ease, Keyframe, Primitive, Transform, pick, scatter::Rules};
 use kai_core::model::{Node, Recipe, Revision, WorldRef};
-use kai_core::service::{About, JobOptions, world_matrices};
+use kai_core::service::{About, world_matrices};
 use kai_core::world::*;
 use kai_core::{Edit, Kai, KaiError, Result, Store};
 use kai_render::{Camera, WorldScene};
@@ -74,6 +74,7 @@ pub struct Studio {
     pub range: Option<[f32; 2]>,
     pub moving: crate::movie::MoveForm,
     pub movie: crate::movie::MovieForm,
+    pub print: crate::production::Print,
     pub grab: Option<(String, Vec3, Transform)>,
     moved: Option<(String, Transform)>,
     pub new_name: Option<String>,
@@ -115,29 +116,44 @@ impl Studio {
         Some(kai_core::geom::measure::model_bounds(&b.model, b.worlds[i])?.center().to_array())
     }
 
+    pub fn can_print(&self) -> bool {
+        self.loaded.as_ref().is_some_and(|l| self.id.as_deref() == Some(&l.at.id))
+            && !self.busy
+            && self.draft.is_none()
+            && self.sent.is_none()
+            && self.queue.is_empty()
+            && self.moved.is_none()
+            && self.grab.is_none()
+            && !self.playing
+    }
+
     /// 「静止画を撮る」の依頼。
     fn still(&self, world_id: &str, camera: &str) -> CaptureParams {
+        let draft = self.print.finish == crate::production::Finish::Draft;
         CaptureParams {
             base_generation: self.loaded.as_ref().map(|l| l.at.generation),
             world_id: world_id.into(),
             camera_id: Some(camera.into()),
             eye: None,
             look_at: None,
-            width: 1920,
-            height: 1080,
-            quality: Quality::High,
+            width: if draft { 640 } else { 1920 },
+            height: if draft { 360 } else { 1080 },
+            quality: if draft { Quality::Draft } else { Quality::High },
             time: (self.time > 0.0).then_some(self.time),
         }
     }
 
     /// 「Cycles で描いて比べる」の依頼。
-    fn compared(&self, world_id: &str, camera: &str) -> WorldRenderParams {
+    pub(crate) fn compared(&self, world_id: &str, camera: &str) -> WorldRenderParams {
         WorldRenderParams {
             world_id: world_id.into(),
             camera_id: Some(camera.into()),
             width: 1280,
             height: 720,
             samples: 128,
+            lens: None,
+            cpu: false,
+            base_generation: self.loaded.as_ref().map(|l| l.at.generation),
             time: (self.time > 0.0).then_some(self.time),
             head: None,
         }
@@ -536,6 +552,7 @@ impl App {
             self.world_ops("カメラを置く", vec![camera_op(None, &name, v.pose, 35.0, None)]);
         }
         let Some(id) = self.shot() else {
+            self.unreal_ui(ui);
             self.window_ui(ui);
             return;
         };
@@ -544,26 +561,16 @@ impl App {
         if ui.checkbox(&mut look, "カメラから見る").changed() {
             self.studio.through = look.then(|| id.clone());
         }
-        ui.horizontal_wrapped(|ui| {
-            let world_id = self.studio.id.clone().unwrap_or_default();
-            if ui.button("静止画を撮る").on_hover_text("界のレンダラーで 1920 × 1080 を、作品の derived フォルダに保存する").clicked()
-            {
-                self.take_still(&ui.ctx().clone());
-            }
-            if ui.button("Cycles で描いて比べる").on_hover_text("同じ空・太陽・カメラ・露出で Blender にも描かせ、差を数値にする").clicked()
-            {
-                let p = self.studio.compared(&world_id, &id);
-                if self.act("Cycles で描く", |k, s, _| k.render_world(s, p, JobOptions::default())).is_some() {
-                    self.show_jobs();
-                }
-            }
-        });
+        self.print_ui(ui);
         self.camera_moves(ui, &s, &id);
         self.movie_ui(ui);
+        self.unreal_ui(ui);
         self.window_ui(ui);
         section(ui, "まだできないこと");
         ui.label(
-            RichText::new("被写界深度、モーションブラー、音、カット編集、動画をスマホへ送ることは未実装です。").color(MUTED).size(12.0),
+            RichText::new("界での被写界深度、モーションブラー、音、カット編集、動画をスマホへ送ることは未実装です。")
+                .color(MUTED)
+                .size(12.0),
         );
     }
 
@@ -578,11 +585,23 @@ impl App {
 
     pub fn take_still(&mut self, ctx: &egui::Context) {
         let (Some(id), Some(world), Some(o)) = (self.shot(), self.studio.id.clone(), &self.open) else { return };
+        if !self.studio.can_print() || self.production_pending {
+            self.say("再生を止め、編集中の保存や生成の完了を待ってください", WARN);
+            return;
+        }
+        if self.studio.print.finish == crate::production::Finish::Film {
+            self.start_print(&id, true);
+            return;
+        }
         let (p, store) = (self.studio.still(&world, &id), o.store.clone());
+        self.production_pending = true;
         self.background(ctx, move |k| {
-            Msg::Done(
-                k.capture_world(&store, &p)
-                    .map(|(v, _)| format!("静止画を、作品のフォルダの {} に保存しました", v["path"].as_str().unwrap_or(""))),
+            Msg::Production(
+                store.root().to_path_buf(),
+                Some(k.capture_world(&store, &p).map(|(v, _)| {
+                    let warning = v["warnings"].as_array().and_then(|x| x.first()).and_then(|x| x.as_str());
+                    (format!("静止画を {} に保存しました　{}", v["path"].as_str().unwrap_or(""), warning.unwrap_or("")), warning.is_some())
+                })),
             )
         });
     }

@@ -69,6 +69,7 @@ pub fn job_name(j: &Job) -> &'static str {
         "import" => "Blender ファイルの変換",
         "review" => "スマホ用の書き出し",
         "aero" => "空力の比較",
+        "world_render" if j.params["lens"].is_object() => "Cycles で撮影",
         "world_render" => "Cycles との比較",
         "movie" => "動画の書き出し",
         kai_core::asks::KIND => "スマホからの依頼",
@@ -422,6 +423,9 @@ impl App {
         if let Some(r) = &rev {
             if let Some(recipe) = &r.recipe {
                 self.recipe_ui(ui, node.asset.as_deref().unwrap_or(""), &r.id, recipe);
+            }
+            if !comparing {
+                self.surface_ui(ui, r);
             }
             self.material_override(ui, &node, r);
             self.facts(ui, r);

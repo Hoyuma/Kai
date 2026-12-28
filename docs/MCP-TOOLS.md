@@ -2599,6 +2599,150 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 }
 ```
 
+## mesh_detail
+
+保存した版の表面に鱗・瓦・石・草を重ねる別モデルを作る。上限 2 万個。元の形は含まない。世界では元の配置を親にして置く
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "base_generation": {
+      "description": "scene_inspect で見た generation。違えば conflict になる",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "name": {
+      "description": "追加モデルの名前",
+      "type": "string"
+    },
+    "project": {
+      "description": "作品名 (project_list で確認)",
+      "type": "string"
+    },
+    "prompt": {
+      "description": "制作の意図・根拠を残す",
+      "type": "string"
+    },
+    "request_id": {
+      "description": "再送しても二重に適用しないための依頼 ID。依頼ごとに新しい値を使い、再送のときだけ同じ値にする",
+      "type": "string"
+    },
+    "revision_id": {
+      "description": "詳細化する元の保存版",
+      "type": "string"
+    },
+    "rule": {
+      "additionalProperties": false,
+      "properties": {
+        "bounds_m": {
+          "items": {
+            "description": "局所座標での最小 xyz、最大 xyz の順に指定 (m)",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "color": {
+          "description": "追加部分の線形 RGB 0〜1。省略すると草は緑、他は元の材質の色係数",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "direction": {
+          "description": "モデルの局所座標での先端の向き。既定 [0,0,-1]。石や瓦を下に向けるには [0,-1,0]",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "kind": {
+          "description": "鱗・瓦・石積み・草",
+          "enum": [
+            "scale",
+            "tile",
+            "stone",
+            "grass"
+          ]
+        },
+        "material": {
+          "description": "元の材質名。完全一致",
+          "type": "string"
+        },
+        "min_dot": {
+          "description": "向きの内積の下限。既定 0.5",
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        },
+        "normal": {
+          "description": "この方向を向いた面だけを選ぶ。例えば上向き [0,1,0]",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "part": {
+          "description": "元の部品名か物体名。revision_inspect で確認",
+          "type": "string"
+        },
+        "quality": {
+          "description": "同じ根元で代理形状・プレビュー（既定）・詳細形状を選ぶ",
+          "enum": [
+            "proxy",
+            "preview",
+            "film"
+          ]
+        },
+        "seed": {
+          "description": "乱数の種。既定 0",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "spacing_m": {
+          "description": "基準の幅 (m)。石の段の高さはその半分",
+          "maximum": 100,
+          "minimum": 0.002,
+          "type": "number"
+        },
+        "variation": {
+          "description": "色・表面のばらつき。既定 0.5",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind",
+        "spacing_m"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "project",
+    "name",
+    "revision_id",
+    "rule"
+  ],
+  "type": "object"
+}
+```
+
 ## world_create
 
 作品の中に、新しい世界 (モデルを並べ、地形・空・光・カメラを持つシーン) を作る。造形のモデルと履歴は変わらない
@@ -4098,6 +4242,11 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 {
   "additionalProperties": false,
   "properties": {
+    "base_generation": {
+      "description": "world_inspect で見た、この世界の generation (造形の generation とは別)。違えば conflict になる",
+      "minimum": 0,
+      "type": "integer"
+    },
     "camera_id": {
       "description": "",
       "type": "string"
@@ -4164,21 +4313,73 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## world_render
 
-同じ世界を Blender の Cycles で描き、界の描画と数値で比べる処理。形・材質・空・太陽・カメラ・露出を揃え、揃えられないものは結果に書く。2 枚の画像は derived/ に置く
+世界を Blender の Cycles で描く。lens 指定時はカメラの焦点距離とセンサー高を使い、被写界深度を付けた PNG 1 枚を exports/ へ。絞りと露出は独立。霞は未対応。省略時は界と同条件で比べて 2 枚を derived/ へ置く。時刻を変えて連続撮影する時は毎回同じ base_generation と camera_id を指定
 
 ```json
 {
   "additionalProperties": false,
   "properties": {
+    "base_generation": {
+      "description": "world_inspect で見た、この世界の generation (造形の generation とは別)。違えば conflict になる",
+      "minimum": 0,
+      "type": "integer"
+    },
     "camera_id": {
-      "description": "",
+      "description": "省くと使用中のカメラ",
       "type": "string"
+    },
+    "cpu": {
+      "description": "Cycles を CPU で動かす。省略時は GPU 優先。比較時の界の描画には GPU が要る",
+      "type": "boolean"
     },
     "height": {
       "description": "px",
       "maximum": 4096,
       "minimum": 64,
       "type": "integer"
+    },
+    "lens": {
+      "additionalProperties": false,
+      "properties": {
+        "aperture_blades": {
+          "description": "絞り羽根の枚数。0 または省略で円形",
+          "enum": [
+            0,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ],
+          "type": "integer"
+        },
+        "f_stop": {
+          "description": "絞り値。小さいほどぼけが強い",
+          "maximum": 64.0,
+          "minimum": 0.5,
+          "type": "number"
+        },
+        "focus_distance_m": {
+          "description": "光軸に沿った合焦距離 m。近面と焦点距離より遠く",
+          "maximum": 100000.0,
+          "minimum": 0.001,
+          "type": "number"
+        }
+      },
+      "required": [
+        "f_stop",
+        "focus_distance_m"
+      ],
+      "type": "object"
     },
     "project": {
       "description": "作品名 (project_list で確認)",
@@ -4299,6 +4500,73 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
   "required": [
     "project",
     "world_id"
+  ],
+  "type": "object"
+}
+```
+
+## world_unreal_export
+
+Unreal 用に世代を固定し GLB と台帳を新規出力。指定時刻の姿勢を描き、キーは台帳に残す。Editor の起動・送信はしない。transfer_id は検査に使う
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "base_generation": {
+      "description": "world_inspect で見た、この世界の generation (造形の generation とは別)。違えば conflict になる",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "project": {
+      "description": "作品名 (project_list で確認)",
+      "type": "string"
+    },
+    "time": {
+      "description": "秒。省くと静止姿勢",
+      "maximum": 86400.0,
+      "minimum": 0.0,
+      "type": "number"
+    },
+    "world_id": {
+      "description": "世界の ID (world_list で確認)",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "world_id",
+    "base_generation"
+  ],
+  "type": "object"
+}
+```
+
+## world_unreal_inspect
+
+Unreal 側の result.json と元の世界を照合し、位置・外接箱の差と未照合数を返す。作品には反映しない (読み取りのみ)
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "project": {
+      "description": "作品名 (project_list で確認)",
+      "type": "string"
+    },
+    "transfer_id": {
+      "description": "world_unreal_export で返った ID",
+      "type": "string"
+    },
+    "world_id": {
+      "description": "世界の ID (world_list で確認)",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "world_id",
+    "transfer_id"
   ],
   "type": "object"
 }
