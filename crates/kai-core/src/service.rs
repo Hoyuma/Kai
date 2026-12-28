@@ -1121,7 +1121,10 @@ impl Kai {
                     }
                     _ => None,
                 };
-                (json!({"mode": "generate", "base": base, "parts": p.parts, "edits": p.edits, "save_source": true}), GENERATE_TIMEOUT)
+                (
+                    json!({"mode": "generate", "base": base, "parts": blender::worker_parts(&p.parts)?, "edits": p.edits, "save_source": true}),
+                    GENERATE_TIMEOUT,
+                )
             }
             "import" => {
                 let p: ImportParams = from_params(&job.params)?;
@@ -1258,11 +1261,12 @@ impl Kai {
                     checks.push(Check::unverified(id, &title, "Blender から部品の計測が届いていません"));
                     continue;
                 };
-                let tol = part.size.iter().fold(1.0e-5f32, |a, b| a.max(b * 1.0e-4));
+                let size = part.nominal_size()?;
+                let tol = size.iter().fold(1.0e-5f32, |a, b| a.max(b * 1.0e-4));
                 let moved = (0..3).map(|i| (part.location[i] - r.location[i]).abs()).fold(0.0, f32::max);
                 let place = moved <= tol.max(part.location.iter().fold(0.0f32, |a, b| a.max(b.abs())) * 1.0e-5);
                 // 丸めやくり抜きで外形が小さくなるのは正しい (円錐の縁など)。依頼の寸法は加工前の形で確かめ、加工後は大きくならないことを見る
-                let fits = (0..3).all(|i| (r.size[i] - part.size[i]).abs() <= tol && r.outer[i] <= part.size[i] + tol);
+                let fits = (0..3).all(|i| (r.size[i] - size[i]).abs() <= tol && r.outer[i] <= size[i] + tol);
                 let mut want = Transform { translation: part.location, ..Default::default() };
                 want.set_euler_deg(part.rotation_deg);
                 let Some(back) = kai_geom::measure::size_before_placing(&model, &r.object, want.matrix()) else {
@@ -1277,10 +1281,20 @@ impl Kai {
                     &title,
                     place && fits && turned <= slack,
                     format!(
-                        "依頼 {:?} m / 加工前 {:?} m / 加工後の外形 {:?} m / 位置の差 {moved:.6} m / 向きを戻した寸法の差 {turned:.6} m",
-                        part.size, r.size, r.outer
+                        "依頼 {size:?} m / 加工前 {:?} m / 加工後の外形 {:?} m / 位置の差 {moved:.6} m / 向きを戻した寸法の差 {turned:.6} m",
+                        r.size, r.outer
                     ),
                 ));
+                if part.uses_loft() {
+                    let own = model.parts.iter().filter(|p| p.object_name() == r.object).cloned().collect();
+                    let open = measure(&Model { parts: own, warnings: vec![] }).open_edges;
+                    checks.push(Check::new(
+                        "loft.closed",
+                        &format!("「{}」がくり抜いた後も閉じている", part.name),
+                        open == 0,
+                        format!("開いた縁 {open}"),
+                    ));
+                }
             }
             if !p.edits.is_empty() {
                 checks.push(Check::unverified("request.edits", "部品への修正が依頼どおり", "修正した部品ごとの照合はまだ実装していません"));

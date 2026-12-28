@@ -3,6 +3,7 @@
 
 pub mod anim;
 pub mod glb;
+pub mod loft;
 pub mod measure;
 pub mod mesh;
 pub mod pick;
@@ -10,6 +11,7 @@ pub mod primitive;
 pub mod transform;
 
 pub use anim::{Keyframe, sample};
+pub use loft::Loft;
 pub use measure::{Bounds, Check, CheckStatus, Measurement, measure, overall, validate};
 pub use mesh::{Material, Mesh, Model, Part};
 pub use primitive::Primitive;

@@ -7,8 +7,11 @@ import math
 import os
 import sys
 
+import bmesh
 import bpy
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
+from mathutils.interpolate import poly_3d_calc
 
 TO_BLENDER = Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
 TO_KAI = TO_BLENDER.inverted()
@@ -52,6 +55,8 @@ def apply_material(m, spec):
 
 def add_shape(p):
     """原点に、界の軸で size = [x, y, z] の外形になる形を作る。"""
+    if p["shape"] == "loft":
+        return add_surface(p)
     x, y, z = p["size"]
     n = p["segments"]
     s = p["shape"]
@@ -84,6 +89,98 @@ def add_shape(p):
     return o
 
 
+SHARP = math.radians(30)
+
+
+def add_surface(p):
+    """界が計算した面を、そのまま物体にする。"""
+    me = bpy.data.meshes.new(p["name"])
+    me.from_pydata([(x, -z, y) for x, y, z in p["mesh"]["positions"]], [], p["mesh"]["triangles"])
+    me.polygons.foreach_set("use_smooth", [True] * len(me.polygons))
+    me.set_sharp_from_angle(angle=SHARP)
+    me.update()
+    o = bpy.data.objects.new(p["name"], me)
+    bpy.context.scene.collection.objects.link(o)
+    o.matrix_world = kai_matrix(p["location"], p["rotation_deg"])
+    return o
+
+
+def sliver(f):
+    """つぶれた三角形なら、いちばん長い辺を返す。"""
+    e = max(f.edges, key=lambda e: e.calc_length())
+    longest = e.calc_length()
+    return e if f.calc_area() * 2 < 1e-5 * longest * longest else None
+
+
+def tidy(o):
+    """くり抜きで残る、幅の無い三角形を無くす。長い辺の上に乗った点で隣の面を分けるので、形は変わらない。"""
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
+    bmesh.ops.triangulate(bm, faces=bm.faces)
+    own = bm.faces.layers.int["kai_own"]
+    for _ in range(20):
+        todo = [f for f in bm.faces if sliver(f)]
+        if not todo:
+            break
+        for f in todo:
+            e = sliver(f) if f.is_valid else None
+            if e is None or len(e.link_faces) != 2:
+                continue
+            other = next(g for g in e.link_faces if g != f)
+            keep = (other[own], other.smooth)
+            made = bmesh.utils.edge_rotate(e)
+            if made:
+                for g in made.link_faces:
+                    g[own], g.smooth = keep
+    bm.to_mesh(o.data)
+    bm.free()
+
+
+def keep_normals(o):
+    """くり抜く前の法線を覚える。返した関数を、くり抜いた後に呼ぶ。"""
+    me = o.data
+    me.calc_loop_triangles()
+    points = [v.co.copy() for v in me.vertices]
+    faces = [tuple(t.vertices) for t in me.loop_triangles]
+    normals = [[me.corner_normals[i].vector.copy() for i in t.loops] for t in me.loop_triangles]
+    tree = BVHTree.FromPolygons(points, faces, all_triangles=True)
+    # くり抜く形には無い印。くり抜いた後に、元の面だけを見分ける
+    mark = me.attributes.new("kai_own", "INT", "FACE")
+    mark.data.foreach_set("value", [1] * len(me.polygons))
+
+    def restore():
+        tidy(o)
+        me = o.data
+        own = [d.value == 1 for d in me.attributes["kai_own"].data]
+        me.attributes.remove(me.attributes["kai_own"])
+        me.set_sharp_from_angle(angle=SHARP)
+        # 切り口の縁は、浅い角度でも必ず角にする
+        side = {}
+        for f in me.polygons:
+            for k in f.edge_keys:
+                side.setdefault(k, set()).add(own[f.index])
+        for e in me.edges:
+            if len(side.get(e.key, ())) == 2:
+                e.use_edge_sharp = True
+        me.update()
+        out = [n.vector.copy() for n in me.corner_normals]
+        for f in me.polygons:
+            if not own[f.index] or not f.use_smooth:
+                continue
+            # 切った面は必ず、元の三角形 1 枚の中にある
+            hit = tree.find_nearest(f.center)[2]
+            corners = [points[i] for i in faces[hit]]
+            for i in f.loop_indices:
+                w = poly_3d_calc(corners, me.vertices[me.loops[i].vertex_index].co)
+                n = sum((normals[hit][k] * w[k] for k in range(3)), Vector())
+                if n.length > 1e-6:
+                    out[i] = n.normalized()
+        me.normals_split_custom_set(out)
+
+    return restore
+
+
 def apply_modifier(o, mod):
     with bpy.context.temp_override(object=o, active_object=o, selected_objects=[o]):
         bpy.ops.object.modifier_apply(modifier=mod.name)
@@ -96,6 +193,8 @@ def add_part(p, materials):
     if p["cuts"] and p.get("bevel"):
         # 先に丸めてからくり抜く。逆にすると、切り口に押されて丸めの幅が縮む
         apply_modifier(o, o.modifiers[0])
+    curved = p["cuts"] and any("mesh" in s for s in [p] + p["cuts"])
+    restore = keep_normals(o) if curved else None
     for i, c in enumerate(p["cuts"]):
         c = dict(c, name="%s_cut%d" % (p["name"], i))
         cutter = add_shape(c)
@@ -106,6 +205,8 @@ def add_part(p, materials):
         mod.operation, mod.solver, mod.object = "DIFFERENCE", "EXACT", cutter
         apply_modifier(o, mod)
         bpy.data.objects.remove(cutter, do_unlink=True)
+    if restore:
+        restore()
     o["kai_plain"] = not p["cuts"]
     key = json.dumps(p["material"], sort_keys=True)
     if key not in materials:

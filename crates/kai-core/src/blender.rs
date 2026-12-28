@@ -2,7 +2,7 @@
 
 use crate::process::{self, Outcome, Spec};
 use crate::{KaiError, Result};
-use kai_geom::Material;
+use kai_geom::{Loft, Material, Mesh, loft};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -72,6 +72,8 @@ pub enum Shape {
     Cylinder,
     Cone,
     Torus,
+    /// 断面をつないだ曲面 (ADR 0011)
+    Loft,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -86,7 +88,10 @@ pub struct Bevel {
 #[serde(deny_unknown_fields)]
 pub struct Cut {
     pub shape: Shape,
+    #[serde(default)]
     pub size: [f32; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loft: Option<Loft>,
     /// 部品の中心から
     #[serde(default)]
     pub location: [f32; 3],
@@ -101,8 +106,11 @@ pub struct Cut {
 pub struct PartSpec {
     pub name: String,
     pub shape: Shape,
-    /// 界の軸での外形 [x, y, z] (m)
+    /// 界の軸での外形 [x, y, z] (m)。loft では 0 のまま使わない
+    #[serde(default)]
     pub size: [f32; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loft: Option<Loft>,
     #[serde(default)]
     pub location: [f32; 3],
     #[serde(default)]
@@ -135,6 +143,22 @@ fn three() -> u32 {
 }
 fn segments() -> u32 {
     32
+}
+
+/// 形と寸法の組を確かめる。loft は点が寸法を決めるので、`size` と両方を受け取らない。
+fn check_shape(name: &str, shape: Shape, size: &[f32; 3], loft: &Option<Loft>) -> Result<Option<Mesh>> {
+    match (shape, loft) {
+        (Shape::Loft, None) => Err(KaiError::invalid(format!("「{name}」: loft には断面の指定 (loft) が必要です"))),
+        (Shape::Loft, Some(_)) if *size != [0.0; 3] => {
+            Err(KaiError::invalid(format!("「{name}」: loft の寸法は断面の点で決まります。size は指定しないでください")))
+        }
+        (Shape::Loft, Some(l)) => {
+            let mesh = l.build().map_err(|e| KaiError::new(e.code, format!("「{name}」: {}", e.message)))?;
+            Ok(Some(mesh))
+        }
+        (_, Some(_)) => Err(KaiError::invalid(format!("「{name}」: 断面 (loft) は shape が loft のときだけ使えます"))),
+        _ => Ok(None),
+    }
 }
 
 fn check_dims(size: &[f32; 3], loc: &[f32; 3], rot: &[f32; 3], seg: u32) -> Result<()> {
@@ -171,18 +195,32 @@ pub fn check_parts(parts: &[PartSpec], edits: &[EditSpec]) -> Result<()> {
     if parts.len() + edits.len() > 500 || parts.iter().map(|p| p.cuts.len()).sum::<usize>() > 200 {
         return Err(KaiError::new("limit_exceeded", "部品は 500 個、切り抜きは合計 200 個までです"));
     }
+    // 重い計算を始める前に、数だけで分かる上限を見る
+    let lofts = parts.iter().flat_map(|p| p.loft.iter().chain(p.cuts.iter().filter_map(|c| c.loft.as_ref())));
+    if lofts.map(Loft::triangle_limit).fold(0, usize::saturating_add) > 5 * loft::MAX_TRIANGLES {
+        return Err(KaiError::new("limit_exceeded", "曲面の三角形は、依頼全体で 100 万枚までです。steps を減らしてください"));
+    }
     let mut names = std::collections::HashSet::new();
     for p in parts {
         check_text(&p.name)?;
         if !names.insert(&p.name) {
             return Err(KaiError::invalid(format!("部品の名前「{}」が重複しています", p.name)));
         }
-        check_dims(&p.size, &p.location, &p.rotation_deg, p.segments)?;
+        let dims = |shape, size: &[f32; 3]| if shape == Shape::Loft { [1.0; 3] } else { *size };
+        check_shape(&p.name, p.shape, &p.size, &p.loft)?;
+        check_dims(&dims(p.shape, &p.size), &p.location, &p.rotation_deg, p.segments)?;
+        if p.shape == Shape::Loft && p.bevel.is_some() {
+            return Err(KaiError::new(
+                "unsupported",
+                format!("「{}」: loft に角の丸めは付けられません。断面の点で丸みを作ってください", p.name),
+            ));
+        }
         if p.shape == Shape::Torus && p.size[1] * 2.0 > p.size[0].min(p.size[2]) {
             return Err(KaiError::invalid("トーラスの太さ (size の y) は直径の半分以下にしてください"));
         }
         for c in &p.cuts {
-            check_dims(&c.size, &c.location, &c.rotation_deg, c.segments)?;
+            check_shape(&p.name, c.shape, &c.size, &c.loft)?;
+            check_dims(&dims(c.shape, &c.size), &c.location, &c.rotation_deg, c.segments)?;
         }
         check_bevel(&p.bevel)?;
         p.material.check()?;
@@ -196,6 +234,61 @@ pub fn check_parts(parts: &[PartSpec], edits: &[EditSpec]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+impl PartSpec {
+    pub fn uses_loft(&self) -> bool {
+        self.loft.is_some() || self.cuts.iter().any(|c| c.loft.is_some())
+    }
+
+    /// 頼んだ外形。loft では、界が計算した面から求める。
+    pub fn nominal_size(&self) -> Result<[f32; 3]> {
+        Ok(match &self.loft {
+            Some(l) => kai_geom::measure::bounds_of(&l.build()?, glam::Mat4::IDENTITY).map(|b| b.size()).unwrap_or_default(),
+            None => self.size,
+        })
+    }
+}
+
+/// ワーカーに渡す部品。loft は断面ではなく、界が計算した面にして渡す。
+pub fn worker_parts(parts: &[PartSpec]) -> Result<Value> {
+    let fill = |v: &mut Value, l: &Option<Loft>| -> Result<()> {
+        if let (Some(l), Some(o)) = (l, v.as_object_mut()) {
+            let m = l.build()?;
+            o.remove("loft");
+            o.insert("mesh".into(), json!({"positions": m.positions, "triangles": m.indices.as_chunks::<3>().0}));
+        }
+        Ok(())
+    };
+    let mut out = Vec::with_capacity(parts.len());
+    for p in parts {
+        let mut v = json!(p);
+        fill(&mut v, &p.loft)?;
+        for (i, c) in p.cuts.iter().enumerate() {
+            fill(&mut v["cuts"][i], &c.loft)?;
+        }
+        out.push(v);
+    }
+    Ok(json!(out))
+}
+
+/// 人と AI に見せるための依頼。断面の点は数が多いので、数だけにして、省いたと書く。
+pub fn outline(mut params: Value) -> Value {
+    let brief = |v: &mut Value| {
+        if let Some(s) = v["loft"]["sections"].as_array() {
+            let n = s.first().and_then(Value::as_array).map_or(0, Vec::len);
+            v["loft"]["sections"] = json!(format!("断面 {} 個 × {n} 点 (ここでは省略。revision_inspect で読める)", s.len()));
+        }
+    };
+    for p in params["parts"].as_array_mut().into_iter().flatten() {
+        if p["loft"].is_object() {
+            brief(p);
+        }
+        for c in p["cuts"].as_array_mut().into_iter().flatten().filter(|c| c["loft"].is_object()) {
+            brief(c);
+        }
+    }
+    params
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -298,7 +391,7 @@ pub fn run_worker(
 
 pub fn capabilities() -> Value {
     json!({
-        "generate": {"shapes": ["box", "sphere", "cylinder", "cone", "torus"], "cuts": true, "bevel": true, "edit_existing": true},
+        "generate": {"shapes": ["box", "sphere", "cylinder", "cone", "torus", "loft"], "cuts": true, "bevel": ["box", "sphere", "cylinder", "cone", "torus"], "edit_existing": true},
         "render": {"engine": "cycles", "max_width": 4096, "max_height": 4096, "max_samples": 1024},
         "import": ["blend"], "open_gui": true, "arbitrary_python": false
     })

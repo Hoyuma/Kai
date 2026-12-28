@@ -207,6 +207,19 @@
           "file": "crates/kai-cli/tests/it/e2e.rs",
           "test": "e2e_gpu_mirrored_objects_show_their_outside",
           "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-geom/tests/it/loft.rs",
+          "test": "a_loft_passes_through_every_point_and_matches_theory"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/loft.rs",
+          "test": "a_loft_is_checked_against_the_size_kai_calculated"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/e2e.rs",
+          "test": "e2e_smooth_surfaces_are_cut_without_losing_their_shape",
+          "layer": "e2e"
         }
       ]
     },
@@ -335,6 +348,19 @@
         {
           "file": "crates/kai-testkit/tests/it/solid.rs",
           "test": "a_solid_with_the_wrong_orientation_fails_verification"
+        },
+        {
+          "file": "crates/kai-geom/tests/it/loft.rs",
+          "test": "shapes_that_cannot_be_solid_are_refused_with_a_reason"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/loft.rs",
+          "test": "a_loft_is_checked_against_the_size_kai_calculated"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/e2e.rs",
+          "test": "e2e_smooth_surfaces_are_cut_without_losing_their_shape",
+          "layer": "e2e"
         }
       ]
     },
@@ -471,6 +497,10 @@
         {
           "file": "crates/kai-testkit/tests/it/review.rs",
           "test": "the_review_page_is_self_contained_and_leaves_out_private_data"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/loft.rs",
+          "test": "loft_requests_that_cannot_be_met_are_refused_before_starting"
         }
       ]
     },

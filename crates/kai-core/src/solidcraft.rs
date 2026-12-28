@@ -130,6 +130,10 @@ fn shape(label: &str, body: &str, shape: Shape, size: [f32; 3]) -> Result<Value>
             let name = if shape == Shape::Cone { "solid.cone" } else { "solid.cylinder" };
             step(name, json!({"body_name": body, "base": [0, 0, -y / 2.0], "axis": [0, 0, 1], "diameter": d, "height": y}))
         }
+        Shape::Loft => {
+            let why = format!("「{label}」: SolidCraft では滑らかな曲面 (loft) を作れません。blender_generate を使ってください");
+            return Err(KaiError::new("unsupported", why));
+        }
         Shape::Torus => {
             let d = round_only(label, size[0], size[2])?;
             step("solid.torus", json!({"body_name": body, "center": [0, 0, 0], "major": (d - y) / 2.0, "minor": y / 2.0}))

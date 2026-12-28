@@ -1,6 +1,6 @@
 //! 偽の Blender。本物のワーカーと同じ約束 (request.json → report.json・display.glb・source.blend) を守る。
 //! 依頼の最初の部品の名前で、失敗のしかたを選ぶ。
-use kai_core::geom::{Material, Model, Part, Primitive, Transform, glb, measure};
+use kai_core::geom::{Material, Mesh, Model, Part, Primitive, Transform, glb, measure};
 use serde_json::{Value, json};
 use std::{fs, process::exit, thread::sleep, time::Duration};
 
@@ -54,6 +54,17 @@ fn main() {
     }
     let mut size: [f32; 3] = serde_json::from_value(part["size"].clone()).unwrap_or([1.0; 3]);
     let asked = size;
+    let given = part["mesh"].is_object().then(|| {
+        let triangles: Vec<[u32; 3]> = serde_json::from_value(part["mesh"]["triangles"].clone()).unwrap();
+        let mut m = Mesh { positions: serde_json::from_value(part["mesh"]["positions"].clone()).unwrap(), ..Default::default() };
+        // 縁を閉じ損ねたエンジンのふりをする
+        let skip = usize::from(part["name"] == "torn");
+        m.indices = triangles.into_iter().skip(skip).flatten().collect();
+        m.compute_normals();
+        m.uvs = vec![[0.0; 2]; m.positions.len()];
+        size = measure::bounds_of(&m, Default::default()).unwrap().size();
+        m
+    });
     if part["name"] == "wrong-size" {
         size[0] *= 1.5;
     }
@@ -62,7 +73,7 @@ fn main() {
             name: "p".into(),
             parent: None,
             object: None,
-            mesh: Primitive::Box { size }.build().unwrap(),
+            mesh: given.unwrap_or_else(|| Primitive::Box { size }.build().unwrap()),
             material: serde_json::from_value(part["material"].clone()).unwrap_or(Material::default()),
         }],
         warnings: vec![],
