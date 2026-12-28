@@ -347,6 +347,11 @@
         {
           "file": "crates/kai-geom/tests/it/flow.rs",
           "test": "a_shape_keeps_its_volume_and_front_area_on_the_grid"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_world_reflections_agree_with_cycles",
+          "layer": "e2e"
         }
       ]
     },
@@ -840,6 +845,32 @@
         {
           "file": "crates/kai-app/src/ui_test.rs",
           "test": "e2e_ui_first_time_from_the_sample_to_reopening",
+          "layer": "e2e"
+        }
+      ]
+    },
+    {
+      "id": "INV-019",
+      "title": "映り込みは、本当にそこにある物だけを、ある位置に映す",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "file": "crates/kai-render/src/world/near.rs",
+          "test": "only_the_largest_get_a_copy_and_the_edge_fades_out"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_world_reflects_what_is_near_where_it_really_is",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_world_reflections_catch_up_one_at_a_time_and_only_when_something_moved",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_world_reflections_agree_with_cycles",
           "layer": "e2e"
         }
       ]

@@ -4,7 +4,7 @@
 //   色の変換: Khronos PBR Neutral / クリアコート: KHR_materials_clearcoat
 const PI = 3.14159265;
 
-const MODE = 3; // 試作: 0 空だけ 1 画面 2 写し 3 両方
+// 写しの中を進む刻み。6 cm から始めて、12 回で 130 m 先まで
 const STEPS = 12;
 const GROW = 1.9;
 
@@ -59,8 +59,6 @@ struct Material {
 @group(2) @binding(9) var<uniform> probes: array<vec4f, 8>;
 // 色と、撮った位置からの距離の逆数。粗さごとの段を持つ
 @group(2) @binding(10) var near_map: texture_cube_array<f32>;
-@group(2) @binding(11) var screen_color: texture_2d<f32>; // SSR 試作
-@group(2) @binding(12) var screen_place: texture_2d<f32>; // SSR 試作
 // 影のパスだけが使う
 @group(2) @binding(0) var<uniform> cascade: vec4u;
 
@@ -130,63 +128,13 @@ fn near_hit(k: u32, world: vec3f, r: vec3f) -> vec4f {
   let miss = length(p) * textureSampleLevel(near_map, env_sampler, p, k, 0.0).a - 1.0;
   return vec4f(p, 1.0 - smoothstep(0.1, 0.4, miss));
 }
-fn screen_hit(world: vec3f, r: vec3f) -> vec4f {
-  if (textureDimensions(screen_color).x < 2u || MODE < 1 || MODE == 2) { return vec4f(0.0); }
-  let size = vec2f(textureDimensions(screen_place));
-  let w = world - f.eye.xyz;
-  let o = vec3f(dot(w, f.right.xyz), dot(w, f.up.xyz), dot(w, f.forward.xyz));
-  let d = vec3f(dot(r, f.right.xyz), dot(r, f.up.xyz), dot(r, f.forward.xyz));
-  var far = 200.0;
-  if (d.z < 0.0) { far = min(far, (o.z - f.forward.w) / -d.z * 0.99); }
-  let q = o + d * far;
-  let s0 = vec2f(o.x / (o.z * f.right.w), o.y / (o.z * f.up.w));
-  let s1 = vec2f(q.x / (q.z * f.right.w), q.y / (q.z * f.up.w));
-  let k0 = 1.0 / o.z;
-  let k1 = 1.0 / q.z;
-  // 画面の外に出る所まで
-  var end = 1.0;
-  let ds = s1 - s0;
-  if (abs(ds.x) > 1e-5) { end = min(end, max((sign(ds.x) - s0.x) / ds.x, 0.0)); }
-  if (abs(ds.y) > 1e-5) { end = min(end, max((sign(ds.y) - s0.y) / ds.y, 0.0)); }
-  let n = 64.0;
-  var before = 0.0;
-  for (var i = 1.0; i <= n; i += 1.0) {
-    let t = end * i / n;
-    let s = s0 + ds * t;
-    let z = 1.0 / mix(k0, k1, t);
-    let g = textureLoad(screen_place, vec2i((s * vec2f(0.5, -0.5) + 0.5) * size), 0);
-    if (g.w > 0.0 && z > g.w * 1.002 + 0.02) {
-      var lo = before;
-      var hi = t;
-      for (var j = 0; j < 5; j++) {
-        let c = (lo + hi) * 0.5;
-        let sc = s0 + ds * c;
-        let gc = textureLoad(screen_place, vec2i((sc * vec2f(0.5, -0.5) + 0.5) * size), 0);
-        if (gc.w > 0.0 && 1.0 / mix(k0, k1, c) > gc.w * 1.002 + 0.02) { hi = c; } else { lo = c; }
-      }
-      let sh = s0 + ds * hi;
-      let uv = sh * vec2f(0.5, -0.5) + 0.5;
-      let gh = textureLoad(screen_place, vec2i(uv * size), 0);
-      let gap = 1.0 / mix(k0, k1, hi) - gh.w;
-      if (gap > 0.1 + 0.05 * gh.w || dot(gh.xyz, r) > 0.0) { before = t; continue; }
-      let edge = min(1.0 - abs(sh.x), 1.0 - abs(sh.y));
-      return vec4f(textureLoad(screen_color, vec2i(uv * vec2f(textureDimensions(screen_color))), 0).rgb, smoothstep(0.0, 0.15, edge));
-    }
-    before = t;
-  }
-  return vec4f(0.0);
-}
 // 反射で見えるもの。写しがあれば写しから、無ければ空から
 fn around(k: u32, world: vec3f, r: vec3f, rough: f32) -> vec3f {
   var c = env_at(r, rough);
-  if (k > 0u && MODE >= 2) {
+  if (k > 0u) {
     let hit = near_hit(k - 1u, world, r);
     let level = rough * f32(textureNumLevels(near_map) - 1u);
     c = mix(c, textureSampleLevel(near_map, env_sampler, hit.xyz, k - 1u, level).rgb, hit.w * probes[k - 1u].w);
-  }
-  if (rough < 0.6) {
-    let s = screen_hit(world, r);
-    c = mix(c, s.rgb, s.w * (1.0 - smoothstep(0.3, 0.6, rough)));
   }
   return c;
 }

@@ -543,7 +543,7 @@ fn key(kind: &str, v: &impl Serialize) -> String {
 pub fn capabilities() -> Value {
     json!({"scenes": true, "instancing": true, "lod": "generated conifers only", "terrain": ["flat", "slope", "mountains", "height_map"], "roads": true, "scatter": true, "sky": "single + multiple scattering",
         "hdri": ["lighting", "backdrop"], "haze": true, "lights": ["sun", "point", "spot"], "shadows": ["sun"], "ambient_occlusion": true,
-        "textures": ["base_color", "metallic_roughness", "normal", "occlusion", "emissive"], "clearcoat": true, "alpha": ["mask", "blend"], "cameras": true, "cycles_comparison": true,
+        "textures": ["base_color", "metallic_roughness", "normal", "occlusion", "emissive"], "clearcoat": true, "reflections": "sky + surroundings of up to 8 glossy objects", "alpha": ["mask", "blend"], "cameras": true, "cycles_comparison": true,
         "not_implemented": ["refraction", "punctual_light_shadows", "clouds", "precipitation", "water", "depth_of_field", "motion_blur", "video_export", "general_lod", "usd", "global_illumination"]})
 }
 
@@ -1578,9 +1578,6 @@ impl Kai {
                 "霞: 両方で切った"
             ]);
         }
-        if let Ok(d) = std::env::var("KAI_TMP_REF") {
-            let _ = std::fs::copy(dir.join("linear.hdr"), format!("{d}/{}.hdr", camera.id));
-        } // TEMP
         for f in ["base.glb", "sky.hdr", "render.png", "linear.hdr"] {
             let _ = std::fs::remove_file(dir.join(f));
         }

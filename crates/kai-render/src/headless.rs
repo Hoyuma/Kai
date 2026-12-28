@@ -13,6 +13,7 @@ pub type Drawn = (Vec<u8>, Option<Vec<[f32; 3]>>, crate::Stats, Vec<String>);
 
 /// 世界を続けて描いた時間。
 pub struct WorldTimes {
+    /// 最後の 1 枚。映り込みの数だけは、回す前の視点のもの
     pub stats: crate::Stats,
     /// 1 枚ごとの [CPU で命令を作る, GPU, 全体] (ms)
     pub frames: Vec<[f64; 3]>,
@@ -209,15 +210,16 @@ impl Headless {
         r.resize([req.width, req.height]);
         let mut out = Vec::new();
         let mut problems = Vec::new();
-        // 映り込みの写しは普段は撮り直さないので、置いた物が変わったことにして別に測る
+        // 映り込みの写しは普段は撮り直さないので、別に測る
         let mut made = Vec::new();
-        for i in 0..6 {
-            let frame = kai_core::world::Frame { id: u64::MAX - i, ..req.frame.clone() };
-            r.render_world(&WorldScene { frame: &frame, view: req.view, quality: req.quality });
+        for _ in 0..6 {
+            r.forget_reflections();
+            r.render_world(&WorldScene { frame: req.frame, view: req.view, quality: req.quality });
             read(device, queue, r.output_texture(), [1, 1], 4)?;
             made.push(r.world_gpu_ms().map_or(f64::NAN, |t| t[1] / f64::from(r.stats.reflections_made.max(1))));
         }
         made.remove(0);
+        let reflections = r.stats.reflections;
         made.sort_by(f64::total_cmp);
         for i in 0..frames + 5 {
             let mut view = req.view;
@@ -232,7 +234,7 @@ impl Headless {
                 out.push([cpu, r.world_gpu_ms().map_or(f64::NAN, |t| t[0]), all]);
             }
         }
-        Ok(WorldTimes { stats: r.stats, frames: out, reflection_ms: made[made.len() / 2], problems })
+        Ok(WorldTimes { stats: crate::Stats { reflections, ..r.stats }, frames: out, reflection_ms: made[made.len() / 2], problems })
     }
 }
 

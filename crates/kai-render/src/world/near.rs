@@ -26,8 +26,8 @@ pub(crate) const FACES: [(Vec3, Vec3); 6] = [
 #[derive(Clone, Default)]
 pub(crate) struct Slot {
     pub who: String,
-    /// 撮ったときの (配置の番号, 空の鍵)
-    pub made: (u64, String),
+    /// 撮ったときの中身 (配置・材質・光・空・霞) の印。0 はまだ撮っていない
+    pub made: u64,
     pub center: Vec3,
     /// 最後に使った描画と、撮った描画
     pub used: u64,
@@ -271,5 +271,39 @@ impl Near {
         pass.set_bind_group(0, binds[0], &[]);
         pass.set_bind_group(1, binds[1], &[(face * LEVELS as usize + level) as u32 * self.stride]);
         pass.draw(0..3, 0..1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all(pixels: &[f32]) -> Vec<Candidate> {
+        pixels
+            .iter()
+            .enumerate()
+            .map(|(i, p)| Candidate { who: i.to_string(), instance: i as u32, center: Vec3::ZERO, pixels: *p })
+            .collect()
+    }
+
+    // Integrity: INV-019
+    #[test]
+    fn only_the_largest_get_a_copy_and_the_edge_fades_out() {
+        let got = choose(all(&[SMALL * 0.9, 400.0, SMALL * 1.15, 90.0]));
+        assert_eq!(got.iter().map(|c| c.0.instance).collect::<Vec<_>>(), [1, 3, 2]);
+        assert!(got[0].1 == 1.0 && got[1].1 == 1.0 && (0.4..0.6).contains(&got[2].1), "小さくなるほど空に戻る");
+        // 9 番目と入れ替わる所では、どちらの割合も 0 に近い
+        let mut near: Vec<f32> = (0..7).map(|i| 200.0 + i as f32).collect();
+        near.extend([100.0, 99.9]);
+        let got = choose(all(&near));
+        assert!(got.len() == 8 && got[7].1 < 0.01 && got[..7].iter().all(|c| c.1 == 1.0));
+    }
+
+    #[test]
+    fn six_faces_cover_every_direction_once() {
+        for (f, u) in FACES {
+            assert!(f.dot(u) == 0.0 && FACES.iter().filter(|x| x.0 == f).count() == 1);
+        }
+        assert_eq!(FACES.iter().map(|f| f.0).sum::<Vec3>(), Vec3::ZERO);
     }
 }

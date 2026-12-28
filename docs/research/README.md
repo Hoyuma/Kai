@@ -5,6 +5,7 @@
 | 記録 | 対象 | 決めた先 |
 |---|---|---|
 | [光・材質・空](light-and-material.md) | 空、環境光、反射、影、遮蔽、色の変換、多数の光 | [ADR 0013](../adr/0013-world-rendering.md) |
+| [近くの映り込み](near-reflections.md) | 画面空間の反射、置いた物ごとの環境の写し | [ADR 0022](../adr/0022-near-reflections.md) |
 | [地形と配置](terrain-and-placement.md) | 広い地形、道路、散布、遠景 | [ADR 0014](../adr/0014-terrain-and-placement.md) |
 | [シーンの構造と交換](scene-structure.md) | USD・glTF・Unreal との関係 | [ADR 0012](../adr/0012-world-model.md) |
 | [曲面](surfaces.md) | 車体のための曲面 | [ADR 0011](../adr/0011-loft-surface.md) |

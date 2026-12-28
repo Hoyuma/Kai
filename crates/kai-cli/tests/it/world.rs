@@ -321,6 +321,137 @@ fn e2e_world_golden_scene_is_built_with_tools_alone_and_survives_a_restart() {
     assert!(car[0] > 1.8 * car[1], "赤い車がある: {car:?}");
 }
 
+// Integrity: INV-019
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_world_reflects_what_is_near_where_it_really_is() {
+    let s = Set::new();
+    let mirror = s.make(
+        "鏡の球",
+        json!({"shape": "sphere", "radius": 1, "segments": 128}),
+        json!({"base_color": [1, 1, 1, 1], "metallic": 1, "roughness": 0.03}),
+    );
+    // 光る赤い壁を右に、緑の壁を左の奥に。球の中心から見て左右も上下も前後も対称でない
+    let wall = |name: &str, c: [f32; 3]| {
+        s.make(name, json!({"shape": "box", "size": [0.2, 2, 3]}), json!({"base_color": [0, 0, 0, 1], "roughness": 1, "emissive": c}))
+    };
+    let (red, green) = (wall("赤", [1.0, 0.0, 0.0]), wall("緑", [0.0, 1.0, 0.0]));
+    s.edit(json!([{"op": "place", "asset_id": mirror}, {"op": "place", "asset_id": red, "location": [3, 0.5, 1]}, {"op": "place", "asset_id": green, "location": [-2.5, -0.5, 2.5]},
+        {"op": "set_camera", "name": "c", "location": [0, 0, 8], "look_at": [0, 0, 0], "focal_length_mm": 70},
+        {"op": "set_environment", "environment": {"sun_elevation_deg": 40, "sun_intensity": 0, "sky_intensity": 0, "ground_albedo": [0, 0, 0]}}]));
+    let view = {
+        let store = s.kai.open_project("p").unwrap();
+        s.kai.world(&store, &s.world).unwrap().1.camera(None).unwrap().view(None, 0.0)
+    };
+    use glam::Vec3;
+    let hits = |p: Vec3, r: Vec3, c: Vec3, grow: f32| {
+        let half = Vec3::new(0.1, 1.0, 1.5) + grow;
+        let (a, b) = ((c - half - p) / r, (c + half - p) / r);
+        let (near, far) = (a.min(b).max_element(), a.max(b).min_element());
+        near < far && far > 0.0
+    };
+    for q in [Quality::Draft, Quality::Standard, Quality::High] {
+        const N: u32 = 256;
+        let (px, _) = s.draw(N, q);
+        let (mut right, mut sure, mut lit) = (0, 0, 0);
+        for j in 0..N {
+            for i in 0..N {
+                let t = (view.yfov * 0.5).tan();
+                let to = |k: u32| (k as f32 + 0.5) / N as f32 * 2.0 - 1.0;
+                let d = Vec3::new(to(i) * t, -to(j) * t, -1.0).normalize();
+                let eye = Vec3::new(0.0, 0.0, 8.0);
+                let b = eye.dot(d);
+                let disc = b * b - (64.0 - 1.0);
+                let p = eye + d * (-b - disc.max(0.0).sqrt());
+                // 輪郭の近くは、1 画素に広い範囲が映るので見ない
+                if disc <= 0.0 || p.dot(d) > -0.35 {
+                    continue;
+                }
+                let r = d - p * 2.0 * d.dot(p);
+                for (k, c) in [(0, Vec3::new(3.0, 0.5, 1.0)), (1, Vec3::new(-2.5, -0.5, 2.5))] {
+                    // 壁の縁から 15 cm 以内は、写しの細かさで決まらない
+                    let (inner, outer) = (hits(p, r, c, -0.08), hits(p, r, c, 0.15));
+                    if inner == outer {
+                        sure += 1;
+                        lit += u32::from(inner);
+                        right += u32::from((px[(j * N + i) as usize][k] > 0.4) == inner);
+                    }
+                }
+            }
+        }
+        assert!(lit > 1000, "壁の映る画素が十分にある: {lit}");
+        assert!(right as f32 > sure as f32 * 0.985, "{q:?}: 映る位置が合う画素 {right} / {sure}");
+    }
+}
+
+// Integrity: INV-019
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_world_reflections_catch_up_one_at_a_time_and_only_when_something_moved() {
+    let s = Set::new();
+    let ball = s.make("球", json!({"shape": "sphere", "radius": 0.5}), json!({"roughness": 0.1}));
+    let dull = s.make("石", json!({"shape": "sphere", "radius": 0.5}), json!({"roughness": 0.9}));
+    let huge = s.make("大きな鏡", json!({"shape": "box", "size": [60, 0.1, 60]}), json!({"roughness": 0.1}));
+    let mut ops: Vec<Value> = (0..3).map(|i| json!({"op": "place", "asset_id": ball, "location": [i * 2 - 2, 0.5, 0]})).collect();
+    ops.push(json!({"op": "place", "asset_id": dull, "location": [0, 0.5, 2]}));
+    ops.push(json!({"op": "place", "asset_id": huge, "location": [0, -0.1, 0]}));
+    ops.push(json!({"op": "set_camera", "name": "c", "location": [0, 2, 9], "look_at": [0, 0.5, 0], "focal_length_mm": 35}));
+    s.edit(json!(ops));
+    let store = s.kai.open_project("p").unwrap();
+    let (_, w, _) = s.kai.world(&store, &s.world).unwrap();
+    let frame = s.kai.frame(&store, &w, None).unwrap();
+    let view = w.camera(None).unwrap().view(None, 0.0);
+    let mut r = s.gpu.renderer().unwrap();
+    r.reflections_per_frame = 1;
+    r.resize([320, 180]);
+    let mut step = |frame: &kai_core::world::Frame, view| {
+        assert!(r.render_world(&kai_render::WorldScene { frame, view, quality: Quality::Standard }).is_empty());
+        [r.stats.reflections, r.stats.reflections_made, r.stats.reflections_waiting]
+    };
+    assert_eq!([0; 4].map(|_| step(&frame, view)), [[3, 1, 2], [3, 1, 1], [3, 1, 0], [3, 0, 0]], "粗い物と大きすぎる物は持たない");
+    let mut turned = view;
+    turned.pose *= glam::Mat4::from_rotation_y(0.05);
+    assert_eq!(step(&frame, turned), [3, 0, 0], "見る向きを変えるだけなら撮り直さない");
+    // 再生を途中で止めた画面は、中身が同じでも毎回新しい番号で描く。撮り直すと、描き直しが終わらなくなる
+    let mut again = s.kai.frame(&store, &w, None).unwrap();
+    assert!(again.id != frame.id);
+    assert_eq!(step(&again, view), [3, 0, 0], "中身が同じなら、番号が変わっても撮り直さない");
+    let moved = again.batches.iter().flat_map(|b| &b.owners).next().unwrap().clone();
+    again.preview_move(&std::collections::HashMap::from([(moved, glam::Mat4::from_translation(glam::Vec3::new(-2.0, 0.8, 0.0)))]));
+    assert_eq!([0; 4].map(|_| step(&again, view)), [[3, 1, 2], [3, 1, 1], [3, 1, 0], [3, 0, 0]], "動いたら、1 枚に 1 つずつ撮り直す");
+}
+
+// Integrity: INV-005, INV-019
+#[test]
+#[ignore = "e2e: 実物の Blender と GPU が要る"]
+fn e2e_world_reflections_agree_with_cycles() {
+    let s = Set::new();
+    let plate = flat_gray(&s);
+    let ball = s.make(
+        "塗装の球",
+        json!({"shape": "sphere", "radius": 1, "segments": 96}),
+        json!({"base_color": [0.9, 0.9, 0.9, 1], "metallic": 1, "roughness": 0.15}),
+    );
+    let wall = s.make("壁", json!({"shape": "box", "size": [0.3, 5, 12]}), json!({"base_color": [0.5, 0.06, 0.03, 1], "roughness": 0.9}));
+    s.edit(json!([{"op": "place", "asset_id": plate}, {"op": "place", "asset_id": ball, "location": [0, 1.05, 0]},
+        {"op": "place", "asset_id": wall, "location": [-3, 2.5, 0]},
+        {"op": "set_camera", "name": "c", "location": [0.6, 1.6, 4.2], "look_at": [0, 1, 0], "focal_length_mm": 50},
+        {"op": "set_environment", "environment": {"sun_elevation_deg": 40, "sun_azimuth_deg": 60}}]));
+    let store = s.kai.open_project("p").unwrap();
+    let p: WorldRenderParams = serde_json::from_value(json!({"world_id": s.world, "width": 480, "height": 270, "samples": 64})).unwrap();
+    let j = s.kai.render_world(&store, p, JobOptions::default()).unwrap();
+    let j = s.kai.wait_job(&store, &j.id, Duration::from_secs(120)).unwrap();
+    let r = j.result.unwrap_or_else(|| panic!("{:?}", j.error));
+    let d = &r["difference"];
+    // 球は画面の中央の列にある。壁と床が映らないと、ここが空の色で明るくなる
+    for c in
+        d["regions"].as_array().unwrap().iter().filter(|c| c["area"][0].as_f64().unwrap() > 0.2 && c["area"][2].as_f64().unwrap() < 0.8)
+    {
+        let ratio = c["mean_a"].as_f64().unwrap() / c["mean_b"].as_f64().unwrap();
+        assert!((0.85..1.15).contains(&ratio), "{c}");
+    }
+}
+
 /// 直す前は、GPU を十数個同時に開け閉めすると 60 秒待っても終わらなかった。
 #[test]
 #[ignore = "e2e: GPU が要る"]
