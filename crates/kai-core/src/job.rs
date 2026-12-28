@@ -102,6 +102,12 @@ impl Store {
         self.same_job(&id, &sha256(params.to_string().as_bytes())).map(Some)
     }
 
+    /// この依頼 ID から作った処理。内容は比べない。
+    pub(crate) fn requested_job(&self, engine: &str, kind: &str, request_id: &str) -> Result<Option<Job>> {
+        let id = request_job_id(engine, kind, request_id);
+        if self.job_file(&id, "job.json")?.is_file() { self.job(&id).map(Some) } else { Ok(None) }
+    }
+
     fn same_job(&self, id: &str, payload_sha256: &str) -> Result<Job> {
         let old = self.job(id)?;
         if old.payload_sha256 != payload_sha256 {
@@ -196,6 +202,11 @@ impl Store {
             fs::write(self.job_file(id, "cancel")?, b"")?;
         }
         Ok(job)
+    }
+
+    /// 止まったのは、人が中止を頼んだからか。界を閉じたときと見分ける。
+    pub fn cancel_requested(&self, id: &str) -> bool {
+        self.job_file(id, "cancel").is_ok_and(|f| f.exists())
     }
 
     pub fn job_log(&self, id: &str, max: usize) -> Result<String> {

@@ -25,14 +25,25 @@ pub fn resolve(root: &Path, rel: &str) -> Result<PathBuf> {
     }
     // 念のため、実在する最も深い親が本当に root の中かを確かめる
     let real_root = root.canonicalize()?;
-    let mut probe = out.as_path();
+    // 記録を差し替えている一瞬は、消えた方のファイルの場所が返ることがある。中にあると確かめられるまで、短くやり直す
+    let mut tries = 0;
+    loop {
+        match inside(&out, &real_root) {
+            Err(_) if tries < 10 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            r => return r.map(|()| out),
+        }
+    }
+}
+
+fn inside(path: &Path, real_root: &Path) -> Result<()> {
+    let mut probe = path;
     while !probe.exists() {
         probe = probe.parent().ok_or_else(|| KaiError::denied("パスを確認できません"))?;
     }
-    if !probe.canonicalize()?.starts_with(&real_root) {
-        return Err(KaiError::denied("作品の外は扱いません"));
-    }
-    Ok(out)
+    if probe.canonicalize()?.starts_with(real_root) { Ok(()) } else { Err(KaiError::denied("作品の外は扱いません")) }
 }
 
 pub fn is_link(meta: &std::fs::Metadata) -> bool {

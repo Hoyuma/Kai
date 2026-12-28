@@ -179,7 +179,7 @@ impl Store {
         }
         let store = Store { root: root.to_path_buf(), fault: None };
         // 内部のフォルダがリンクだと、中を読むつもりで外へ出てしまう。読む前に断る (INV-006)
-        for d in DIRS.into_iter().chain(["worlds", "resources", "finals"]) {
+        for d in DIRS.into_iter().chain(["worlds", "resources", "finals", "windows"]) {
             store.path(d)?;
         }
         store.load()?;

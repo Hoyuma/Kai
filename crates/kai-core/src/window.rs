@@ -3,9 +3,11 @@
 
 use crate::relay::Peer;
 use crate::review::{MAX_HTML, base64, inert};
+use crate::store::{Store, valid_id, write_atomic};
 use crate::world::{Frame, View};
 use crate::{KaiError, Result};
 use glam::{Mat4, Vec3};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 const PAGE: &str = include_str!("../assets/window.html");
@@ -77,6 +79,57 @@ pub fn html(
         }
     }
     Err(KaiError::new("limit_exceeded", "全周の画像が上限の 15 MB に収まりません。撮影用カメラを減らしてください"))
+}
+
+/// 欠けた世界を、完成したものとして届けない。
+pub(crate) fn complete(frame: &Frame) -> Result<()> {
+    match frame.warnings.iter().find(|w| w.contains("を表示できません")) {
+        Some(w) => Err(KaiError::new("incomplete", format!("描けないものがあるので、送りませんでした: {w}"))),
+        None => Ok(()),
+    }
+}
+
+/// 窓に出したときの世代と、場所の番号ごとのカメラ (CONTRACTS §19)。PC の作品のフォルダにだけ残す。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shown {
+    pub format: String,
+    pub version: u32,
+    pub shelf_id: String,
+    pub world_id: String,
+    pub generation: u64,
+    pub cameras: Vec<String>,
+}
+impl Shown {
+    pub fn new(shelf_id: &str, world_id: &str, generation: u64, cameras: Vec<String>) -> Self {
+        Self { format: "kai.window".into(), version: 1, shelf_id: shelf_id.into(), world_id: world_id.into(), generation, cameras }
+    }
+}
+
+impl Store {
+    fn window_file(&self, shelf_id: &str) -> Result<std::path::PathBuf> {
+        if !valid_id(shelf_id, "shf") {
+            return Err(KaiError::invalid("棚の ID の形式が不正です"));
+        }
+        self.path(&format!("windows/{shelf_id}.json"))
+    }
+    /// 同じ送信の送り直しでは、同じ中身になる。
+    pub(crate) fn keep_window(&self, w: &Shown) -> Result<()> {
+        let (file, bytes) = (self.window_file(&w.shelf_id)?, serde_json::to_vec_pretty(w).expect("json"));
+        if std::fs::read(&file).is_ok_and(|b| b == bytes) {
+            return Ok(());
+        }
+        std::fs::create_dir_all(self.path("windows")?)?;
+        write_atomic(&file, &bytes)
+    }
+    /// この作品から出した窓の記録。無ければ None。
+    pub fn window(&self, shelf_id: &str) -> Result<Option<Shown>> {
+        let Ok(bytes) = std::fs::read(self.window_file(shelf_id)?) else { return Ok(None) };
+        let w: Option<Shown> = serde_json::from_slice(&bytes).ok();
+        w.filter(|w| w.format == "kai.window" && w.version == 1 && w.shelf_id == shelf_id)
+            .map(Some)
+            .ok_or_else(|| KaiError::corrupt("窓の記録が壊れています。もう一度「スマホの窓に出す」と直ります"))
+    }
 }
 
 /// 預かり先が窓を置けるか。描く前に確かめる。

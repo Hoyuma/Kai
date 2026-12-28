@@ -621,9 +621,7 @@ fn need(p: &MovieParams, frames: u32) -> u64 {
 
 /// 同じ request_id の再送か。始めるときに決めた値 (版・カメラ・終わり) は、頼む側が省いたなら比べない。
 fn replayed(store: &Store, id: &str, p: &MovieParams) -> Result<Option<Job>> {
-    let Some(old) = store.jobs()?.into_iter().find(|j| j.kind == "movie" && j.request_id.as_deref() == Some(id)) else {
-        return Ok(None);
-    };
+    let Some(old) = store.requested_job("kai", "movie", id)? else { return Ok(None) };
     let same = from_params::<MovieParams>(&old.params).is_ok_and(|mut q| {
         (q.head, q.generation) = (None, None);
         if p.camera_id.is_none() {

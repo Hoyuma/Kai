@@ -266,6 +266,10 @@
         {
           "file": "crates/kai-testkit/tests/it/window.rs",
           "test": "a_world_taken_off_does_not_come_back_from_an_older_upload"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "two_windows_of_kai_draw_one_picture"
         }
       ]
     },
@@ -905,6 +909,14 @@
           "file": "crates/kai-cli/tests/it/world.rs",
           "test": "e2e_the_window_shows_each_side_where_it_is",
           "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "a_picture_asked_from_the_phone_is_the_same_on_both_sides"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "pictures_leave_with_the_window_the_device_or_after_thirty_days"
         }
       ]
     },
@@ -987,6 +999,71 @@
       ]
     },
     {
+      "id": "INV-021",
+      "title": "スマホからの依頼は選択肢だけを受け、1 つの依頼で 2 枚描かず、見せた世界と違えば描かない",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "a_picture_asked_from_the_phone_is_the_same_on_both_sides"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "only_the_choices_on_the_shelf_can_be_asked_by_a_registered_device"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "the_pc_refuses_what_the_relay_should_have_refused"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "two_windows_of_kai_draw_one_picture"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "a_pc_leaves_requests_for_windows_it_did_not_show"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "a_lost_answer_or_a_crash_never_draws_twice"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "a_cancelled_request_stays_cancelled_and_can_be_asked_again"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "a_world_that_changed_since_it_was_shown_is_not_drawn"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "a_person_at_the_pc_decides_whether_requests_are_taken"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "a_pc_that_refuses_does_not_stop_the_others"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "pictures_leave_with_the_window_the_device_or_after_thirty_days"
+        },
+        {
+          "file": "crates/kai-app/src/ui_test.rs",
+          "test": "e2e_ui_shows_requests_from_the_phone_and_a_person_can_turn_them_off",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_a_picture_asked_from_the_phone_is_what_the_camera_sees",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "a_movie_and_a_request_from_the_phone_wait_for_each_other_and_stop_alone"
+        }
+      ]
+    },
+    {
       "id": "INV-022",
       "title": "動画は、頼んだ版を、頼んだ時刻の順に描いたもの",
       "status": "enforced",
@@ -1026,6 +1103,10 @@
           "file": "crates/kai-app/src/ui_test.rs",
           "test": "e2e_ui_moves_the_camera_and_makes_a_movie_of_the_chosen_range",
           "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "a_movie_and_a_request_from_the_phone_wait_for_each_other_and_stop_alone"
         }
       ]
     }

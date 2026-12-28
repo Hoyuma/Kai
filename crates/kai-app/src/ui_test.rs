@@ -321,6 +321,8 @@ struct Canned {
     sent: std::sync::Mutex<Vec<String>>,
     /// 棚に並んでいるもの
     shelf: std::sync::Mutex<Vec<serde_json::Value>>,
+    /// スマホからの依頼
+    asks: std::sync::Mutex<Vec<serde_json::Value>>,
 }
 impl kai_core::relay::Link for Canned {
     fn send(&self, _: &str, r: &kai_core::relay::Request) -> kai_core::Result<(u16, Vec<u8>)> {
@@ -328,7 +330,7 @@ impl kai_core::relay::Link for Canned {
         let id = "0".repeat(32);
         let v = match (r.method, r.path) {
             ("GET", "/api/pc/state") => {
-                serde_json::json!({"replies": 0, "shelf": *self.shelf.lock().unwrap(), "shelf_ready": true, "window": true,
+                serde_json::json!({"replies": 0, "shelf": *self.shelf.lock().unwrap(), "shelf_ready": true, "window": true, "asks": *self.asks.lock().unwrap(),
                 "reviews": [{"id": format!("shr_{id}"), "title": "試作車 r1・r3", "size": 1, "expires": 1_799_000_000_000u64, "state": "ready"}],
                 "devices": [{"id": format!("dev_{id}"), "name": "iPhone", "created": 1_798_400_000_000u64, "seen": 1_798_400_000_000u64}]})
             }
@@ -388,6 +390,38 @@ fn e2e_ui_phone_window_sets_up_and_asks_before_removing() {
     click(&mut h, "この PC の設定を消す");
     click(&mut h, "本当にこの PC の設定を消す");
     assert!(link.config.lock().unwrap().is_none());
+}
+
+// Integrity: INV-021
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_ui_shows_requests_from_the_phone_and_a_person_can_turn_them_off() {
+    let d = tempfile::tempdir().unwrap();
+    Kai::new(d.path().into(), "cli").create_project("画面").unwrap();
+    let link = std::sync::Arc::new(Canned::default());
+    let ask = |n: u32, state: &str, place: &str| {
+        serde_json::json!({"id": format!("ask_{n:032x}"), "about": {"project": "雪山の道路", "model": "峠", "place": place}, "shape": "tall",
+            "quality": "high", "state": state, "reason": if state == "failed" { "changed" } else { "" }, "created": 1_798_400_000_000u64, "changed": 1_798_400_000_000u64})
+    };
+    *link.asks.lock().unwrap() =
+        vec![ask(4, "waiting", "谷"), ask(3, "taken", "入口"), ask(2, "failed", "見晴らし"), ask(1, "done", "入口")];
+    let kai = Kai::new(d.path().into(), "ui").with_link(link.clone());
+    kai.relay_setup("https://kai-review.example.workers.dev").unwrap();
+    let mut h = open_with(kai, d.path());
+    click(&mut h, "スマホへ送る");
+    let accepts = || link.config.lock().unwrap().as_ref().unwrap().accept_asks;
+    assert!(accepts(), "受け取りは入から始まる");
+    click(&mut h, "一覧を読み直す");
+    for label in ["待機", "実行中", "失敗", "完了", "峠・谷", "峠・見晴らし", "窓に出した後に、世界が変わりました"]
+    {
+        assert!(h.query_by_label(label).is_some(), "{label}");
+    }
+    shoot(&mut h, "phone-asks-window.png");
+    h.get_by_role_and_label(Role::CheckBox, "スマホからの依頼を受け取る").click();
+    settle(&mut h);
+    assert!(!accepts());
+    // 切にしたことは、すぐ預かり先へ伝わる
+    assert!(link.sent.lock().unwrap().iter().any(|s| s == "POST /api/pc/asks/poll"));
 }
 
 /// 書き出しと表紙のための、絵を描かない描画
