@@ -1,11 +1,12 @@
-// 界のスマホへの預かり先。中身を作らず、レビュー・返事 (docs/contracts/CONTRACTS.md §9) と、棚の写し (§13) を預かるだけ
+// 界のスマホへの預かり先。中身を作らず、レビュー・返事 (docs/contracts/CONTRACTS.md §9)・棚の写し (§13)・依頼 (§19) を預かるだけ
 import {page} from './page.mjs';
 import {icon} from './icon.mjs';
 import {sw} from './sw.mjs';
 
 const MB=1024*1024,DAY=86400_000;
 export const LIMITS={html:15*MB,chunk:MB,total:200*MB,days:30,replies:200,reply:256*1024,replyDays:90,codeMs:600_000,tries:10,devices:10,deviceDays:180,
-  shelf:200,places:8,shelfTotal:2_000_000_000,cover:MB,openMs:DAY,group:40,retryMs:600_000};
+  shelf:200,places:8,shelfTotal:2_000_000_000,cover:MB,openMs:DAY,group:40,retryMs:600_000,
+  asks:10,askRows:500,askDays:30,awayMs:100_000};
 const CSP="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const HEAD={'cache-control':'no-store','x-robots-tag':'noindex, nofollow','x-content-type-options':'nosniff','referrer-policy':'no-referrer','content-security-policy':CSP};
 const json=(v,status=200,more)=>new Response(JSON.stringify(v),{status,headers:{...HEAD,'content-type':'application/json; charset=utf-8',...more}});
@@ -13,7 +14,11 @@ const html=(v,status=200)=>new Response(v,{status,headers:{...HEAD,'content-type
 const no=(status,code,message)=>json({error:{code,message}},status);
 const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
 const sha=async s=>hex(await crypto.subtle.digest('SHA-256',typeof s==='string'?new TextEncoder().encode(s):s));
-const HASH=/^[0-9a-f]{64}$/,ID=/^shr_[0-9a-f]{32}$/,UP=/^shf_[0-9a-f]{32}$/;
+const HASH=/^[0-9a-f]{64}$/,ID=/^shr_[0-9a-f]{32}$/,UP=/^shf_[0-9a-f]{32}$/,ASK=/^ask_[0-9a-f]{32}$/;
+// 依頼で選べるもの (§19)。PC でも同じ一覧で確かめる
+const SHAPES=['wide','tall','square'],QUALITIES=['standard','high'],REASONS=['changed','missing','incomplete','interrupted','full','failed'];
+// R2 に絵が残っているかもしれないのに、もう見せない依頼
+const WASTE=`dirty>0 AND (hidden=1 OR state NOT IN ('taken','done'))`;
 const whole=(v,lo,hi)=>Number.isSafeInteger(v)&&v>=lo&&v<=hi;
 const text=(v,n)=>typeof v==='string'&&v.length>0&&v.length<=n;
 
@@ -42,6 +47,9 @@ export class Relay {
     // モデルごとに、棚に置いたことのある一番新しい決定の番号。外した後も残し、遅れて届いた古い決定を断る。名前などは持たない
     this.sql.exec(`CREATE TABLE IF NOT EXISTS seen(item TEXT PRIMARY KEY,seq INTEGER NOT NULL)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS review_item(review TEXT PRIMARY KEY,item TEXT NOT NULL)`);
+    // 依頼 (§19)。pc は受け取った PC の見分け、hidden は人が消したか期限が来た印。絵は R2 の <id>/<番号>
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS asks(id TEXT PRIMARY KEY,up TEXT NOT NULL,item TEXT NOT NULL,about TEXT NOT NULL,place INTEGER NOT NULL,shape TEXT NOT NULL,quality TEXT NOT NULL,device TEXT NOT NULL,retry TEXT NOT NULL,state TEXT NOT NULL,pc TEXT NOT NULL,reason TEXT NOT NULL,digest TEXT NOT NULL,size INTEGER NOT NULL,created INTEGER NOT NULL,changed INTEGER NOT NULL,hidden INTEGER NOT NULL,dirty INTEGER NOT NULL)`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS pc(one INTEGER PRIMARY KEY CHECK(one=1),seen INTEGER NOT NULL,accept INTEGER NOT NULL)`);
   }
   all(q,...a){return this.sql.exec(q,...a).toArray()}
   one(q,...a){return this.all(q,...a)[0]}
@@ -58,7 +66,15 @@ export class Relay {
       this.sql.exec(`DELETE FROM code WHERE expires<=?`,t);
       this.sql.exec(`DELETE FROM replies WHERE at<=?`,t-LIMITS.replyDays*DAY);
       this.sql.exec(`DELETE FROM devices WHERE seen<=?`,t-LIMITS.deviceDays*DAY);
+      for(const a of this.all(`SELECT id FROM asks WHERE hidden=0 AND created<=?`,t-LIMITS.askDays*DAY))this.hide(a.id);
+      this.sql.exec(`DELETE FROM asks WHERE hidden=1 AND dirty=0 AND created<=?`,t-LIMITS.askDays*DAY);
     });
+    if(clean&&this.env.SHELF)for(const a of this.all(`SELECT * FROM asks WHERE ${WASTE}`)){
+      try{
+        await this.env.SHELF.delete(this.names(a).map(n=>`${a.id}/${n}`));
+        this.sql.exec(`UPDATE asks SET dirty=0 WHERE id=? AND dirty=?`,a.id,a.dirty);
+      }catch{}
+    }
     if(clean&&this.env.SHELF)for(const u of this.all(`SELECT * FROM ups WHERE state='gone' AND dirty>0`)){
       try{
         await this.env.SHELF.delete([...this.names(u),'cover'].map(n=>`${u.id}/${n}`));
@@ -69,9 +85,10 @@ export class Relay {
     const next=[this.one(`SELECT MIN(expires) t FROM reviews WHERE state!='revoked'`).t,this.one(`SELECT MIN(expires) t FROM code`).t].filter(x=>x!=null);
     const oldest=this.one(`SELECT MIN(at) t FROM replies`).t;if(oldest!=null)next.push(oldest+LIMITS.replyDays*DAY);
     const open=this.one(`SELECT MIN(created) t FROM ups WHERE state='open'`).t;if(open!=null)next.push(open+LIMITS.openMs);
+    const ask=this.one(`SELECT MIN(created) t FROM asks WHERE hidden=0`).t;if(ask!=null)next.push(ask+LIMITS.askDays*DAY);
     const alarm=await this.ctx.storage.getAlarm();
     // 消せなかったものは 10 分ごとにやり直す。要求が続いても、予約を先へ延ばし続けない
-    if(this.one(`SELECT COUNT(*) n FROM ups WHERE state='gone' AND dirty>0`).n)next.push(alarm!=null&&alarm>t&&alarm<=t+LIMITS.retryMs?alarm:t+LIMITS.retryMs);
+    if(this.one(`SELECT COUNT(*) n FROM ups WHERE state='gone' AND dirty>0`).n+this.one(`SELECT COUNT(*) n FROM asks WHERE ${WASTE}`).n)next.push(alarm!=null&&alarm>t&&alarm<=t+LIMITS.retryMs?alarm:t+LIMITS.retryMs);
     const at=next.length?Math.min(...next):null;
     if(at!==alarm)at===null?await this.ctx.storage.deleteAlarm():await this.ctx.storage.setAlarm(at);
   }
@@ -91,6 +108,8 @@ export class Relay {
     if(now&&now!==id&&u.state!=='open')return no(410,'gone','新しいものに替わっています。一覧を読み直してから外してください');
     this.ctx.storage.transactionSync(()=>{
       if(now===id)for(const o of this.all(`SELECT id FROM ups WHERE item=? AND state='open'`,u.item))this.drop(o.id);
+      // その世界をスマホから外したのだから、頼んだ絵も残さない (§19)
+      if(now===id)for(const a of this.all(`SELECT id FROM asks WHERE item=? AND hidden=0`,u.item))this.hide(a.id);
       this.drop(id)});
     return json({ok:true});
   }
@@ -118,15 +137,16 @@ export class Relay {
     // 未登録の相手には、その版があるかどうかも教えない
     if(!device)return m==='GET'&&(path==='/'||path.startsWith('/r/')||/^\/s\/[^/]*$/.test(path))?html(page('pair'),401):no(401,'unauthorized','この端末は登録されていません');
     if(m==='GET'&&path==='/')return html(page('app',this.reviews()));
-    if(m==='GET'&&path==='/api/shelf')return json({shelf:!!this.env.SHELF,items:this.items(),reviews:this.reviews()});
+    if(m==='GET'&&path==='/api/shelf')return json({shelf:!!this.env.SHELF,items:this.items(),reviews:this.reviews(),asks:this.asks(device.id),pc:this.pcState()});
     const [,r,id,tail,...rest]=path.split('/');
     if(path==='/api/device'){
       if(m==='GET')return json({name:device.name,created:device.created,until:device.seen+LIMITS.deviceDays*DAY});
       // 自分の登録だけを外せる
-      if(m==='DELETE'){this.sql.exec(`DELETE FROM devices WHERE id=?`,device.id);return json({ok:true},200,{'set-cookie':'__Host-kai=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0'})}
+      if(m==='DELETE'){this.unpair(device.id);return json({ok:true},200,{'set-cookie':'__Host-kai=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0'})}
     }
     if(r==='s'&&UP.test(id)&&!rest.length)return this.shelf(q,m,id,tail);
     if(r==='api'&&id==='shelf'&&UP.test(tail)&&rest.length<2)return this.arrange(q,m,tail,rest[0]);
+    if(r==='api'&&id==='asks'&&ASK.test(tail)&&rest.length<2)return this.ask(q,m,tail,rest[0],device);
     if(r!=='r'||!ID.test(id)||rest.length)return no(404,'not_found','ありません');
     const row=this.one(`SELECT * FROM reviews WHERE id=? AND state='ready'`,id);
     if(m==='GET'&&tail===undefined)return row?this.serve(row):html(page('gone'),404);
@@ -187,6 +207,61 @@ export class Relay {
     return json({ok:true});
   }
 
+  // ---- 依頼 (iPhone) ----
+  // PC が最後に確かめに来た時刻から分かること。まだ来たことが無ければ、閉じているのと同じ
+  pcState(){const p=this.one(`SELECT * FROM pc`);return p&&!p.accept?'refusing':p&&this.now()-p.seen<=LIMITS.awayMs?'open':'closed'}
+  asks(device){return this.all(`SELECT * FROM asks WHERE hidden=0 ORDER BY created DESC,rowid DESC`).map(a=>({id:a.id,up:a.up,item:a.item,about:JSON.parse(a.about),place:a.place,shape:a.shape,quality:a.quality,
+    state:a.state,reason:a.reason,retry:a.retry,created:a.created,changed:a.changed,mine:a.device===device,...(a.state==='done'?{size:a.size,sha256:a.digest}:{})}))}
+  // 終わっていない依頼だけが変わる。状態は戻らない
+  turn(id,state,reason=''){this.sql.exec(`UPDATE asks SET state=?,reason=?,changed=? WHERE id=? AND state IN ('waiting','taken')`,state,reason,this.now(),id)}
+  hide(id){this.turn(id,'cancelled');this.sql.exec(`DELETE FROM parts WHERE up=?`,id);this.sql.exec(`UPDATE asks SET hidden=1,about='{}' WHERE id=?`,id)}
+  // 登録を外した端末の、終わっていない依頼を描かない
+  unpair(id){this.ctx.storage.transactionSync(()=>{for(const a of this.all(`SELECT id FROM asks WHERE device=?`,id))this.turn(a.id,'cancelled');this.sql.exec(`DELETE FROM devices WHERE id=?`,id)})}
+  async ask(q,m,id,tail,device){
+    const row=()=>this.one(`SELECT * FROM asks WHERE id=? AND hidden=0`,id),gone=()=>no(410,'gone','この依頼はもうありません。読み直してください');
+    if(m==='PUT'&&tail===undefined)return this.askNew(await this.read(q),id,device);
+    const a=row();
+    if(m==='GET'&&tail==='picture')return a?.state==='done'?this.picture(a):no(404,'not_found','ありません');
+    if(m==='POST'&&tail==='cancel'){
+      if(!a)return gone();
+      this.turn(id,'cancelled');const now=row().state;
+      return now==='cancelled'?json({state:now}):no(409,'conflict','もう終わっています。読み直してください')}
+    if(m==='DELETE'&&tail===undefined){
+      if(!a)return json({ok:true});
+      if(a.state==='waiting'||a.state==='taken')return no(409,'conflict','先に取り消してください');
+      this.hide(id);return json({ok:true})}
+    return no(404,'not_found','ありません');
+  }
+  askNew(v,id,device){
+    const keys=['up','place','shape','quality','retry'],bad=no(400,'invalid_argument','頼めるのは、場所・縦横・画質の選択だけです');
+    if(!v||Array.isArray(v)||Object.keys(v).some(k=>!keys.includes(k))||!UP.test(v.up)||!whole(v.place,0,LIMITS.places-1)||!SHAPES.includes(v.shape)||!QUALITIES.includes(v.quality)||!(v.retry===undefined||ASK.test(v.retry)))return bad;
+    const retry=v.retry??'',old=this.one(`SELECT * FROM asks WHERE id=?`,id);
+    if(old)return old.hidden?no(410,'gone','消した依頼です。もう一度頼んでください')
+      :old.up===v.up&&old.place===v.place&&old.shape===v.shape&&old.quality===v.quality&&old.retry===retry?json({state:old.state}):no(409,'conflict','同じ ID で違う内容が送られています');
+    if(!this.env.SHELF)return no(503,'unavailable','絵の置き場所 (R2) がまだ用意されていません');
+    // 登録を外された後に、読みかけの要求が残らないようにする
+    if(!this.one(`SELECT 1 x FROM devices WHERE id=?`,device.id))return no(401,'unauthorized','この端末は登録されていません');
+    const u=this.one(`SELECT u.* FROM shelf s JOIN ups u ON u.id=s.up WHERE s.up=?`,v.up),about=u&&JSON.parse(u.about);
+    if(!u||about.kind!=='world')return no(410,'gone','この世界は、棚から外されたか、新しいものに替わりました。読み直してください');
+    if(!about.stills)return no(409,'unsupported','この世界は、前の版の界で出したものです。PC の界でもう一度「スマホの窓に出す」と、頼めます');
+    if(v.place>=about.places.length)return bad;
+    if(retry){const o=this.one(`SELECT state FROM asks WHERE id=? AND hidden=0`,retry);if(!o||!['failed','cancelled'].includes(o.state))return no(409,'conflict','やり直せるのは、失敗したか取り消した依頼だけです')}
+    if(this.pcState()==='refusing')return no(409,'not_accepting','PC が受け取らない設定です。PC の界の「スマホへ送る」で変えられます');
+    if(this.one(`SELECT COUNT(*) n FROM asks WHERE state='waiting'`).n>=LIMITS.asks)return no(409,'limit_exceeded',`待っている依頼は ${LIMITS.asks} 件までです。終わるのを待つか、取り消してください`);
+    if(this.one(`SELECT COUNT(*) n FROM asks`).n>=LIMITS.askRows)return no(409,'limit_exceeded',`依頼は ${LIMITS.askDays} 日で ${LIMITS.askRows} 件までです`);
+    const t=this.now();
+    this.sql.exec(`INSERT INTO asks VALUES(?,?,?,?,?,?,?,?,?,'waiting','','','',0,?,?,0,0)`,id,v.up,u.item,JSON.stringify({project:about.project,model:about.model,place:about.places[v.place]}),v.place,v.shape,v.quality,device.id,retry,t,t);
+    return json({state:'waiting'});
+  }
+  async picture(a){
+    let n=0,next=this.env.SHELF?await this.env.SHELF.get(`${a.id}/0`):null;const all=this.names(a).length;
+    if(!next)return no(503,'unavailable','絵を読めませんでした。PC の作品のフォルダには残っています');
+    return new Response(new ReadableStream({pull:async c=>{
+      if(!next){c.error(Error('missing part'));return}
+      c.enqueue(new Uint8Array(await next.arrayBuffer()));
+      if(++n<all)next=await this.env.SHELF.get(`${a.id}/${n}`);else c.close()}}),{headers:{...HEAD,'content-type':'image/png'}});
+  }
+
   // 上限を超えたら、読むのをやめて null を返す
   async body(q,max){
     if(!q.body)return new Uint8Array();
@@ -230,11 +305,12 @@ export class Relay {
   // ---- PC ----
   async pc(q,m,[what,id,n,...rest]){
     if(rest.length)return no(404,'not_found','ありません');
+    if(what==='asks')return this.askPc(q,m,id,n);
     if(what==='shelf')return UP.test(id)?this.store(q,m,id,n):no(400,'invalid_argument','ID の形が正しくありません');
     const key=[m,what,id===undefined?'':'id',n===undefined?'':/^\d+$/.test(n)?'n':n].filter(Boolean).join(' ');
     if(what==='reviews'&&id!==undefined&&!ID.test(id))return no(400,'invalid_argument','ID の形が正しくありません');
     switch(key){
-      case 'GET state':return json({shelf:this.items(),shelf_ready:!!this.env.SHELF,window:true,reviews:this.all(`SELECT id,title,size,created,expires,state FROM reviews WHERE state!='revoked' ORDER BY created DESC`),devices:this.all(`SELECT id,name,created,seen FROM devices ORDER BY created`),replies:this.one(`SELECT COUNT(*) n FROM replies`).n});
+      case 'GET state':return json({shelf:this.items(),shelf_ready:!!this.env.SHELF,window:true,asks_ready:true,asks:this.asks(''),reviews:this.all(`SELECT id,title,size,created,expires,state FROM reviews WHERE state!='revoked' ORDER BY created DESC`),devices:this.all(`SELECT id,name,created,seen FROM devices ORDER BY created`),replies:this.one(`SELECT COUNT(*) n FROM replies`).n});
       case 'PUT reviews id':return this.open(await this.read(q),id);
       case 'PUT reviews id n':return this.chunk(q,id,Number(n));
       case 'POST reviews id ready':return this.ready(id);
@@ -249,7 +325,7 @@ export class Relay {
       case 'DELETE replies id':this.sql.exec(`DELETE FROM replies WHERE id=?`,id);return json({ok:true});
       case 'PUT code':{const v=await this.read(q);if(!HASH.test(v?.hash))return no(400,'invalid_argument','コードの形が正しくありません');
         const expires=this.now()+LIMITS.codeMs;this.sql.exec(`INSERT OR REPLACE INTO code VALUES(1,?,?,0)`,v.hash,expires);return json({expires})}
-      case 'DELETE devices id':this.sql.exec(`DELETE FROM devices WHERE id=?`,id);return json({ok:true});
+      case 'DELETE devices id':this.unpair(id);return json({ok:true});
     }
     return no(404,'not_found','ありません');
   }
@@ -283,6 +359,66 @@ export class Relay {
     return json({state:'ready',expires:r.expires});
   }
 
+  // ---- 依頼 (PC) ----
+  // R2 に置いてある量。消し終わっていないものも数える
+  kept(){return this.one(`SELECT COALESCE(SUM(size+cover),0) n FROM ups WHERE dirty>0`).n+this.one(`SELECT COALESCE(SUM(size),0) n FROM asks WHERE dirty>0`).n}
+  async askPc(q,m,id,n){
+    if(m==='PUT'&&ASK.test(id)&&/^\d{1,3}$/.test(n??''))return this.askPart(q,id,Number(n));
+    const v=await this.read(q),by=v?.by;
+    if(!HASH.test(by??''))return no(400,'invalid_argument','PC の見分けの形が正しくありません');
+    if(m==='POST'&&id==='poll'&&n===undefined){
+      if(typeof v.accept!=='boolean')return no(400,'invalid_argument','受け取るかどうかがありません');
+      this.sql.exec(`INSERT OR REPLACE INTO pc VALUES(1,?,?)`,this.now(),v.accept?1:0);
+      const pick=`SELECT id,up,place,shape,quality FROM asks WHERE `;
+      return json({taken:this.all(pick+`state='taken' AND pc=? ORDER BY created`,by),
+        // 描いている間に取り消されたもの。PC が片付けたと答えるまで伝える
+        stopped:this.all(pick+`state='cancelled' AND pc=? ORDER BY created`,by),
+        next:v.accept?this.one(pick+`state='waiting' ORDER BY created,rowid LIMIT 1`)??null:null})}
+    if(!ASK.test(id))return no(404,'not_found','ありません');
+    const a=this.one(`SELECT * FROM asks WHERE id=?`,id),mine=a?.pc===by,gone=()=>no(410,'gone','この依頼は、取り消されたか、ほかの PC が受け取りました');
+    if(m==='POST'&&n==='take'){
+      // 応答が届かずに聞き直した同じ PC には、もう一度「受け取れた」と答える
+      if(a?.state==='waiting')this.sql.exec(`UPDATE asks SET state='taken',pc=?,changed=? WHERE id=?`,by,this.now(),id);
+      else if(!(mine&&a.state==='taken'))return gone();
+      return json({state:'taken'})}
+    if(!mine)return gone();
+    if(m==='POST'&&n==='end'){
+      if(v.state==='failed'?!REASONS.includes(v.reason):v.state!=='cancelled')return no(400,'invalid_argument','終わり方の形が正しくありません');
+      this.turn(id,v.state,v.state==='failed'?v.reason:'');
+      // PC が片付けたので、もう伝えない
+      this.sql.exec(`UPDATE asks SET pc='' WHERE id=? AND state='cancelled'`,id);
+      return json({state:this.one(`SELECT state FROM asks WHERE id=?`,id).state})}
+    if(m==='PUT'&&n===undefined){
+      if(!HASH.test(v.digest??'')||!whole(v.size,1,LIMITS.html))return no(400,'invalid_argument','絵の説明が正しくありません');
+      if(a.state==='done')return a.digest===v.digest?json({state:'done'}):no(409,'conflict','違う絵を、もう受け取っています');
+      if(a.state!=='taken')return gone();
+      if(!this.env.SHELF)return no(503,'unavailable','絵の置き場所 (R2) がまだ用意されていません');
+      if(a.digest&&(a.digest!==v.digest||a.size!==v.size))return no(409,'conflict','同じ依頼に、違う絵が送られています');
+      if(!a.digest){
+        if(this.kept()+v.size>LIMITS.shelfTotal)return no(409,'limit_exceeded','棚と絵の合計が上限の 2 GB を超えます');
+        this.sql.exec(`UPDATE asks SET digest=?,size=?,dirty=1 WHERE id=?`,v.digest,v.size,id)}
+      return json({state:'taken'})}
+    if(m==='POST'&&n==='done'){
+      if(a.state==='done')return json({state:'done'});
+      if(a.state!=='taken')return gone();
+      if(!a.digest||this.one(`SELECT COUNT(*) n FROM parts WHERE up=?`,id).n!==this.names(a).length)return no(409,'conflict','まだ全部届いていません');
+      this.turn(id,'done');return json({state:'done'})}
+    return no(404,'not_found','ありません');
+  }
+  // 送る絵を先に決めた PC だけが、ここまで来る
+  async askPart(q,id,n){
+    const row=()=>this.one(`SELECT * FROM asks WHERE id=? AND state='taken' AND digest!=''`,id),a=row();
+    const want=a?Math.min(LIMITS.chunk,a.size-n*LIMITS.chunk):0;
+    if(want<=0)return no(409,'conflict','受け付けていない部分です');
+    const b=await this.body(q,LIMITS.chunk);
+    if(b?.length!==want)return no(400,'invalid_argument','部分の大きさが違います');
+    // 置いている間に取り消されたら、消し忘れないよう、もう一度印を付ける
+    try{await this.env.SHELF.put(`${id}/${n}`,b)}finally{if(!row())this.sql.exec(`UPDATE asks SET dirty=dirty+1 WHERE id=?`,id)}
+    if(!row())return no(409,'conflict','受け付けていない部分です');
+    this.sql.exec(`INSERT OR REPLACE INTO parts VALUES(?,?)`,id,String(n));
+    return json({ok:true});
+  }
+
   // ---- 棚 (PC) ----
   async store(q,m,id,n){
     if(m==='DELETE'&&n===undefined)return this.remove(id);
@@ -295,7 +431,7 @@ export class Relay {
   // 前に置いたものより古い決定では、棚を戻さない。外した後も同じ
   stale(item,seq){const c=this.one(`SELECT seq FROM seen WHERE item=?`,item);return c&&c.seq>seq?no(409,'conflict','これより新しいものを、前に棚へ置いています。いまのものを送ってください'):null}
   model(a){return whole(a.number,1,1e9)&&typeof a.note==='string'&&a.note.length<=1000&&Array.isArray(a.size)&&a.size.length===3&&a.size.every(Number.isFinite)&&whole(a.triangles,0,1e9)&&text(a.status,20)}
-  world(a){return Array.isArray(a.places)&&whole(a.places.length,1,LIMITS.places)&&a.places.every(p=>text(p,200))}
+  world(a){return (a.stills===undefined||a.stills===true)&&Array.isArray(a.places)&&whole(a.places.length,1,LIMITS.places)&&a.places.every(p=>text(p,200))}
   shelfOpen(v,id){
     const a=v?.about;
     if(!v||!HASH.test(v.digest)||!HASH.test(v.item)||!whole(v.size,1,LIMITS.html)||!whole(v.cover,0,LIMITS.cover)||!whole(v.seq,1,1e9)
@@ -307,8 +443,8 @@ export class Relay {
     const late=this.stale(v.item,v.seq);if(late)return late;
     if(!this.one(`SELECT 1 x FROM shelf WHERE item=?`,v.item)&&this.one(`SELECT COUNT(*) n FROM shelf`).n>=LIMITS.shelf)return no(409,'limit_exceeded','棚に置けるのは 200 個までです。使わないものを外してください');
     // 消し終わっていないものも、置いてある量に数える
-    if(this.one(`SELECT COALESCE(SUM(size+cover),0) n FROM ups WHERE dirty>0`).n+v.size+v.cover>LIMITS.shelfTotal)return no(409,'limit_exceeded','棚の合計が上限の 2 GB を超えます。使わないものを外してください');
-    const about={project:a.project,model:a.model,...(a.kind==='world'?{kind:'world',places:a.places}:{number:a.number,note:a.note,size:a.size,triangles:a.triangles,status:a.status})};
+    if(this.kept()+v.size+v.cover>LIMITS.shelfTotal)return no(409,'limit_exceeded','棚の合計が上限の 2 GB を超えます。使わないものを外してください');
+    const about={project:a.project,model:a.model,...(a.kind==='world'?{kind:'world',places:a.places,...(a.stills?{stills:true}:{})}:{number:a.number,note:a.note,size:a.size,triangles:a.triangles,status:a.status})};
     this.sql.exec(`INSERT INTO ups VALUES(?,?,?,?,?,?,?,?,'open',1)`,id,v.item,v.digest,v.size,v.cover,v.seq,JSON.stringify(about),this.now());
     return json({state:'open'});
   }

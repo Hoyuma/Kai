@@ -241,7 +241,7 @@ fn an_older_shelf_is_told_apart_before_drawing() {
             Ok((200, json!({"shelf": [], "shelf_ready": true}).to_string().into_bytes()))
         }
         fn load(&self) -> Result<Option<kai_core::relay::Config>> {
-            Ok(Some(kai_core::relay::Config { url: "https://kai.test".into(), key: "0".repeat(64), allow_ai: false }))
+            Ok(Some(kai_core::relay::Config { url: "https://kai.test".into(), key: "0".repeat(64), allow_ai: false, accept_asks: true }))
         }
         fn save(&self, _: Option<&kai_core::relay::Config>) -> Result<()> {
             unreachable!()

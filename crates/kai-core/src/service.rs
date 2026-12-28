@@ -1185,6 +1185,9 @@ impl Kai {
         if job.kind == "aero" {
             return self.run_aero(store, owner, &job, &dir);
         }
+        if job.kind == crate::asks::KIND {
+            return self.run_still(store, owner, &job);
+        }
         owner.progress(Some(0.02), "Blender を起動しています");
         if job.kind == "world_render" {
             return self.run_world_render(store, install, owner, &job, &dir);
