@@ -881,7 +881,7 @@ fn material_data(m: &Material, t: Option<&PartTextures>) -> MaterialData {
         base: m.base_color,
         emissive: [m.emissive[0], m.emissive[1], m.emissive[2], alpha],
         params: [m.metallic, m.roughness, m.clearcoat, m.clearcoat_roughness],
-        maps: [maps[0], maps[1], m.world_opacity().unwrap_or(0.0), 0.0],
+        maps: [maps[0], maps[1], m.world_opacity().unwrap_or(0.0), m.transmission.unwrap_or(0.0)],
         sets: [sets[0], sets[1], 0, 0],
     }
 }

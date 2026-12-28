@@ -423,6 +423,14 @@
           "file": "crates/kai-cli/tests/it/world.rs",
           "test": "e2e_world_reflections_agree_with_cycles",
           "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-geom/tests/it/glb.rs",
+          "test": "transmission_preserves_source_alpha_and_glb_constants"
+        },
+        {
+          "file": "crates/kai-geom/tests/it/glb.rs",
+          "test": "transmission_rejects_invalid_coefficients_and_warns_on_textures"
         }
       ]
     },

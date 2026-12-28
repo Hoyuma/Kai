@@ -387,7 +387,9 @@ fn open_at(clip: vec2f, depth: f32) -> vec4f {
   let coat_rough = pow(clamp(pow(m.params.w, 4.0) + vary, 0.0, 1.0), 0.25);
   if (cf > 0.0) { lit.specular += around(v.probe, v.world, reflect(-e, ng), coat_rough) * cf * so; }
 
-  var c = lit.diffuse * select(1.0, alpha, m.emissive.w > 1.5) + lit.specular + m.emissive.rgb * emissive_t * (1.0 - cf);
+  // 透過する割合だけ拡散成分を除く。覆いの近似と鏡面反射は独立。
+  let diffuse_weight = select(select(1.0, alpha, m.emissive.w > 1.5), 1.0 - m.maps.w, m.maps.z > 0.0);
+  var c = lit.diffuse * diffuse_weight + lit.specular + m.emissive.rgb * emissive_t * (1.0 - cf);
   if (m.emissive.w > 1.5) {
     // 反射は、透けている所にもそのまま残る。色はすでに掛けてあるので、奥を (1 - alpha) 倍して足す
     let cover = clamp(alpha + (1.0 - alpha) * max(single.r, max(single.g, single.b)), 0.0, 1.0);

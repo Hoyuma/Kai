@@ -152,6 +152,30 @@ def encode_report(transfer, digest, rows):
     return payload
 
 
+def quarter_turn(x, y, z):
+    """Rotate around the world up axis, without touching scales.
+
+    >>> quarter_turn(300, 500, 100)
+    (-500, 300, 100)
+    >>> quarter_turn(400, 1100, 200)
+    (-1100, 400, 200)
+    """
+    return -y, x, z
+
+
+def orient_import(actors, ue):
+    # UE 5.9 imports (+x,+z,+y). Turn the actual transforms, never the observations.
+    if not ue.SystemLibrary.get_engine_version().startswith("5.9."):
+        ue.log_warning("Uncalibrated Interchange version, measuring raw coordinates")
+        return
+    roots = [a for a in actors if a.get_attach_parent_actor() is None]
+    for actor in roots:
+        pos = ue.Vector(*quarter_turn(*xyz(actor.get_actor_location())))
+        rot = actor.get_actor_rotation()
+        rot.yaw += 90.0
+        actor.set_actor_location_and_rotation(pos, rot, False, True)
+
+
 def run():
     import unreal as ue
 
@@ -170,13 +194,16 @@ def run():
     require(not assets.does_directory_exist(destination) and not assets.does_asset_exist(level),
             "Unreal destination already exists")
     require(levels.new_level(level), "Cannot create isolated map")
+    before = set(actors.get_all_level_actors())
     manager = ue.InterchangeManager.get_interchange_manager_scripted()
     src = ue.InterchangeManager.create_source_data(str(glb))
     args = ue.ImportAssetParameters(is_automated=True, replace_existing=False,
                                     import_level=levels.get_current_level())
     meshes = destination + "/Content"
     require(manager.import_scene(meshes, src, args), "Interchange scene import failed")
-    found = measure(manifest["actors"], actors.get_all_level_actors(), ue)
+    imported = [a for a in actors.get_all_level_actors() if a not in before]
+    orient_import(imported, ue)
+    found = measure(manifest["actors"], imported, ue)
     payload = encode_report(transfer, manifest["glb_sha256"], found)
     require(assets.save_directory(meshes, only_if_is_dirty=False), "Failed to save imported assets")
     require(levels.save_current_level(), "Failed to save imported level")

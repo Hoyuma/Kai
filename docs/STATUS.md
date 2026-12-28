@@ -4,6 +4,9 @@
 
 ## 0.9.0 の検証
 
+- PR 27 の追試。角膜の透過と屈折率を保持し、界の世界の白い覆いを修正。造形・スマホの近似表示は未対応。[透過契約](contracts/transmission.md)。UE 5.9.0 は実機で [軸の修正](adr/0039-interchange-axis.md) 後、非対称な箱とカメラ 2/2、冬の峠の世代 21 で 83/83 を照合。[詳細と再現手順](research/unreal-exchange.md)。MRQ と光学比較は未実施。
+- 上記変更を含む Windows のローカル検証。PowerShell で `$env:KAI_TEST_TIMINGS='1'; cargo xtask full e2e`。Guard・不変条件・整形・Clippy 合格。通常ビルド 50.765 秒、実行 32.637 秒、234 件合格。E2E ビルド 0.511 秒、実行 85.903 秒、61 件合格。登録 137 + 50 件を実行照合。`cargo deny check` 合格（未使用許可の警告あり）。`python -B -m doctest -v adapters/unreal/kai_import.py` 18 例合格。別途静的レビュー済み。UE の CPU 処理も同時に動作しており、前回との速度比較には使わない。
+
 - [冬の峠の撮影と技術比較](research/cinematic-study.md)・[Unreal の実験手順](research/unreal-exchange.md)・[操作画面](design/README.md)。本体の保存形式を変更せず、表面生成は別モデル。撮影は世界の世代を照合。原本の復旧中や映画用の表示モデル欠損時は新規撮影を拒否。複製前に世界 GLB の概算制限を追加した。VRAM の上限を保証するものではない。
 - Windows 11、i9-9900K、32 GB、RTX 2070 SUPER で 7119caa 相当のコードに対し PowerShell で `$env:KAI_TEST_TIMINGS='1'; cargo xtask full e2e`。ロック待ち 0 ms、Guard 10、24 不変条件、整形と Clippy 合格。ビルド 23.197 秒、通常 31.448 秒 (232 件、登録照合 135)、E2E ビルド 0.510 秒、実行 82.508 秒 (画面20・CLI41、登録照合50)。`cargo deny check` 合格、未使用ライセンス許可の警告あり。
 - 初回はレンズの単体テストが実行照合で失敗。src/world/lens.rs の完全なモジュール名で照合する修正と、同じ末尾の別テストを拒否する回帰例を追加。UE のダウンロードと重なった初回 E2E は CLI 4件失敗。movie と Blender 2件で queued または running、共有メッシュの編集で版 ID が null。検査を削ったり時間を延長せず再実行した。負荷時の因果関係・再発防止は未確認。
