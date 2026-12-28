@@ -78,6 +78,14 @@
       "additionalProperties": false,
       "description": "metallic-roughness の材質。色は線形 RGBA 0〜1",
       "properties": {
+        "alpha_mode": {
+          "description": "base_color の 4 つ目の使い方。世界の表示だけに効く。blend は屈折しない",
+          "enum": [
+            "opaque",
+            "mask",
+            "blend"
+          ]
+        },
         "base_color": {
           "items": {
             "maximum": 1,
@@ -87,6 +95,17 @@
           "maxItems": 4,
           "minItems": 4,
           "type": "array"
+        },
+        "clearcoat": {
+          "description": "塗装の上の透明な層。世界の表示と Cycles に効く",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "clearcoat_roughness": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
         },
         "double_sided": {
           "type": "boolean"
@@ -201,6 +220,63 @@
         {
           "additionalProperties": false,
           "properties": {
+            "height": {
+              "description": "先端までの高さ m。原点は根元。材質は形と一緒に決まる",
+              "type": "number"
+            },
+            "seed": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "shape": {
+              "const": "conifer"
+            },
+            "snow": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "shape",
+            "height"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "seed": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "shape": {
+              "const": "rock"
+            },
+            "size": {
+              "description": "およその大きさ [x, y, z] m",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "snow": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "shape",
+            "size"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "shape": {
               "const": "plane"
             },
@@ -283,6 +359,14 @@
       "additionalProperties": false,
       "description": "metallic-roughness の材質。色は線形 RGBA 0〜1",
       "properties": {
+        "alpha_mode": {
+          "description": "base_color の 4 つ目の使い方。世界の表示だけに効く。blend は屈折しない",
+          "enum": [
+            "opaque",
+            "mask",
+            "blend"
+          ]
+        },
         "base_color": {
           "items": {
             "maximum": 1,
@@ -292,6 +376,17 @@
           "maxItems": 4,
           "minItems": 4,
           "type": "array"
+        },
+        "clearcoat": {
+          "description": "塗装の上の透明な層。世界の表示と Cycles に効く",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "clearcoat_roughness": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
         },
         "double_sided": {
           "type": "boolean"
@@ -396,6 +491,63 @@
             "shape",
             "radius",
             "height"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "height": {
+              "description": "先端までの高さ m。原点は根元。材質は形と一緒に決まる",
+              "type": "number"
+            },
+            "seed": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "shape": {
+              "const": "conifer"
+            },
+            "snow": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "shape",
+            "height"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "seed": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "shape": {
+              "const": "rock"
+            },
+            "size": {
+              "description": "およその大きさ [x, y, z] m",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "snow": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "shape",
+            "size"
           ],
           "type": "object"
         },
@@ -525,6 +677,14 @@
       "additionalProperties": false,
       "description": "metallic-roughness の材質。色は線形 RGBA 0〜1",
       "properties": {
+        "alpha_mode": {
+          "description": "base_color の 4 つ目の使い方。世界の表示だけに効く。blend は屈折しない",
+          "enum": [
+            "opaque",
+            "mask",
+            "blend"
+          ]
+        },
         "base_color": {
           "items": {
             "maximum": 1,
@@ -534,6 +694,17 @@
           "maxItems": 4,
           "minItems": 4,
           "type": "array"
+        },
+        "clearcoat": {
+          "description": "塗装の上の透明な層。世界の表示と Cycles に効く",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "clearcoat_roughness": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
         },
         "double_sided": {
           "type": "boolean"
@@ -865,6 +1036,14 @@ Blender を起動して部品を組み合わせたモデルを作り (箱など�
             "additionalProperties": false,
             "description": "metallic-roughness の材質。色は線形 RGBA 0〜1",
             "properties": {
+              "alpha_mode": {
+                "description": "base_color の 4 つ目の使い方。世界の表示だけに効く。blend は屈折しない",
+                "enum": [
+                  "opaque",
+                  "mask",
+                  "blend"
+                ]
+              },
               "base_color": {
                 "items": {
                   "maximum": 1,
@@ -874,6 +1053,17 @@ Blender を起動して部品を組み合わせたモデルを作り (箱など�
                 "maxItems": 4,
                 "minItems": 4,
                 "type": "array"
+              },
+              "clearcoat": {
+                "description": "塗装の上の透明な層。世界の表示と Cycles に効く",
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              "clearcoat_roughness": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
               },
               "double_sided": {
                 "type": "boolean"
@@ -1321,6 +1511,14 @@ Blender を起動して部品を組み合わせたモデルを作り (箱など�
             "additionalProperties": false,
             "description": "metallic-roughness の材質。色は線形 RGBA 0〜1",
             "properties": {
+              "alpha_mode": {
+                "description": "base_color の 4 つ目の使い方。世界の表示だけに効く。blend は屈折しない",
+                "enum": [
+                  "opaque",
+                  "mask",
+                  "blend"
+                ]
+              },
               "base_color": {
                 "items": {
                   "maximum": 1,
@@ -1330,6 +1528,17 @@ Blender を起動して部品を組み合わせたモデルを作り (箱など�
                 "maxItems": 4,
                 "minItems": 4,
                 "type": "array"
+              },
+              "clearcoat": {
+                "description": "塗装の上の透明な層。世界の表示と Cycles に効く",
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              "clearcoat_roughness": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
               },
               "double_sided": {
                 "type": "boolean"
@@ -1547,6 +1756,14 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
             "additionalProperties": false,
             "description": "metallic-roughness の材質。色は線形 RGBA 0〜1",
             "properties": {
+              "alpha_mode": {
+                "description": "base_color の 4 つ目の使い方。世界の表示だけに効く。blend は屈折しない",
+                "enum": [
+                  "opaque",
+                  "mask",
+                  "blend"
+                ]
+              },
               "base_color": {
                 "items": {
                   "maximum": 1,
@@ -1556,6 +1773,17 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
                 "maxItems": 4,
                 "minItems": 4,
                 "type": "array"
+              },
+              "clearcoat": {
+                "description": "塗装の上の透明な層。世界の表示と Cycles に効く",
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              "clearcoat_roughness": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
               },
               "double_sided": {
                 "type": "boolean"
@@ -2276,6 +2504,1645 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
   "additionalProperties": false,
   "properties": {},
   "required": [],
+  "type": "object"
+}
+```
+
+## world_create
+
+作品の中に、新しい世界 (モデルを並べ、地形・空・光・カメラを持つシーン) を作る。造形のモデルと履歴は変わらない
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "description": "世界の名前",
+      "type": "string"
+    },
+    "project": {
+      "description": "プロジェクト名 (project_list で確認)",
+      "type": "string"
+    },
+    "request_id": {
+      "description": "再送しても二重に適用しないための依頼 ID。依頼ごとに新しい値を使い、再送のときだけ同じ値にする",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "name"
+  ],
+  "type": "object"
+}
+```
+
+## world_list
+
+作品の中の世界の一覧 (読み取りのみ)
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "project": {
+      "description": "プロジェクト名 (project_list で確認)",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project"
+  ],
+  "type": "object"
+}
+```
+
+## world_inspect
+
+世界の配置・固定している版・地面との隙間・地形・道路・散布・光・カメラと、編集に必要な generation (読み取りのみ)
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "project": {
+      "description": "プロジェクト名 (project_list で確認)",
+      "type": "string"
+    },
+    "world_id": {
+      "description": "世界の ID (world_list で確認)",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "world_id"
+  ],
+  "type": "object"
+}
+```
+
+## world_edit
+
+世界を直す。操作の列をまとめて適用し、1 つでも失敗すれば何も変わらない。列全体が 1 回の取り消しで戻る。結果の ids は、操作ごとの対象の ID
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "base_generation": {
+      "description": "world_inspect で見た、この世界の generation (造形の generation とは別)。違えば conflict になる",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "label": {
+      "description": "履歴に残す説明",
+      "type": "string"
+    },
+    "operations": {
+      "description": "上から順に適用する。1 つでも失敗すれば、何も変わらない",
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "description": "世界の名前",
+                "type": "string"
+              },
+              "op": {
+                "const": "rename"
+              }
+            },
+            "required": [
+              "op",
+              "name"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "asset_id": {
+                "description": "置くモデル",
+                "type": "string"
+              },
+              "location": {
+                "description": "m。snap を使うなら y は地面からの高さ",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "name": {
+                "description": "",
+                "type": "string"
+              },
+              "op": {
+                "const": "place"
+              },
+              "parent": {
+                "description": "まとまりのノード ID",
+                "type": "string"
+              },
+              "revision_id": {
+                "description": "固定する版。省くと、造形でいま使っている版",
+                "type": "string"
+              },
+              "rotation_deg": {
+                "description": "内在的 XYZ。度",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "scale": {
+                "description": "拡大率",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "snap": {
+                "description": "ground = 一番低い所を地面に合わせる。align = さらに地面の傾きに合わせる",
+                "enum": [
+                  "ground",
+                  "align"
+                ]
+              }
+            },
+            "required": [
+              "op",
+              "asset_id"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "children": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "location": {
+                "description": "m",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "name": {
+                "description": "",
+                "type": "string"
+              },
+              "op": {
+                "const": "group"
+              }
+            },
+            "required": [
+              "op",
+              "name"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "clear_parent": {
+                "type": "boolean"
+              },
+              "keyframes": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "location": {
+                      "description": "m",
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    },
+                    "rotation_deg": {
+                      "description": "度",
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    },
+                    "scale": {
+                      "description": "拡大率",
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    },
+                    "time": {
+                      "description": "秒",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "time",
+                    "location"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 10000,
+                "type": "array"
+              },
+              "location": {
+                "description": "m。snap を使うなら y は地面からの高さ",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "materials": {
+                "description": "名前の合う材質だけを差し替える。全体を置き換え、空なら元に戻す",
+                "items": {
+                  "additionalProperties": false,
+                  "description": "metallic-roughness の材質。色は線形 RGBA 0〜1",
+                  "properties": {
+                    "alpha_mode": {
+                      "description": "base_color の 4 つ目の使い方。世界の表示だけに効く。blend は屈折しない",
+                      "enum": [
+                        "opaque",
+                        "mask",
+                        "blend"
+                      ]
+                    },
+                    "base_color": {
+                      "items": {
+                        "maximum": 1,
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      "maxItems": 4,
+                      "minItems": 4,
+                      "type": "array"
+                    },
+                    "clearcoat": {
+                      "description": "塗装の上の透明な層。世界の表示と Cycles に効く",
+                      "maximum": 1,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "clearcoat_roughness": {
+                      "maximum": 1,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "double_sided": {
+                      "type": "boolean"
+                    },
+                    "emissive": {
+                      "description": "発光 (線形 RGB)",
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    },
+                    "metallic": {
+                      "maximum": 1,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "roughness": {
+                      "maximum": 1,
+                      "minimum": 0,
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                },
+                "maxItems": 256,
+                "type": "array"
+              },
+              "name": {
+                "description": "",
+                "type": "string"
+              },
+              "node_id": {
+                "description": "",
+                "type": "string"
+              },
+              "op": {
+                "const": "update"
+              },
+              "parent": {
+                "description": "まとまりのノード ID",
+                "type": "string"
+              },
+              "revision_id": {
+                "description": "置いたモデルの版を替える",
+                "type": "string"
+              },
+              "rotation_deg": {
+                "description": "内在的 XYZ。度",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "scale": {
+                "description": "拡大率",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "snap": {
+                "description": "ground = 一番低い所を地面に合わせる。align = さらに地面の傾きに合わせる",
+                "enum": [
+                  "ground",
+                  "align"
+                ]
+              },
+              "visible": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "op",
+              "node_id"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "node_id": {
+                "description": "",
+                "type": "string"
+              },
+              "offset": {
+                "description": "m",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "op": {
+                "const": "duplicate"
+              }
+            },
+            "required": [
+              "op",
+              "node_id"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "description": "ノード・道路・散布・ライト・カメラの ID。モデルと履歴は消えない",
+                "type": "string"
+              },
+              "op": {
+                "const": "remove"
+              }
+            },
+            "required": [
+              "op",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "const": "set_terrain"
+              },
+              "terrain": {
+                "additionalProperties": false,
+                "properties": {
+                  "cells": {
+                    "description": "1 辺の区切り。偶数。既定 512",
+                    "maximum": 1024,
+                    "minimum": 16,
+                    "type": "integer"
+                  },
+                  "focus": {
+                    "description": "中心の細かさ。1 で等間隔、小さいほど中心に集める。既定 0.15",
+                    "maximum": 1.0,
+                    "minimum": 0.05,
+                    "type": "number"
+                  },
+                  "generator": {
+                    "description": "計算の版。省くと最新",
+                    "maximum": 1,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "relief": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "flat"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "direction_deg": {
+                            "description": "登る向き。0 が +Z、90 が +X",
+                            "maximum": 360.0,
+                            "minimum": -360.0,
+                            "type": "number"
+                          },
+                          "grade_percent": {
+                            "description": "勾配 %",
+                            "maximum": 200.0,
+                            "minimum": -200.0,
+                            "type": "number"
+                          },
+                          "kind": {
+                            "const": "slope"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "grade_percent",
+                          "direction_deg"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "feature_m": {
+                            "description": "山 1 つの広さ",
+                            "maximum": 20000.0,
+                            "minimum": 10.0,
+                            "type": "number"
+                          },
+                          "height_m": {
+                            "description": "山の高さの目安",
+                            "maximum": 6000.0,
+                            "minimum": 0.0,
+                            "type": "number"
+                          },
+                          "kind": {
+                            "const": "mountains"
+                          },
+                          "rolling_m": {
+                            "description": "谷の中のなだらかな起伏",
+                            "maximum": 200.0,
+                            "minimum": 0.0,
+                            "type": "number"
+                          },
+                          "valley_m": {
+                            "description": "道から山の裾まで",
+                            "maximum": 10000.0,
+                            "minimum": 0.0,
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "height_m",
+                          "feature_m",
+                          "valley_m",
+                          "rolling_m"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "high_m": {
+                            "type": "number"
+                          },
+                          "kind": {
+                            "const": "height_map"
+                          },
+                          "low_m": {
+                            "type": "number"
+                          },
+                          "resource": {
+                            "description": "world_resource_import が返した名前",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "resource",
+                          "low_m",
+                          "high_m"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "seed": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "size_m": {
+                    "description": "1 辺 m。中心は原点",
+                    "maximum": 20000.0,
+                    "minimum": 10.0,
+                    "type": "number"
+                  },
+                  "surface": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "rock": {
+                        "description": "線形 RGB",
+                        "items": {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "maxItems": 3,
+                        "minItems": 3,
+                        "type": "array"
+                      },
+                      "rock_slope_deg": {
+                        "description": "岩が出始める傾き",
+                        "maximum": 90.0,
+                        "minimum": 0.0,
+                        "type": "number"
+                      },
+                      "snow": {
+                        "description": "雪の量",
+                        "maximum": 1.0,
+                        "minimum": 0.0,
+                        "type": "number"
+                      },
+                      "snow_color": {
+                        "description": "線形 RGB",
+                        "items": {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "maxItems": 3,
+                        "minItems": 3,
+                        "type": "array"
+                      },
+                      "snow_line_m": {
+                        "description": "これより高いと雪が増える",
+                        "type": "number"
+                      },
+                      "soil": {
+                        "description": "線形 RGB",
+                        "items": {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "maxItems": 3,
+                        "minItems": 3,
+                        "type": "array"
+                      }
+                    },
+                    "required": [],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "size_m",
+                  "relief"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "op",
+              "terrain"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "const": "clear_terrain"
+              }
+            },
+            "required": [
+              "op"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "description": "直すときだけ",
+                "type": "string"
+              },
+              "name": {
+                "description": "",
+                "type": "string"
+              },
+              "op": {
+                "const": "set_road"
+              },
+              "road": {
+                "additionalProperties": false,
+                "properties": {
+                  "markings": {
+                    "description": "白線",
+                    "type": "boolean"
+                  },
+                  "points": {
+                    "description": "中心線が通る点",
+                    "items": {
+                      "description": "[x, z] m",
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    },
+                    "maxItems": 200,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "shoulder_m": {
+                    "description": "元の地形に戻るまで。既定 12",
+                    "maximum": 200.0,
+                    "minimum": 0.5,
+                    "type": "number"
+                  },
+                  "snow": {
+                    "description": "残る雪",
+                    "maximum": 1.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  "width_m": {
+                    "description": "既定 7",
+                    "maximum": 60.0,
+                    "minimum": 1.0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "points"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "op",
+              "name",
+              "road"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "asset_id": {
+                "description": "",
+                "type": "string"
+              },
+              "id": {
+                "description": "直すときだけ",
+                "type": "string"
+              },
+              "name": {
+                "description": "",
+                "type": "string"
+              },
+              "op": {
+                "const": "set_scatter"
+              },
+              "revision_id": {
+                "description": "省くと、新しい散布ではいまの版、直すときは固定済みの版",
+                "type": "string"
+              },
+              "rules": {
+                "additionalProperties": false,
+                "properties": {
+                  "align": {
+                    "description": "0 で真上、1 で斜面に垂直",
+                    "maximum": 1.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  "along_road": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "offset_m": {
+                        "description": "舗装の端から外へ",
+                        "maximum": 100.0,
+                        "minimum": -100.0,
+                        "type": "number"
+                      },
+                      "road": {
+                        "description": "道路の番号 (0 から)",
+                        "maximum": 15,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "side": {
+                        "enum": [
+                          "left",
+                          "right",
+                          "both"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "offset_m",
+                      "side"
+                    ],
+                    "type": "object"
+                  },
+                  "center": {
+                    "description": "[x, z] m",
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "clump": {
+                    "description": "0 で一様、1 で群れになる",
+                    "maximum": 1.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  "height_m": {
+                    "description": "置く標高の範囲",
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "max_count": {
+                    "description": "既定 5000",
+                    "maximum": 20000,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "road_distance_m": {
+                    "description": "舗装の端からの距離の範囲。既定 [3, 100000]",
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "scale": {
+                    "description": "拡大率の範囲。既定 [0.8, 1.2]",
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "seed": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "sink_m": {
+                    "description": "埋める深さ",
+                    "maximum": 100.0,
+                    "minimum": -100.0,
+                    "type": "number"
+                  },
+                  "size": {
+                    "description": "[x, z] の広さ m",
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "slope_deg": {
+                    "description": "置く傾きの範囲。既定 [0, 35]",
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "spacing_m": {
+                    "description": "隣との最短の間隔",
+                    "maximum": 1000.0,
+                    "minimum": 0.05,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "size",
+                  "spacing_m"
+                ],
+                "type": "object"
+              },
+              "visible": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "op",
+              "name",
+              "asset_id",
+              "rules"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "environment": {
+                "additionalProperties": false,
+                "properties": {
+                  "aerosol": {
+                    "description": "塵の量。1 が澄んだ大気",
+                    "maximum": 20.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  "altitude_m": {
+                    "description": "標高",
+                    "maximum": 8000.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  "exposure_ev": {
+                    "description": "2 の累乗の露出。昼の空の下で 1 前後",
+                    "maximum": 24.0,
+                    "minimum": -16.0,
+                    "type": "number"
+                  },
+                  "ground_albedo": {
+                    "description": "地平線の下の地面の反射率",
+                    "items": {
+                      "maximum": 1,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "maxItems": 3,
+                    "minItems": 3,
+                    "type": "array"
+                  },
+                  "haze": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "height_m": {
+                            "description": "霞の高さ",
+                            "maximum": 20000.0,
+                            "minimum": 1.0,
+                            "type": "number"
+                          },
+                          "visibility_km": {
+                            "description": "見通せる距離",
+                            "maximum": 1000.0,
+                            "minimum": 0.05,
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "visibility_km"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null で外す"
+                  },
+                  "hdri": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "intensity": {
+                            "description": "",
+                            "maximum": 1000.0,
+                            "minimum": 0.0,
+                            "type": "number"
+                          },
+                          "mode": {
+                            "description": "lighting = 照明と反射に使う。backdrop = 背景に見えるだけ",
+                            "enum": [
+                              "lighting",
+                              "backdrop"
+                            ]
+                          },
+                          "resource": {
+                            "description": "world_resource_import が返した名前",
+                            "type": "string"
+                          },
+                          "rotation_deg": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "resource",
+                          "mode"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null で外す"
+                  },
+                  "sky_intensity": {
+                    "description": "空の倍率",
+                    "maximum": 1000.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  "sun_azimuth_deg": {
+                    "description": "0 が +Z (南)、90 が +X (東)",
+                    "maximum": 360.0,
+                    "minimum": -360.0,
+                    "type": "number"
+                  },
+                  "sun_elevation_deg": {
+                    "description": "太陽の高度",
+                    "maximum": 90.0,
+                    "minimum": -10.0,
+                    "type": "number"
+                  },
+                  "sun_intensity": {
+                    "description": "実際の太陽を 1 とする倍率",
+                    "maximum": 1000.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  "time": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "day_of_year": {
+                            "description": "",
+                            "maximum": 366,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "hour": {
+                            "description": "太陽時。12 が南中",
+                            "maximum": 24.0,
+                            "minimum": 0.0,
+                            "type": "number"
+                          },
+                          "latitude_deg": {
+                            "description": "",
+                            "maximum": 90.0,
+                            "minimum": -90.0,
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "latitude_deg",
+                          "day_of_year",
+                          "hour"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null で外す"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              },
+              "op": {
+                "const": "set_environment"
+              }
+            },
+            "required": [
+              "op",
+              "environment"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "light": {
+                "additionalProperties": false,
+                "properties": {
+                  "color": {
+                    "description": "線形 RGB",
+                    "items": {
+                      "maximum": 1,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "maxItems": 3,
+                    "minItems": 3,
+                    "type": "array"
+                  },
+                  "cone_deg": {
+                    "description": "スポットの全角",
+                    "maximum": 179.0,
+                    "minimum": 1.0,
+                    "type": "number"
+                  },
+                  "direction": {
+                    "description": "スポットの向き",
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 3,
+                    "minItems": 3,
+                    "type": "array"
+                  },
+                  "id": {
+                    "description": "直すときだけ",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "point",
+                      "spot"
+                    ]
+                  },
+                  "location": {
+                    "description": "m",
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 3,
+                    "minItems": 3,
+                    "type": "array"
+                  },
+                  "name": {
+                    "description": "",
+                    "type": "string"
+                  },
+                  "power_w": {
+                    "description": "放射束 W (Blender と同じ)。影は落とさない",
+                    "maximum": 1000000000.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  "visible": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "kind",
+                  "location",
+                  "power_w"
+                ],
+                "type": "object"
+              },
+              "op": {
+                "const": "set_light"
+              }
+            },
+            "required": [
+              "op",
+              "light"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "exposure_ev": {
+                "description": "省くと環境の露出",
+                "maximum": 24.0,
+                "minimum": -16.0,
+                "type": "number"
+              },
+              "focal_length_mm": {
+                "description": "既定 35",
+                "maximum": 2000.0,
+                "minimum": 1.0,
+                "type": "number"
+              },
+              "id": {
+                "description": "直すときだけ",
+                "type": "string"
+              },
+              "keyframes": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "location": {
+                      "description": "m",
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    },
+                    "look_at": {
+                      "description": "見る点 m",
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    },
+                    "rotation_deg": {
+                      "description": "度",
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    },
+                    "time": {
+                      "description": "秒",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "time",
+                    "location"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 10000,
+                "type": "array"
+              },
+              "location": {
+                "description": "m",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "look_at": {
+                "description": "見る点 m",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "name": {
+                "description": "",
+                "type": "string"
+              },
+              "near_m": {
+                "description": "既定 0.1",
+                "maximum": 100.0,
+                "minimum": 0.001,
+                "type": "number"
+              },
+              "op": {
+                "const": "set_camera"
+              },
+              "rotation_deg": {
+                "description": "度。向きは look_at でも指定できる",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "sensor_height_mm": {
+                "description": "既定 24",
+                "maximum": 200.0,
+                "minimum": 1.0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "op",
+              "name",
+              "location"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "camera_id": {
+                "description": "",
+                "type": "string"
+              },
+              "op": {
+                "const": "use_camera"
+              }
+            },
+            "required": [
+              "op",
+              "camera_id"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "maxItems": 200,
+      "minItems": 1,
+      "type": "array"
+    },
+    "project": {
+      "description": "プロジェクト名 (project_list で確認)",
+      "type": "string"
+    },
+    "request_id": {
+      "description": "再送しても二重に適用しないための依頼 ID。依頼ごとに新しい値を使い、再送のときだけ同じ値にする",
+      "type": "string"
+    },
+    "world_id": {
+      "description": "世界の ID (world_list で確認)",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "world_id",
+    "base_generation",
+    "operations"
+  ],
+  "type": "object"
+}
+```
+
+## world_undo
+
+この世界の直前の編集を取り消す。ほかの世界と造形は変わらない
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "base_generation": {
+      "description": "world_inspect で見た、この世界の generation (造形の generation とは別)。違えば conflict になる",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "project": {
+      "description": "プロジェクト名 (project_list で確認)",
+      "type": "string"
+    },
+    "world_id": {
+      "description": "世界の ID (world_list で確認)",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "world_id",
+    "base_generation"
+  ],
+  "type": "object"
+}
+```
+
+## world_redo
+
+取り消したこの世界の編集をやり直す
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "base_generation": {
+      "description": "world_inspect で見た、この世界の generation (造形の generation とは別)。違えば conflict になる",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "project": {
+      "description": "プロジェクト名 (project_list で確認)",
+      "type": "string"
+    },
+    "world_id": {
+      "description": "世界の ID (world_list で確認)",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "world_id",
+    "base_generation"
+  ],
+  "type": "object"
+}
+```
+
+## world_probe
+
+地面の高さ・傾き・法線・乗っている道路を、指定した点で調べる (読み取りのみ)
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "points": {
+      "items": {
+        "description": "[x, z] m",
+        "items": {
+          "type": "number"
+        },
+        "maxItems": 2,
+        "minItems": 2,
+        "type": "array"
+      },
+      "maxItems": 1000,
+      "minItems": 1,
+      "type": "array"
+    },
+    "project": {
+      "description": "プロジェクト名 (project_list で確認)",
+      "type": "string"
+    },
+    "world_id": {
+      "description": "世界の ID (world_list で確認)",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "world_id",
+    "points"
+  ],
+  "type": "object"
+}
+```
+
+## world_capture
+
+界のレンダラーで世界を描いた画像を返す。camera_id が無ければ使用中のカメラ。eye と look_at で、カメラを置かずに見ることもできる (読み取りのみ)
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "camera_id": {
+      "description": "",
+      "type": "string"
+    },
+    "eye": {
+      "description": "見る位置 m",
+      "items": {
+        "type": "number"
+      },
+      "maxItems": 3,
+      "minItems": 3,
+      "type": "array"
+    },
+    "height": {
+      "description": "px",
+      "maximum": 4096,
+      "minimum": 64,
+      "type": "integer"
+    },
+    "look_at": {
+      "description": "見る点 m",
+      "items": {
+        "type": "number"
+      },
+      "maxItems": 3,
+      "minItems": 3,
+      "type": "array"
+    },
+    "project": {
+      "description": "プロジェクト名 (project_list で確認)",
+      "type": "string"
+    },
+    "quality": {
+      "enum": [
+        "draft",
+        "standard",
+        "high"
+      ]
+    },
+    "time": {
+      "description": "動きの時刻 (秒)",
+      "maximum": 86400.0,
+      "minimum": 0.0,
+      "type": "number"
+    },
+    "width": {
+      "description": "px",
+      "maximum": 4096,
+      "minimum": 64,
+      "type": "integer"
+    },
+    "world_id": {
+      "description": "世界の ID (world_list で確認)",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "world_id"
+  ],
+  "type": "object"
+}
+```
+
+## world_render
+
+同じ世界を Blender の Cycles で描き、界の描画と数値で比べるジョブ。形・材質・空・太陽・カメラ・露出を揃え、揃えられないものは結果に書く。2 枚の画像は derived/ に置く
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "camera_id": {
+      "description": "",
+      "type": "string"
+    },
+    "height": {
+      "description": "px",
+      "maximum": 4096,
+      "minimum": 64,
+      "type": "integer"
+    },
+    "project": {
+      "description": "プロジェクト名 (project_list で確認)",
+      "type": "string"
+    },
+    "request_id": {
+      "description": "再送しても二重に適用しないための依頼 ID。依頼ごとに新しい値を使い、再送のときだけ同じ値にする",
+      "type": "string"
+    },
+    "samples": {
+      "description": "既定 128",
+      "maximum": 4096,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "time": {
+      "description": "動きの時刻 (秒)",
+      "maximum": 86400.0,
+      "minimum": 0.0,
+      "type": "number"
+    },
+    "wait_seconds": {
+      "description": "完了を待つ秒数。過ぎたら途中の状態を返す",
+      "maximum": 50,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "width": {
+      "description": "px",
+      "maximum": 4096,
+      "minimum": 64,
+      "type": "integer"
+    },
+    "world_id": {
+      "description": "世界の ID (world_list で確認)",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "world_id"
+  ],
+  "type": "object"
+}
+```
+
+## world_export
+
+世界の形・材質・テクスチャ・カメラを 1 つの GLB にして exports/ へ書く。空と光は入らない。同じ名前があれば上書きせず失敗する
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "file": {
+      "description": "例: world.glb",
+      "type": "string"
+    },
+    "project": {
+      "description": "プロジェクト名 (project_list で確認)",
+      "type": "string"
+    },
+    "world_id": {
+      "description": "世界の ID (world_list で確認)",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "world_id",
+    "file"
+  ],
+  "type": "object"
+}
+```
+
+## world_resource_import
+
+imports/ に置いた HDRI (.hdr、横縦 2:1) か高さマップ (.png) を、世界で使えるように登録する。返った resource を world_edit に渡す
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "path": {
+      "description": "例: imports/sky.hdr",
+      "type": "string"
+    },
+    "project": {
+      "description": "プロジェクト名 (project_list で確認)",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "path"
+  ],
+  "type": "object"
+}
+```
+
+## asset_copy
+
+同じ保存先にある別のプロジェクトから、モデルの 1 つの版を原本ごと複製する。元のプロジェクトは変わらない。由来と SHA-256 が残る
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "asset_id": {
+      "description": "複製元のモデル",
+      "type": "string"
+    },
+    "from_project": {
+      "description": "複製元のプロジェクト",
+      "type": "string"
+    },
+    "project": {
+      "description": "プロジェクト名 (project_list で確認)",
+      "type": "string"
+    },
+    "request_id": {
+      "description": "再送しても二重に適用しないための依頼 ID。依頼ごとに新しい値を使い、再送のときだけ同じ値にする",
+      "type": "string"
+    },
+    "revision_id": {
+      "description": "省くと、複製元でいま使っている版",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "from_project",
+    "asset_id"
+  ],
   "type": "object"
 }
 ```

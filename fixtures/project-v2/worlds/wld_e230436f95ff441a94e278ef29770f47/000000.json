@@ -1,0 +1,29 @@
+{
+  "seq": 0,
+  "parent": null,
+  "created_at": "2026-12-28T03:35:59Z",
+  "origin": "cli",
+  "label": "世界「小さな峠」を作成",
+  "name": "小さな峠",
+  "environment": {
+    "sun_elevation_deg": 35.0,
+    "sun_azimuth_deg": 40.0,
+    "sun_intensity": 1.0,
+    "sky_intensity": 1.0,
+    "aerosol": 1.0,
+    "altitude_m": 0.0,
+    "ground_albedo": [
+      0.3,
+      0.3,
+      0.3
+    ],
+    "exposure_ev": 1.0
+  },
+  "terrain": null,
+  "roads": [],
+  "scatters": [],
+  "nodes": [],
+  "lights": [],
+  "cameras": [],
+  "active_camera": null
+}

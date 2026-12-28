@@ -1,0 +1,267 @@
+{
+  "seq": 1,
+  "parent": {
+    "seq": 0,
+    "sha256": "2abc5c8cd743854707e9ca78f0a0f28b782a8b08d4f31141ae29c0e345651adc"
+  },
+  "created_at": "2026-12-28T03:36:00Z",
+  "origin": "cli",
+  "label": "世界を編集 (7 件)",
+  "name": "小さな峠",
+  "environment": {
+    "sun_elevation_deg": 35.0,
+    "sun_azimuth_deg": 40.0,
+    "time": {
+      "latitude_deg": 36.0,
+      "day_of_year": 355,
+      "hour": 14.0
+    },
+    "sun_intensity": 1.0,
+    "sky_intensity": 1.0,
+    "aerosol": 1.0,
+    "altitude_m": 0.0,
+    "ground_albedo": [
+      0.3,
+      0.3,
+      0.3
+    ],
+    "haze": {
+      "visibility_km": 20.0,
+      "height_m": 600.0
+    },
+    "exposure_ev": 1.0
+  },
+  "terrain": {
+    "generator": 1,
+    "seed": 7,
+    "size_m": 400.0,
+    "cells": 32,
+    "focus": 0.15,
+    "relief": {
+      "kind": "mountains",
+      "height_m": 90.0,
+      "feature_m": 150.0,
+      "valley_m": 15.0,
+      "rolling_m": 3.0
+    },
+    "surface": {
+      "snow": 0.6,
+      "snow_line_m": 0.0,
+      "rock_slope_deg": 38.0,
+      "soil": [
+        0.1,
+        0.12,
+        0.05
+      ],
+      "rock": [
+        0.17,
+        0.155,
+        0.14
+      ],
+      "snow_color": [
+        0.86,
+        0.88,
+        0.91
+      ]
+    }
+  },
+  "roads": [
+    {
+      "id": "road_c38a9f0eed5c428b8290a08a94cb856a",
+      "name": "道",
+      "road": {
+        "points": [
+          [
+            0.0,
+            -180.0
+          ],
+          [
+            12.0,
+            -40.0
+          ],
+          [
+            -8.0,
+            60.0
+          ],
+          [
+            0.0,
+            180.0
+          ]
+        ],
+        "width_m": 7.0,
+        "shoulder_m": 12.0,
+        "snow": 0.3,
+        "markings": true
+      }
+    }
+  ],
+  "scatters": [
+    {
+      "id": "sct_bd78286fad4648a4bc24a717a228f971",
+      "name": "森",
+      "asset_id": "ast_007d148c6f0e4986a2ca334a3495adb7",
+      "revision_id": "rev_3993dcd2b7f5439a99a2c0d4b3e661b2",
+      "visible": true,
+      "rules": {
+        "seed": 4,
+        "center": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          200.0,
+          200.0
+        ],
+        "spacing_m": 9.0,
+        "max_count": 5000,
+        "slope_deg": [
+          0.0,
+          35.0
+        ],
+        "height_m": [
+          -10000.0,
+          10000.0
+        ],
+        "road_distance_m": [
+          3.0,
+          100000.0
+        ],
+        "clump": 0.5,
+        "scale": [
+          0.8,
+          1.2
+        ],
+        "align": 0.0,
+        "sink_m": 0.0
+      }
+    }
+  ],
+  "nodes": [
+    {
+      "id": "nod_1d82dbe4f2b1486c9f34389ca9f67116",
+      "name": "車",
+      "parent": null,
+      "asset": "ast_8225c03967264a4e91cd7a9cc5c7063e",
+      "revision": "rev_146398fdeb4149a399a3c45a4720dccf",
+      "transform": {
+        "translation": [
+          0.00093041564,
+          0.6596481,
+          -0.0033804737
+        ],
+        "rotation": [
+          -0.0027387775,
+          0.087155364,
+          -0.0010179234,
+          0.9961905
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "material": null,
+      "visible": true,
+      "keyframes": []
+    }
+  ],
+  "lights": [
+    {
+      "id": "lgt_d923e2c24adb48d09fed8a0398fc3560",
+      "name": "灯",
+      "kind": "spot",
+      "location": [
+        3.0,
+        6.0,
+        0.0
+      ],
+      "direction": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "power_w": 600.0,
+      "cone_deg": 70.0,
+      "visible": true
+    }
+  ],
+  "cameras": [
+    {
+      "id": "cam_fb0a630c0f474cadb07021afe89ded29",
+      "name": "前",
+      "transform": {
+        "translation": [
+          -4.0,
+          2.0,
+          9.0
+        ],
+        "rotation": [
+          -0.04947065,
+          -0.20732586,
+          -0.010498387,
+          0.9769639
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "focal_length_mm": 35.0,
+      "sensor_height_mm": 24.0,
+      "near_m": 0.1,
+      "exposure_ev": null,
+      "keyframes": [
+        {
+          "time": 0.0,
+          "transform": {
+            "translation": [
+              -4.0,
+              2.0,
+              9.0
+            ],
+            "rotation": [
+              -0.04947065,
+              -0.20732586,
+              -0.010498387,
+              0.9769639
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          }
+        },
+        {
+          "time": 2.0,
+          "transform": {
+            "translation": [
+              4.0,
+              2.0,
+              9.0
+            ],
+            "rotation": [
+              -0.04947065,
+              0.20732586,
+              0.010498387,
+              0.9769639
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "active_camera": "cam_fb0a630c0f474cadb07021afe89ded29"
+}

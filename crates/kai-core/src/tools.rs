@@ -31,64 +31,74 @@ pub struct Tool {
     pub description: &'static str,
     pub read_only: bool,
     pub schema: Value,
-    run: Handler,
+    pub(crate) run: Handler,
 }
 
-fn args<T: DeserializeOwned>(v: Value) -> Result<T> {
+pub(crate) fn args<T: DeserializeOwned>(v: Value) -> Result<T> {
     serde_json::from_value(v).map_err(|e| KaiError::invalid(format!("引数が正しくありません: {e}")))
 }
 
-fn job_view(mut j: Job) -> Value {
+pub(crate) fn job_view(mut j: Job) -> Value {
     j.params = outline(j.params);
     json!(j)
 }
 
-fn obj(required: &[&str], props: Value) -> Value {
+pub(crate) fn obj(required: &[&str], props: Value) -> Value {
     json!({"type": "object", "additionalProperties": false, "required": required, "properties": props})
 }
-fn with(mut a: Value, b: Value) -> Value {
+pub(crate) fn with(mut a: Value, b: Value) -> Value {
     for (k, v) in b.as_object().expect("object") {
         a[k] = v.clone();
     }
     a
 }
-fn s(d: &str) -> Value {
+pub(crate) fn s(d: &str) -> Value {
     json!({"type": "string", "description": d})
 }
-fn vec3(d: &str) -> Value {
+pub(crate) fn vec3(d: &str) -> Value {
     json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": d})
 }
-fn int(d: &str, lo: u32, hi: u32) -> Value {
+pub(crate) fn int(d: &str, lo: u32, hi: u32) -> Value {
     json!({"type": "integer", "minimum": lo, "maximum": hi, "description": d})
 }
-fn material() -> Value {
+pub(crate) fn material() -> Value {
     json!({"type": "object", "additionalProperties": false, "description": "metallic-roughness の材質。色は線形 RGBA 0〜1",
         "properties": {"name": {"type": "string"}, "base_color": {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1}, "minItems": 4, "maxItems": 4},
             "metallic": {"type": "number", "minimum": 0, "maximum": 1}, "roughness": {"type": "number", "minimum": 0, "maximum": 1},
-            "emissive": vec3("発光 (線形 RGB)"), "double_sided": {"type": "boolean"}}})
+            "emissive": vec3("発光 (線形 RGB)"), "double_sided": {"type": "boolean"},
+            "alpha_mode": {"enum": ["opaque", "mask", "blend"], "description": "base_color の 4 つ目の使い方。世界の表示だけに効く。blend は屈折しない"},
+            "clearcoat": {"type": "number", "minimum": 0, "maximum": 1, "description": "塗装の上の透明な層。世界の表示と Cycles に効く"}, "clearcoat_roughness": {"type": "number", "minimum": 0, "maximum": 1}}})
 }
 fn primitive() -> Value {
     json!({"description": "基本形状。原点は中心、単位は m", "oneOf": [
         obj(&["shape", "size"], json!({"shape": {"const": "box"}, "size": vec3("[x, y, z] m")})),
         obj(&["shape", "radius"], json!({"shape": {"const": "sphere"}, "radius": {"type": "number"}, "segments": int("4 の倍数", 4, 512)})),
         obj(&["shape", "radius", "height"], json!({"shape": {"const": "cylinder"}, "radius": {"type": "number"}, "height": {"type": "number", "description": "Y 方向"}, "segments": int("4 の倍数", 4, 512)})),
+        obj(&["shape", "height"], json!({"shape": {"const": "conifer"}, "height": {"type": "number", "description": "先端までの高さ m。原点は根元。材質は形と一緒に決まる"}, "seed": {"type": "integer", "minimum": 0}, "snow": {"type": "number", "minimum": 0, "maximum": 1}})),
+        obj(&["shape", "size"], json!({"shape": {"const": "rock"}, "size": vec3("およその大きさ [x, y, z] m"), "seed": {"type": "integer", "minimum": 0}, "snow": {"type": "number", "minimum": 0, "maximum": 1}})),
         obj(&["shape", "size"], json!({"shape": {"const": "plane"}, "size": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[x, z] m"}})),
     ]})
 }
-fn project() -> Value {
+pub(crate) fn project() -> Value {
     json!({"project": s("プロジェクト名 (project_list で確認)")})
 }
-fn request() -> Value {
+pub(crate) fn request() -> Value {
     json!({"request_id": s("再送しても二重に適用しないための依頼 ID。依頼ごとに新しい値を使い、再送のときだけ同じ値にする")})
 }
-fn base() -> Value {
+pub(crate) fn base() -> Value {
     json!({"base_generation": {"type": "integer", "minimum": 0, "description": "scene_inspect で見た generation。違えば conflict になる"}})
 }
-fn wait() -> Value {
+pub(crate) fn wait() -> Value {
     json!({"wait_seconds": int("完了を待つ秒数。過ぎたら途中の状態を返す", 0, MAX_WAIT as u32)})
 }
 
 pub fn all() -> Vec<Tool> {
+    let mut list = modeling();
+    list.extend(crate::world_tools::all());
+    list
+}
+
+fn modeling() -> Vec<Tool> {
     let t = |name, read_only, description, schema, run| Tool { name, description, read_only, schema, run };
     let part_common = json!({"size": vec3("界の軸での外形 [x, y, z] m。Y が上"), "location": vec3("中心の位置 m"), "rotation_deg": vec3("内在的 XYZ オイラー角。度"), "segments": int("丸い形の分割数。4 の倍数", 4, 256)});
     let bevel = json!({"bevel": obj(&["width"], json!({"width": {"type": "number", "description": "m"}, "segments": int("丸めの分割数。solidcraft_generate では使わない", 1, 16)}))});
@@ -662,7 +672,7 @@ pub fn markdown() -> String {
     o
 }
 
-fn created(store: &crate::Store, c: Created) -> Result<Output> {
+pub(crate) fn created(store: &crate::Store, c: Created) -> Result<Output> {
     let rev = store.revision(&c.revision_id)?;
     let mut v = json!(c);
     v["revision"] = rev_summary(&rev);
@@ -684,7 +694,7 @@ fn patch_transform(mut t: Transform, loc: Option<[f32; 3]>, rot: Option<[f32; 3]
 }
 
 /// 待ち時間と依頼 ID は依頼の中身ではないので、内容の比較に入れない。
-fn take_job(v: &mut Value) -> Result<(Duration, Option<String>)> {
+pub(crate) fn take_job(v: &mut Value) -> Result<(Duration, Option<String>)> {
     let o = v.as_object_mut().ok_or_else(|| KaiError::invalid("引数はオブジェクトで渡してください"))?;
     let wait = match o.remove("wait_seconds") {
         None | Some(Value::Null) => 0,
@@ -698,7 +708,7 @@ fn take_job(v: &mut Value) -> Result<(Duration, Option<String>)> {
     Ok((Duration::from_secs(wait), id))
 }
 
-fn take_project(k: &Kai, v: &mut Value) -> Result<crate::Store> {
+pub(crate) fn take_project(k: &Kai, v: &mut Value) -> Result<crate::Store> {
     match v.as_object_mut().and_then(|o| o.remove("project")) {
         Some(Value::String(p)) => k.open_project(&p),
         _ => Err(KaiError::invalid("project が必要です")),

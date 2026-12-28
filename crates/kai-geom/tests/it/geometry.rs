@@ -3,7 +3,14 @@ use kai_geom::*;
 
 fn model(p: Primitive) -> Model {
     Model {
-        parts: vec![Part { name: "p".into(), parent: None, object: None, mesh: p.build().unwrap(), material: Material::default() }],
+        parts: vec![Part {
+            name: "p".into(),
+            parent: None,
+            object: None,
+            mesh: p.build().unwrap(),
+            material: Material::default(),
+            textures: Default::default(),
+        }],
         warnings: vec![],
     }
 }
@@ -133,8 +140,16 @@ fn a_closed_shape_split_by_material_is_still_closed() {
             normals: cube.normals[v.clone()].to_vec(),
             uvs: cube.uvs[v].to_vec(),
             indices: vec![0, 1, 2, 0, 2, 3],
+            ..Default::default()
         };
-        Part { name: format!("{i}"), parent: None, object: None, mesh, material: Material { name: format!("{i}"), ..Default::default() } }
+        Part {
+            name: format!("{i}"),
+            parent: None,
+            object: None,
+            mesh,
+            material: Material { name: format!("{i}"), ..Default::default() },
+            textures: Default::default(),
+        }
     };
     let mut m = Model { parts: (0..6).map(face).collect(), warnings: vec![] };
     let r = measure(&m);
@@ -151,7 +166,14 @@ fn doubled_or_inconsistent_open_surfaces_are_not_closed() {
     // 上の面を抜いた箱を 2 枚重ねると、どの辺も偶数回通るが、閉じてはいない
     let mut open = cube.clone();
     open.indices.drain(24..30);
-    let part = |mesh: &Mesh| Part { name: "p".into(), parent: None, object: None, mesh: mesh.clone(), material: Material::default() };
+    let part = |mesh: &Mesh| Part {
+        name: "p".into(),
+        parent: None,
+        object: None,
+        mesh: mesh.clone(),
+        material: Material::default(),
+        textures: Default::default(),
+    };
     let r = measure(&Model { parts: vec![part(&open), part(&open)], warnings: vec![] });
     assert_eq!((r.open_edges, r.volume), (4, None));
     // 1 面だけ裏返っていれば、体積は信用できない

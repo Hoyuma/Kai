@@ -12,7 +12,12 @@ const SPEED: f32 = 0.075;
 const BATCH: usize = 40;
 const WINDOWS: usize = 8;
 
-pub struct GpuFlow;
+/// GPU の装置・命令の列・名前
+pub type Gpu = (wgpu::Device, wgpu::Queue, String);
+
+/// GPU で気流を解くもの。GPU は自分で開かず、描画と同じものを受け取る。
+/// 1 つのプロセスで何度も開け閉めすると、ドライバーの中で止まることがある。
+pub struct GpuFlow(pub fn() -> Result<Gpu>);
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -31,29 +36,20 @@ fn gpu(e: impl std::fmt::Display) -> KaiError {
 
 impl FlowSolver for GpuFlow {
     fn solve(&self, d: &Domain, passes: f32, progress: &mut dyn FnMut(f32), stop: &dyn Fn() -> bool) -> Result<FlowRun> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            ..Default::default()
-        }))
-        .map_err(gpu)?;
-        let limits = adapter.limits();
+        let (device, queue, name) = (self.0)()?;
+        let limits = device.limits();
         let total = d.cells.len();
         let largest = (total * 19 * 4) as u64;
         if largest > limits.max_buffer_size || largest > limits.max_storage_buffer_binding_size {
             return Err(KaiError::new("limit_exceeded", "この GPU では格子が多すぎます。cells を小さくしてください"));
         }
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: limits, ..Default::default() }))
-                .map_err(gpu)?;
         let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let run = Run::new(&device, &queue, d);
         if pollster::block_on(memory.pop()).is_some() {
             return Err(KaiError::new("limit_exceeded", "GPU のメモリが足りません。cells を小さくしてください"));
         }
         let mut out = run.go(d, passes, progress, stop)?;
-        let info = adapter.get_info();
-        out.device = format!("{} ({:?})", info.name, info.backend);
+        out.device = name;
         Ok(out)
     }
 }
@@ -180,8 +176,13 @@ impl<'a> Run<'a> {
         let mut e = self.device.create_command_encoder(&Default::default());
         e.copy_buffer_to_buffer(b, 0, &copy, 0, b.size());
         self.queue.submit([e.finish()]);
-        copy.map_async(wgpu::MapMode::Read, .., |_| {});
+        // 描画も同じ GPU を待つので、完了の知らせが別のスレッドに届くことがある。届いたことを確かめてから読む
+        let (tx, rx) = std::sync::mpsc::channel();
+        copy.map_async(wgpu::MapMode::Read, .., move |r| {
+            let _ = tx.send(r);
+        });
         self.wait()?;
+        rx.recv_timeout(Duration::from_secs(10)).map_err(gpu)?.map_err(gpu)?;
         let data = copy.get_mapped_range(..).map_err(gpu)?;
         Ok(bytemuck::cast_slice(&data).to_vec())
     }

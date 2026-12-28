@@ -134,8 +134,10 @@ fn e2e_gpu_draws_the_right_shape_and_colour() {
     use kai_core::service::{PreviewItem, PreviewRequest};
     let mesh = Primitive::Box { size: [2.0, 1.0, 1.0] }.build().unwrap();
     let material = Material { base_color: [0.8, 0.02, 0.02, 1.0], ..Default::default() };
-    let model =
-        std::sync::Arc::new(Model { parts: vec![Part { name: "b".into(), parent: None, object: None, mesh, material }], warnings: vec![] });
+    let model = std::sync::Arc::new(Model {
+        parts: vec![Part { name: "b".into(), parent: None, object: None, mesh, material, textures: Default::default() }],
+        warnings: vec![],
+    });
     let draw = |wireframe| {
         let items = vec![PreviewItem { model: model.clone(), world: glam::Mat4::IDENTITY, material: None }];
         kai_render::Headless::default()
@@ -215,7 +217,7 @@ fn e2e_gpu_mirrored_objects_show_their_outside() {
     let gpu = kai_render::Headless::default();
     let draw = |p: Primitive, double_sided: bool, world: Mat4| {
         let material = Material { base_color: [0.8, 0.02, 0.02, 1.0], double_sided, ..Default::default() };
-        let part = Part { name: "m".into(), parent: None, object: None, mesh: p.build().unwrap(), material };
+        let part = Part { name: "m".into(), parent: None, object: None, mesh: p.build().unwrap(), material, textures: Default::default() };
         let items = vec![PreviewItem { model: std::sync::Arc::new(Model { parts: vec![part], warnings: vec![] }), world, material: None }];
         gpu.pixels(&PreviewRequest { items, width: 300, height: 300, yaw_deg: 35.0, pitch_deg: 30.0, wireframe: false }).unwrap()
     };
@@ -237,8 +239,17 @@ fn e2e_gpu_wireframe_stays_within_the_memory_budget() {
     use kai_core::geom::{Material, Model, Part, Primitive, measure::model_bounds};
     use kai_render::{Camera, Item, Scene};
     let mesh = Primitive::Sphere { radius: 1.0, segments: 64 }.build().unwrap();
-    let model =
-        Model { parts: vec![Part { name: "s".into(), parent: None, object: None, mesh, material: Material::default() }], warnings: vec![] };
+    let model = Model {
+        parts: vec![Part {
+            name: "s".into(),
+            parent: None,
+            object: None,
+            mesh,
+            material: Material::default(),
+            textures: Default::default(),
+        }],
+        warnings: vec![],
+    };
     let mut r = kai_render::Headless::default().renderer().unwrap();
     r.resize([64, 64]);
     let scene = |wireframe| Scene {
@@ -410,11 +421,11 @@ fn e2e_airflow_matches_known_shapes_and_feels_the_wheels_turn() {
         let mut t = Transform { translation: at, ..Default::default() };
         t.set_euler_deg(turn);
         let mesh = p.build().unwrap().transformed(t.matrix());
-        Part { name: name.into(), parent: None, object: None, mesh, material: Material::default() }
+        Part { name: name.into(), parent: None, object: None, mesh, material: Material::default(), textures: Default::default() }
     };
     let solve = |parts: Vec<Part>, ground: bool, cells: u32, wheels: &[Wheel]| {
         let d = domain(&Model { parts, warnings: vec![] }, Front::PlusX, ground, cells, wheels).unwrap();
-        let r = kai_flow::GpuFlow.solve(&d, 4.0, &mut |_| {}, &|| false).unwrap();
+        let r = kai_flow::GpuFlow(kai_render::shared_gpu).solve(&d, 4.0, &mut |_| {}, &|| false).unwrap();
         let (v, _) = aero::report(&d, &r);
         // 2 つの測り方の一致と、空気の出入り。落ち着きと実測との一致は別に見る
         for c in v["checks"].as_array().unwrap().iter().filter(|c| c["id"] == "aero.two_ways" || c["id"] == "aero.mass") {
@@ -447,4 +458,38 @@ fn e2e_airflow_matches_known_shapes_and_feels_the_wheels_turn() {
     assert!(turning["front_lift_area_m2"].is_number() && still.get("front_lift_area_m2").is_none());
     println!("立方体 {:.3} / 球 {:.3} / 車輪 回る {:.3} 止まる {:.3}", cd(&cube), cd(&ball), cd(&turning), cd(&still));
     assert!((cd(&turning) - cd(&still)).abs() > 0.01, "回しても変わらない: {turning} {still}");
+}
+
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_airflow_and_previews_share_one_gpu_without_stalling() {
+    use kai_core::aero::FlowSolver;
+    use kai_core::geom::flow::{Front, domain};
+    use kai_core::geom::{Material, Model, Part, Primitive};
+    use kai_core::service::{PreviewItem, PreviewRequest};
+    let mesh = Primitive::Box { size: [1.0; 3] }.build().unwrap();
+    let part = Part { name: "箱".into(), parent: None, object: None, mesh, material: Material::default(), textures: Default::default() };
+    let model = std::sync::Arc::new(Model { parts: vec![part], warnings: vec![] });
+    let (tx, rx) = std::sync::mpsc::channel();
+    // 計算と描画を 6 本ずつ、同時に始めては終える
+    for i in 0..12 {
+        let (tx, model) = (tx.clone(), model.clone());
+        std::thread::spawn(move || {
+            for _ in 0..3 {
+                if i % 2 == 0 {
+                    let d = domain(&model, Front::PlusX, false, 16, &[]).unwrap();
+                    kai_flow::GpuFlow(kai_render::shared_gpu).solve(&d, 0.3, &mut |_| {}, &|| false).unwrap();
+                } else {
+                    let items = vec![PreviewItem { model: model.clone(), world: glam::Mat4::IDENTITY, material: None }];
+                    let shot = PreviewRequest { items, width: 256, height: 256, yaw_deg: 30.0, pitch_deg: 20.0, wireframe: false };
+                    kai_render::Headless::default().pixels(&shot).unwrap();
+                }
+            }
+            tx.send(i).unwrap();
+        });
+    }
+    drop(tx);
+    for _ in 0..12 {
+        rx.recv_timeout(std::time::Duration::from_secs(90)).expect("止まったか、途中で失敗した");
+    }
 }

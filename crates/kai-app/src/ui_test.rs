@@ -365,3 +365,257 @@ fn the_window_is_built_with_the_system_clipboard() {
     let line = include_str!("../../../Cargo.toml").lines().find(|l| l.starts_with("eframe = ")).unwrap();
     assert!(line.contains("\"clipboard\""), "{line}");
 }
+
+fn wait_world(h: &mut Ui) {
+    for _ in 0..200 {
+        h.run_steps(2);
+        std::thread::sleep(Duration::from_millis(30));
+        let s = &h.state().studio;
+        if !s.busy && s.loaded.is_some() && s.draft.is_none() {
+            h.run_steps(2);
+            if !h.state().studio.busy {
+                return;
+            }
+        }
+    }
+    panic!("世界の用意が終わりません");
+}
+
+// Integrity: INV-003, INV-009, INV-013
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_ui_builds_a_world_and_brings_it_back() {
+    use crate::world::Pick;
+    let d = tempfile::tempdir().unwrap();
+    let kai = Kai::new(d.path().into(), "mcp");
+    let store = kai.create_project("画面").unwrap();
+    let call = |name: &str, v: serde_json::Value| kai_core::tools::call(&kai, name, v).unwrap().value;
+    call(
+        "mesh_create_primitive",
+        serde_json::json!({"project": "画面", "name": "赤い箱", "primitive": {"shape": "box", "size": [2, 1, 4]}, "material": {"name": "赤", "base_color": [0.6, 0.03, 0.02, 1]}}),
+    );
+    let mut h = open(d.path());
+
+    // 画面から世界を作る
+    click(&mut h, "世界");
+    click(&mut h, "新しい世界");
+    let at = h.query_all_by_role(Role::TextInput).last().expect("名前の欄").rect().center();
+    h.hover_at(at);
+    h.drag_at(at);
+    h.run_steps(1);
+    h.drop_at(at);
+    h.run_steps(2);
+    h.event(eframe::egui::Event::Text("峠".into()));
+    h.run_steps(2);
+    click(&mut h, "作る");
+    wait_world(&mut h);
+    let id = h.state().studio.id.clone().unwrap();
+    let saved = || kai.world(&store, &id).unwrap().1;
+    assert!(saved().name == "峠" && saved().terrain.is_some() && saved().cameras.len() == 1);
+
+    // 棚から置くと、版が固定されて地面に載る
+    click(&mut h, "置く");
+    wait_world(&mut h);
+    let s = saved();
+    let node = s.nodes[0].clone();
+    let car = store.load().unwrap().state.assets[0].clone();
+    assert_eq!(node.revision.as_ref(), Some(&car.current));
+    assert!(matches!(&h.state().studio.pick, Pick::Node(n) if *n == node.id));
+    let land = kai.land(&store, &s).unwrap();
+    let [x, y, z] = node.transform.translation;
+    assert!((y - 0.5 - land.ground.height(x, z)).abs() < 1e-3);
+
+    // 3D ビューで掴んで、地形に沿って動かす
+    h.state_mut().view.fit = true;
+    h.run_steps(3);
+    click(&mut h, "移動");
+    let v = h.state().view.rect;
+    drag(&mut h, v.center(), vec2(140.0, 0.0));
+    wait_world(&mut h);
+    let [x2, y2, z2] = saved().nodes[0].transform.translation;
+    assert!((x2 - x).hypot(z2 - z) > 0.3, "動いていません");
+    assert!((y2 - 0.5 - land.ground.height(x2, z2)).abs() < 2e-3, "地面から離れました");
+    click(&mut h, "元に戻す");
+    wait_world(&mut h);
+    assert_eq!(saved().nodes[0].transform.translation, [x, y, z]);
+
+    // 太陽の高度の欄。1 回の編集として保存され、途中では保存しない
+    click(&mut h, "選択");
+    h.get_by_role_and_label(Role::Button, "空と太陽").click();
+    settle(&mut h);
+    let g = kai.world(&store, &id).unwrap().0.generation;
+    type_value(&mut h, 0, "12");
+    wait_world(&mut h);
+    assert_eq!((saved().environment.sun_elevation_deg, kai.world(&store, &id).unwrap().0.generation), (12.0, g + 1));
+
+    // AI の編集が、開いたままの画面に届く。古い画面からの編集で消さない
+    let g = kai.world(&store, &id).unwrap().0.generation;
+    call(
+        "world_edit",
+        serde_json::json!({"project": "画面", "world_id": id, "base_generation": g, "operations": [{"op": "update", "node_id": node.id, "name": "AI が付けた名前"}]}),
+    );
+    settle(&mut h);
+    wait_world(&mut h);
+    assert_eq!(h.state().studio.loaded.as_ref().unwrap().state.nodes[0].name, "AI が付けた名前");
+
+    // 撮影: いまの視点にカメラを置き、そこから見る
+    click(&mut h, "撮影");
+    click(&mut h, "いまの視点にカメラを置く");
+    wait_world(&mut h);
+    let s = saved();
+    assert_eq!(s.cameras.len(), 2);
+    let eye = h.state().view.camera.eye();
+    assert!((glam::Vec3::from(s.cameras[1].transform.translation) - eye).length() < 1e-2);
+    h.get_by_role_and_label(Role::CheckBox, "カメラから見る").click();
+    settle(&mut h);
+    assert_eq!(h.state().studio.through.as_ref(), Some(&s.cameras[1].id));
+
+    // 造形に戻っても、造形の履歴は世界の編集で変わっていない
+    click(&mut h, "造形");
+    assert_eq!(h.state().open.as_ref().unwrap().snap.state.nodes.len(), 1);
+    drop(h);
+    // 閉じて開き直しても同じ世界
+    let before = saved();
+    let mut h = open(d.path());
+    click(&mut h, "世界");
+    wait_world(&mut h);
+    assert_eq!(h.state().studio.loaded.as_ref().unwrap().state, before);
+    assert!(h.state().studio.problems.is_empty(), "{:?}", h.state().studio.problems);
+}
+
+// Integrity: INV-009
+#[test]
+#[ignore = "e2e: 実物の Blender と GPU が要る"]
+fn e2e_ui_shows_the_golden_world_in_each_stage() {
+    use kai_core::service::{GenerateParams, JobOptions};
+    let d = tempfile::tempdir().unwrap();
+    let kai = Kai::new(d.path().into(), "mcp");
+    let store = kai.create_project("画面").unwrap();
+    let call = |name: &str, v: serde_json::Value| kai_core::tools::call(&kai, name, v).unwrap().value;
+    let car: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/screens/car.json")).unwrap();
+    let mut p: GenerateParams = serde_json::from_value(car["first"].clone()).unwrap();
+    p.asset_id = None;
+    let j = kai.generate(&store, p, JobOptions::default()).unwrap();
+    let made = kai.wait_job(&store, &j.id, Duration::from_secs(60)).unwrap().result.unwrap();
+    let f: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/worlds/snow-road.json")).unwrap();
+    let mut ids = std::collections::HashMap::from([("$car".to_string(), made["asset_id"].clone())]);
+    for a in f["assets"].as_array().unwrap() {
+        let mut v = a.clone();
+        v["project"] = "画面".into();
+        let key = format!("${}", v.as_object_mut().unwrap().remove("key").unwrap().as_str().unwrap());
+        ids.insert(key, call("mesh_create_primitive", v)["asset_id"].clone());
+    }
+    let world = call("world_create", serde_json::json!({"project": "画面", "name": "雪山の道路"}))["world_id"].clone();
+    let mut ops = f["operations"].clone();
+    for o in ops.as_array_mut().unwrap() {
+        if let Some(k) = o["asset_id"].as_str().map(String::from) {
+            o["asset_id"] = ids[&k].clone();
+        }
+    }
+    call("world_edit", serde_json::json!({"project": "画面", "world_id": world, "base_generation": 1, "operations": ops}));
+
+    let mut h = open(d.path());
+    click(&mut h, "世界");
+    wait_world(&mut h);
+    assert!(h.state().studio.problems.is_empty() && h.state().view.stats().visible > 300);
+    h.get_all_by_role_and_label(Role::Button, "スポーツカー").next().unwrap().click();
+    settle(&mut h);
+    shoot(&mut h, "world.png");
+    h.get_by_role_and_label(Role::Button, "空と太陽").click();
+    settle(&mut h);
+    shoot(&mut h, "world-sky.png");
+    click(&mut h, "撮影");
+    h.get_all_by_role_and_label(Role::Button, "後ろ姿と山").next().unwrap().click();
+    settle(&mut h);
+    h.get_by_role_and_label(Role::CheckBox, "カメラから見る").click();
+    settle(&mut h);
+    assert!(h.state().studio.through.is_some());
+    shoot(&mut h, "cinema.png");
+}
+
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_ui_selects_a_moving_object_where_it_is_shown() {
+    use crate::world::{Pick, Stage};
+    let d = tempfile::tempdir().unwrap();
+    let kai = Kai::new(d.path().into(), "mcp");
+    kai.create_project("画面").unwrap();
+    let call = |name: &str, v: serde_json::Value| kai_core::tools::call(&kai, name, v).unwrap().value;
+    let a = call(
+        "mesh_create_primitive",
+        serde_json::json!({"project": "画面", "name": "箱", "primitive": {"shape": "box", "size": [2, 2, 2]}}),
+    );
+    let w = call("world_create", serde_json::json!({"project": "画面", "name": "w"}))["world_id"].clone();
+    let node = call("world_edit", serde_json::json!({"project": "画面", "world_id": w, "base_generation": 1, "operations": [{"op": "place", "asset_id": a["asset_id"]}]}))["ids"][0].clone();
+    call(
+        "world_edit",
+        serde_json::json!({"project": "画面", "world_id": w, "base_generation": 2, "operations": [{"op": "update", "node_id": node, "keyframes": [{"time": 0, "location": [0, 1, 0]}, {"time": 2, "location": [12, 1, 0]}]}]}),
+    );
+    let mut h = open(d.path());
+    h.state_mut().stage = Stage::World;
+    wait_world(&mut h);
+    let look = |h: &mut Ui, x: f32, time: f32| {
+        let s = h.state_mut();
+        s.view.camera = kai_render::Camera { target: glam::Vec3::new(x, 1.0, 0.0), distance: 12.0, ..Default::default() };
+        s.studio.time = time;
+        s.studio.pick = Pick::Sky;
+        settle(h);
+        let c = h.state().view.rect.center();
+        h.hover_at(c);
+        h.drag_at(c);
+        h.run_steps(1);
+        h.drop_at(c);
+        settle(h);
+        matches!(&h.state().studio.pick, Pick::Node(n) if *n == node.as_str().unwrap())
+    };
+    assert!(look(&mut h, 0.0, 0.0), "止まっている所で選べる");
+    assert!(look(&mut h, 12.0, 2.0), "動いた先で選べる");
+    assert!(!look(&mut h, 0.0, 2.0), "もう居ない所では選べない");
+}
+
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_ui_keeps_a_move_made_in_the_middle_of_a_motion() {
+    use crate::world::Stage;
+    let d = tempfile::tempdir().unwrap();
+    let kai = Kai::new(d.path().into(), "mcp");
+    let store = kai.create_project("画面").unwrap();
+    let call = |name: &str, v: serde_json::Value| kai_core::tools::call(&kai, name, v).unwrap().value;
+    let a = call(
+        "mesh_create_primitive",
+        serde_json::json!({"project": "画面", "name": "箱", "primitive": {"shape": "box", "size": [2, 2, 2]}}),
+    );
+    let w = call("world_create", serde_json::json!({"project": "画面", "name": "w"}))["world_id"].as_str().unwrap().to_string();
+    let node = call("world_edit", serde_json::json!({"project": "画面", "world_id": w, "base_generation": 1, "operations": [{"op": "place", "asset_id": a["asset_id"]}]}))["ids"][0].clone();
+    call(
+        "world_edit",
+        serde_json::json!({"project": "画面", "world_id": w, "base_generation": 2, "operations": [{"op": "update", "node_id": node, "keyframes": [{"time": 0, "location": [0, 1, 0]}, {"time": 4, "location": [12, 1, 0]}]}]}),
+    );
+    let at = |t: f32| {
+        let s = kai.world(&store, &w).unwrap().1;
+        kai_core::service::world_matrix(&s.nodes, node.as_str().unwrap(), Some(t)).w_axis.truncate()
+    };
+    let mut h = open(d.path());
+    h.state_mut().stage = Stage::World;
+    wait_world(&mut h);
+    h.state_mut().view.camera = kai_render::Camera { target: glam::Vec3::new(6.0, 1.0, 0.0), distance: 12.0, ..Default::default() };
+    h.state_mut().studio.time = 2.0;
+    settle(&mut h);
+    click(&mut h, "移動");
+    let c = h.state().view.rect.center();
+    let camera = h.state().view.camera;
+    drag(&mut h, c, vec2(120.0, 0.0));
+    wait_world(&mut h);
+    let moved = at(2.0);
+    assert_eq!(h.state().view.camera, camera, "物を動かしている間、視点は回らない");
+    let way = (moved - glam::Vec3::new(6.0, 1.0, 0.0)).normalize_or_zero();
+    assert!(way.dot(camera.right()) > 0.99, "引いた向き (画面の右) へ動く: {moved}");
+    assert!((moved - glam::Vec3::new(6.0, 1.0, 0.0)).length() > 0.5, "離すと元の位置に戻りました: {moved}");
+    assert_eq!((at(0.0), at(4.0)), (glam::Vec3::new(0.0, 1.0, 0.0), glam::Vec3::new(12.0, 1.0, 0.0)), "ほかの時刻の姿勢は変わらない");
+    // 右の数値欄は、いま見えている姿勢を出し、同じ時刻に書く
+    type_value(&mut h, 0, "9");
+    wait_world(&mut h);
+    let typed = at(2.0);
+    assert!((typed.x - 9.0).abs() < 1e-3 && (typed.z - moved.z).abs() < 1e-3, "{typed} {moved}");
+    assert_eq!(kai.world(&store, &w).unwrap().1.nodes[0].keyframes.len(), 3);
+}

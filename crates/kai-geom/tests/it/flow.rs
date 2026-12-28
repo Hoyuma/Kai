@@ -4,7 +4,14 @@ use kai_geom::*;
 fn part(name: &str, p: Primitive, at: [f32; 3], turn: [f32; 3]) -> Part {
     let mut t = Transform { translation: at, ..Default::default() };
     t.set_euler_deg(turn);
-    Part { name: name.into(), parent: None, object: None, mesh: p.build().unwrap().transformed(t.matrix()), material: Material::default() }
+    Part {
+        name: name.into(),
+        parent: None,
+        object: None,
+        mesh: p.build().unwrap().transformed(t.matrix()),
+        material: Material::default(),
+        textures: Default::default(),
+    }
 }
 fn cube(name: &str, size: [f32; 3], at: [f32; 3]) -> Part {
     part(name, Primitive::Box { size }, at, [0.0; 3])

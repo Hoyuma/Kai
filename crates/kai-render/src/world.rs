@@ -1,0 +1,1412 @@
+//! 世界を描くパス (ADR 0013)。形状は造形の描画と同じものを使う。
+
+use crate::{DEPTH, Renderer, Stats, Uv, Vertex, texture};
+use bytemuck::{Pod, Zeroable};
+use glam::{Mat3, Mat4, Vec3, Vec4};
+use kai_core::geom::texture::{Texture, Wrap, srgb_decode, srgb_encode};
+use kai_core::geom::{AlphaMode, Bounds, Image, Material};
+use kai_core::world::{Atmosphere, Batch, Frame, LightKind, Quality, View};
+use std::collections::HashMap;
+use std::sync::Arc;
+use wgpu::util::DeviceExt;
+
+const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+const LINEAR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+const CASCADES: usize = 4;
+const SAMPLES: u32 = 4;
+/// 背景として GPU に置く全周画像の幅の上限
+const BACKGROUND: usize = 4096;
+const WHITE: [u8; 4] = [255; 4];
+const FLAT: [u8; 4] = [128, 128, 255, 255];
+
+pub struct WorldScene<'a> {
+    pub frame: &'a Frame,
+    pub view: View,
+    pub quality: Quality,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct FrameData {
+    view_proj: [[f32; 4]; 4],
+    cascades: [[[f32; 4]; 4]; CASCADES],
+    splits: [[f32; 4]; CASCADES],
+    eye: [f32; 4],
+    right: [f32; 4],
+    up: [f32; 4],
+    forward: [f32; 4],
+    sun_dir: [f32; 4],
+    sun: [f32; 4],
+    sh: [[f32; 4]; 9],
+    haze: [f32; 4],
+    size: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Instance {
+    world: [[f32; 4]; 4],
+    normal: [[f32; 4]; 3],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct MaterialData {
+    base: [f32; 4],
+    emissive: [f32; 4],
+    params: [f32; 4],
+    maps: [f32; 4],
+    sets: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct LightData {
+    place: [f32; 4],
+    color: [f32; 4],
+    dir: [f32; 4],
+}
+
+pub(crate) struct PartTextures {
+    bind: wgpu::BindGroup,
+    maps: [f32; 2],
+    /// [UV1 を使うもの, 画像のあるもの] のビット
+    sets: [u32; 2],
+}
+
+/// 透け方と裏表で分けた、1 組のパイプライン。[ふつう, 鏡像, 両面]
+type Set = [wgpu::RenderPipeline; 3];
+
+struct Sized {
+    size: [u32; 2],
+    hdr: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    tone_bind: wgpu::BindGroup,
+    gbuffer: wgpu::TextureView,
+    gbuffer_depth: wgpu::TextureView,
+    raw: wgpu::TextureView,
+    ao: wgpu::TextureView,
+    ao_bind: wgpu::BindGroup,
+    blur_bind: wgpu::BindGroup,
+    linear: Option<wgpu::Texture>,
+}
+
+struct Air {
+    key: String,
+    env: wgpu::TextureView,
+    background: wgpu::TextureView,
+    steps: usize,
+}
+
+pub(crate) struct World {
+    frame_layout: wgpu::BindGroupLayout,
+    maps_layout: wgpu::BindGroupLayout,
+    light_layout: wgpu::BindGroupLayout,
+    image_layout: wgpu::BindGroupLayout,
+    ao_layout: wgpu::BindGroupLayout,
+    frame: wgpu::Buffer,
+    lights: wgpu::Buffer,
+    ao_params: wgpu::Buffer,
+    cascade_bind: wgpu::BindGroup,
+    none_bind: wgpu::BindGroup,
+    cascade_stride: u32,
+    material_layout: wgpu::BindGroupLayout,
+    materials: (wgpu::Buffer, wgpu::BindGroup, u64),
+    material_stride: u64,
+    instances: (wgpu::Buffer, u64),
+    visible: (wgpu::Buffer, u64),
+    frame_bind: Option<wgpu::BindGroup>,
+    opaque: Set,
+    mask: Set,
+    blend: Set,
+    depth: Set,
+    shadow: Set,
+    shadow_mask: Set,
+    sky: wgpu::RenderPipeline,
+    ao: wgpu::RenderPipeline,
+    blur: wgpu::RenderPipeline,
+    tone: wgpu::RenderPipeline,
+    linear: wgpu::RenderPipeline,
+    shadow_map: (u32, wgpu::TextureView, Vec<wgpu::TextureView>),
+    shadow_sampler: wgpu::Sampler,
+    env_sampler: wgpu::Sampler,
+    clamp: wgpu::Sampler,
+    brdf: wgpu::TextureView,
+    white: wgpu::TextureView,
+    flat: wgpu::TextureView,
+    no_ao: wgpu::TextureView,
+    samplers: HashMap<[Wrap; 2], wgpu::Sampler>,
+    sized: Option<Sized>,
+    air: Option<Air>,
+    /// いま GPU にある配置
+    loaded: u64,
+    /// `loaded` の配置の、世界での [中心 x, y, z, 半径]
+    spheres: Vec<Vec4>,
+    timer: Option<(wgpu::QuerySet, wgpu::Buffer, wgpu::Buffer)>,
+}
+
+/// 1 回の描画命令
+struct Draw {
+    key: usize,
+    /// 0 が元の形、1 が遠くの形
+    level: usize,
+    part: usize,
+    material: u32,
+    pipeline: usize,
+    alpha: AlphaMode,
+    from: u32,
+    to: u32,
+}
+
+fn half(v: f32) -> u16 {
+    // 非負の有限値だけを扱う
+    let v = v.clamp(0.0, 65504.0);
+    if v < 6.103_515_6e-5 {
+        return (v * 16_777_216.0 + 0.5) as u16;
+    }
+    let b = v.to_bits() + 0x1000;
+    ((b >> 13) - (112 << 10)) as u16
+}
+
+fn view(t: &wgpu::Texture) -> wgpu::TextureView {
+    t.create_view(&Default::default())
+}
+
+impl World {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let shader = device.create_shader_module(wgpu::include_wgsl!("world.wgsl"));
+        use wgpu::ShaderStages as St;
+        let both = St::VERTEX_FRAGMENT;
+        let buffer = |binding, ty, dynamic, size: usize| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: both,
+            ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: dynamic, min_binding_size: wgpu::BufferSize::new(size as u64) },
+            count: None,
+        };
+        let uniform = |binding, dynamic, size| buffer(binding, wgpu::BufferBindingType::Uniform, dynamic, size);
+        let storage = |binding, size| wgpu::BindGroupLayoutEntry {
+            visibility: St::VERTEX,
+            ..buffer(binding, wgpu::BufferBindingType::Storage { read_only: true }, false, size)
+        };
+        let image = |binding, sample_type, view_dimension, multisampled| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: St::FRAGMENT,
+            ty: wgpu::BindingType::Texture { sample_type, view_dimension, multisampled },
+            count: None,
+        };
+        let smooth = wgpu::TextureSampleType::Float { filterable: true };
+        let exact = wgpu::TextureSampleType::Float { filterable: false };
+        let d2 = wgpu::TextureViewDimension::D2;
+        let sampler =
+            |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: St::FRAGMENT, ty: wgpu::BindingType::Sampler(ty), count: None };
+        let filtering = wgpu::SamplerBindingType::Filtering;
+        let layout = |entries: &[wgpu::BindGroupLayoutEntry]| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries })
+        };
+
+        let frame_layout = layout(&[uniform(0, false, size_of::<FrameData>()), storage(1, size_of::<Instance>()), storage(2, 4)]);
+        let maps_layout =
+            layout(&(1..=10).map(|i| if i % 2 == 1 { image(i, smooth, d2, false) } else { sampler(i, filtering) }).collect::<Vec<_>>());
+        let light_layout = layout(&[
+            image(0, wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2Array, false),
+            sampler(1, wgpu::SamplerBindingType::Comparison),
+            image(2, smooth, d2, false),
+            image(3, smooth, d2, false),
+            sampler(4, filtering),
+            image(5, smooth, d2, false),
+            sampler(6, filtering),
+            uniform(7, false, size_of::<[LightData; 64]>()),
+            image(8, exact, d2, false),
+        ]);
+        let cascade_layout = layout(&[uniform(0, true, 16)]);
+        let material_layout = layout(&[uniform(0, true, size_of::<MaterialData>())]);
+        let image_layout = layout(&[image(0, exact, d2, true)]);
+        let ao_layout = layout(&[image(0, exact, d2, false), uniform(1, false, 16)]);
+
+        let pl = |groups: &[Option<&wgpu::BindGroupLayout>]| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: groups, immediate_size: 0 })
+        };
+        let main_pl = pl(&[Some(&frame_layout), Some(&maps_layout), Some(&light_layout), Some(&material_layout)]);
+        // 途中の組を省くと、DX12 で隣の組のテクスチャを読んだ。使わない所にも空の組を置く
+        let none_layout = layout(&[]);
+        let none_bind = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &none_layout, entries: &[] });
+        let depth_pl = pl(&[Some(&frame_layout), Some(&maps_layout), Some(&none_layout), Some(&material_layout)]);
+        let shadow_pl = pl(&[Some(&frame_layout), Some(&maps_layout), Some(&cascade_layout), Some(&material_layout)]);
+        let sky_pl = pl(&[Some(&frame_layout), Some(&none_layout), Some(&light_layout)]);
+        let ao_pl = pl(&[Some(&frame_layout), Some(&ao_layout)]);
+        let tone_pl = pl(&[Some(&frame_layout), Some(&image_layout)]);
+
+        let attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+        let uv_attrs = wgpu::vertex_attr_array![2 => Float32x2, 3 => Float32x2];
+        struct Kind<'a> {
+            layout: &'a wgpu::PipelineLayout,
+            vs: &'a str,
+            fs: Option<&'a str>,
+            format: Option<wgpu::TextureFormat>,
+            samples: u32,
+            /// (書く, 比べ方)
+            depth: Option<(bool, wgpu::CompareFunction)>,
+            blend: Option<wgpu::BlendState>,
+            coverage: bool,
+            bias: wgpu::DepthBiasState,
+            mesh: bool,
+        }
+        let row = |stride: usize, attributes| {
+            Some(wgpu::VertexBufferLayout { array_stride: stride as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes })
+        };
+        let mesh_buffers = [row(size_of::<Vertex>(), &attrs), row(size_of::<Uv>(), &uv_attrs)];
+        let make = |k: &Kind, front_face, cull_mode| {
+            let targets = [k.format.map(|format| wgpu::ColorTargetState { format, blend: k.blend, write_mask: wgpu::ColorWrites::ALL })];
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(k.fs.unwrap_or(k.vs)),
+                layout: Some(k.layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(k.vs),
+                    compilation_options: Default::default(),
+                    buffers: if k.mesh { &mesh_buffers } else { &[] },
+                },
+                primitive: wgpu::PrimitiveState { front_face, cull_mode, ..Default::default() },
+                depth_stencil: k.depth.map(|(write, compare)| wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(write),
+                    depth_compare: Some(compare),
+                    stencil: Default::default(),
+                    bias: k.bias,
+                }),
+                multisample: wgpu::MultisampleState { count: k.samples, alpha_to_coverage_enabled: k.coverage, ..Default::default() },
+                fragment: k.fs.map(|f| wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(f),
+                    compilation_options: Default::default(),
+                    targets: if k.format.is_some() { &targets } else { &[] },
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        use wgpu::CompareFunction::{GreaterEqual, LessEqual};
+        use wgpu::FrontFace::{Ccw, Cw};
+        let back = Some(wgpu::Face::Back);
+        let set = |k: Kind| -> Set { [make(&k, Ccw, back), make(&k, Cw, back), make(&k, Ccw, None)] };
+        let main = |blend, write, coverage| Kind {
+            layout: &main_pl,
+            vs: "vs_mesh",
+            fs: Some("fs_mesh"),
+            format: Some(HDR),
+            samples: SAMPLES,
+            depth: Some((write, GreaterEqual)),
+            blend,
+            coverage,
+            bias: Default::default(),
+            mesh: true,
+        };
+        let shadow = |fs| Kind {
+            layout: &shadow_pl,
+            vs: "vs_shadow",
+            fs,
+            format: None,
+            samples: 1,
+            depth: Some((true, LessEqual)),
+            blend: None,
+            coverage: false,
+            bias: wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
+            mesh: true,
+        };
+        let full = |layout, fs, format, samples, depth| {
+            make(
+                &Kind {
+                    layout,
+                    vs: "vs_full",
+                    fs: Some(fs),
+                    format: Some(format),
+                    samples,
+                    depth,
+                    blend: None,
+                    coverage: false,
+                    bias: Default::default(),
+                    mesh: false,
+                },
+                Ccw,
+                None,
+            )
+        };
+
+        let empty = |size: usize, usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: size as u64,
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let align = u64::from(device.limits().min_uniform_buffer_offset_alignment);
+        let cascade_stride = 16u64.next_multiple_of(align);
+        let mut ids = vec![0u8; cascade_stride as usize * CASCADES];
+        for k in 0..CASCADES {
+            ids[k * cascade_stride as usize] = k as u8;
+        }
+        let cascade_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: &ids,
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let cascade_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &cascade_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &cascade_buffer,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(16),
+                }),
+            }],
+        });
+        let material_stride = (size_of::<MaterialData>() as u64).next_multiple_of(align);
+        let one = |px: &[u8], format| {
+            let size = wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 };
+            view(&device.create_texture_with_data(
+                queue,
+                &wgpu::TextureDescriptor {
+                    label: None,
+                    size,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                },
+                Default::default(),
+                px,
+            ))
+        };
+        const LUT: usize = 64;
+        let table: Vec<[u16; 4]> = kai_core::geom::sky::brdf_table(LUT).iter().map(|v| [half(v[0]), half(v[1]), 0, 0]).collect();
+        let brdf = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                label: Some("brdf"),
+                size: wgpu::Extent3d { width: LUT as u32, height: LUT as u32, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: HDR,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            Default::default(),
+            bytemuck::cast_slice(&table),
+        );
+        let linear_sampler = |u| {
+            device.create_sampler(&wgpu::SamplerDescriptor {
+                address_mode_u: u,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                ..Default::default()
+            })
+        };
+        let timer = device.features().contains(wgpu::Features::TIMESTAMP_QUERY).then(|| {
+            (
+                device.create_query_set(&wgpu::QuerySetDescriptor { label: None, ty: wgpu::QueryType::Timestamp, count: 2 }),
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: None,
+                    size: 16,
+                    usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                }),
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: None,
+                    size: 16,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                }),
+            )
+        });
+        let premultiplied = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        let depth_kind = Kind { layout: &depth_pl, fs: Some("fs_depth"), samples: 1, ..main(None, true, false) };
+        Self {
+            opaque: set(main(None, true, false)),
+            mask: set(main(None, true, true)),
+            blend: set(main(premultiplied, false, false)),
+            depth: set(depth_kind),
+            shadow: set(shadow(None)),
+            shadow_mask: set(shadow(Some("fs_shadow_mask"))),
+            sky: full(&sky_pl, "fs_sky", HDR, SAMPLES, Some((false, GreaterEqual))),
+            ao: full(&ao_pl, "fs_ao", HDR, 1, None),
+            blur: full(&ao_pl, "fs_ao_blur", HDR, 1, None),
+            tone: full(&tone_pl, "fs_tone", OUT, 1, None),
+            linear: full(&tone_pl, "fs_linear", LINEAR, 1, None),
+            frame: empty(size_of::<FrameData>(), wgpu::BufferUsages::UNIFORM),
+            lights: empty(size_of::<[LightData; 64]>(), wgpu::BufferUsages::UNIFORM),
+            ao_params: empty(16, wgpu::BufferUsages::UNIFORM),
+            cascade_bind,
+            none_bind,
+            cascade_stride: cascade_stride as u32,
+            materials: material_buffer(device, &material_layout, material_stride, 64),
+            material_layout,
+            material_stride,
+            instances: (empty(64 * size_of::<Instance>(), wgpu::BufferUsages::STORAGE), 64),
+            visible: (empty(64 * 4, wgpu::BufferUsages::STORAGE), 64),
+            frame_bind: None,
+            shadow_map: shadow_map(device, 64),
+            shadow_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                compare: Some(LessEqual),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            }),
+            env_sampler: linear_sampler(wgpu::AddressMode::Repeat),
+            clamp: linear_sampler(wgpu::AddressMode::ClampToEdge),
+            brdf: view(&brdf),
+            white: one(&WHITE, wgpu::TextureFormat::Rgba8Unorm),
+            flat: one(&FLAT, wgpu::TextureFormat::Rgba8Unorm),
+            no_ao: one(bytemuck::cast_slice(&[half(1.0); 4]), HDR),
+            samplers: HashMap::new(),
+            sized: None,
+            air: None,
+            loaded: 0,
+            spheres: vec![],
+            timer,
+            frame_layout,
+            maps_layout,
+            light_layout,
+            image_layout,
+            ao_layout,
+        }
+    }
+
+    fn resize(&mut self, device: &wgpu::Device, size: [u32; 2]) {
+        if self.sized.as_ref().is_some_and(|s| s.size == size) {
+            return;
+        }
+        let attach = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        let read = attach | wgpu::TextureUsages::TEXTURE_BINDING;
+        let small = size.map(|v| v.div_ceil(2));
+        let hdr = view(&texture(device, size, HDR, SAMPLES, read, &[]));
+        let [gbuffer, raw, ao] = [0; 3].map(|_| view(&texture(device, small, HDR, 1, read, &[])));
+        let from = |v: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &self.ao_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(v) },
+                    wgpu::BindGroupEntry { binding: 1, resource: self.ao_params.as_entire_binding() },
+                ],
+            })
+        };
+        self.sized = Some(Sized {
+            size,
+            tone_bind: device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &self.image_layout,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&hdr) }],
+            }),
+            hdr,
+            depth: view(&texture(device, size, DEPTH, SAMPLES, attach, &[])),
+            gbuffer_depth: view(&texture(device, small, DEPTH, 1, attach, &[])),
+            ao_bind: from(&gbuffer),
+            blur_bind: from(&raw),
+            gbuffer,
+            raw,
+            ao,
+            linear: None,
+        });
+    }
+
+    fn set_air(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, a: &Atmosphere) {
+        if self.air.as_ref().is_some_and(|x| x.key == a.key) {
+            return;
+        }
+        let upload = |levels: &[&kai_core::geom::sky::EnvMap]| {
+            let t = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("env"),
+                size: wgpu::Extent3d { width: levels[0].width as u32, height: levels[0].height as u32, depth_or_array_layers: 1 },
+                mip_level_count: levels.len() as u32,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: HDR,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            for (k, l) in levels.iter().enumerate() {
+                let px: Vec<[u16; 4]> = l.data.iter().map(|c| [half(c[0]), half(c[1]), half(c[2]), half(1.0)]).collect();
+                write_level(queue, &t, k as u32, [l.width as u32, l.height as u32], 8, bytemuck::cast_slice(&px));
+            }
+            view(&t)
+        };
+        // 段の大きさが半分ずつになっている所までを使う
+        let first = a.lighting.specular[0].width;
+        let levels: Vec<_> = a.lighting.specular.iter().enumerate().take_while(|(k, l)| l.width == first >> k).map(|(_, l)| l).collect();
+        self.air = Some(Air {
+            key: a.key.clone(),
+            env: upload(&levels),
+            background: upload(&[&a.background.fit(BACKGROUND)]),
+            steps: levels.len(),
+        });
+    }
+
+    fn sampler(&mut self, device: &wgpu::Device, wrap: [Wrap; 2]) -> wgpu::Sampler {
+        self.samplers
+            .entry(wrap)
+            .or_insert_with(|| {
+                let mode = |w| match w {
+                    Wrap::Repeat => wgpu::AddressMode::Repeat,
+                    Wrap::Clamp => wgpu::AddressMode::ClampToEdge,
+                    Wrap::Mirror => wgpu::AddressMode::MirrorRepeat,
+                };
+                device.create_sampler(&wgpu::SamplerDescriptor {
+                    address_mode_u: mode(wrap[0]),
+                    address_mode_v: mode(wrap[1]),
+                    mag_filter: wgpu::FilterMode::Linear,
+                    min_filter: wgpu::FilterMode::Linear,
+                    mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                    anisotropy_clamp: 8,
+                    ..Default::default()
+                })
+            })
+            .clone()
+    }
+}
+
+/// 画面での半径がこの画素数より小さい物は、遠くの形で描く
+const FAR_PIXELS: f32 = 55.0;
+
+/// 元の形と、あれば遠くの形。
+fn levels(b: &Batch) -> impl Iterator<Item = (&String, &Arc<kai_core::geom::Model>)> {
+    std::iter::once((&b.key, &b.model)).chain(b.far.as_ref().map(|(k, m)| (k, m)))
+}
+fn level_key(b: &Batch, level: usize) -> &String {
+    match &b.far {
+        Some((k, _)) if level == 1 => k,
+        _ => &b.key,
+    }
+}
+
+fn material_buffer(d: &wgpu::Device, layout: &wgpu::BindGroupLayout, stride: u64, n: u64) -> (wgpu::Buffer, wgpu::BindGroup, u64) {
+    let b = d.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("materials"),
+        size: stride * n,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let bind = d.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: &b,
+                offset: 0,
+                size: wgpu::BufferSize::new(size_of::<MaterialData>() as u64),
+            }),
+        }],
+    });
+    (b, bind, n)
+}
+
+fn shadow_map(d: &wgpu::Device, side: u32) -> (u32, wgpu::TextureView, Vec<wgpu::TextureView>) {
+    let t = d.create_texture(&wgpu::TextureDescriptor {
+        label: Some("cascades"),
+        size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: CASCADES as u32 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: DEPTH,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let layer = |k| {
+        t.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2),
+            base_array_layer: k,
+            array_layer_count: Some(1),
+            ..Default::default()
+        })
+    };
+    (side, view(&t), (0..CASCADES as u32).map(layer).collect())
+}
+
+fn write_level(q: &wgpu::Queue, t: &wgpu::Texture, level: u32, size: [u32; 2], texel: u32, data: &[u8]) {
+    q.write_texture(
+        wgpu::TexelCopyTextureInfo { texture: t, mip_level: level, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        data,
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size[0] * texel), rows_per_image: None },
+        wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+    );
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Use {
+    /// sRGB の色。`true` なら切り抜きの面積を保つ
+    Color(bool),
+    Data,
+    Normal,
+}
+
+/// 縮小した画像の列。色は線形に直してから平均する。
+fn mip_chain(img: &Image, how: Use) -> Vec<(u32, u32, Vec<u8>)> {
+    let decode: Vec<f32> = (0..256).map(|i| srgb_decode(i as f32 / 255.0)).collect();
+    // 線形 → sRGB の表。4096 段あれば 8 ビットに直しても誤差は 1 段まで
+    let encode: Vec<u8> = (0..4097).map(|i| (srgb_encode(i as f32 / 4096.0) * 255.0 + 0.5) as u8).collect();
+    let mut out = vec![(img.width, img.height, img.rgba.clone())];
+    let coverage =
+        |px: &[u8], k: f32| px.as_chunks::<4>().0.iter().filter(|p| f32::from(p[3]) * k >= 127.5).count() as f32 / (px.len() / 4) as f32;
+    let want = coverage(&img.rgba, 1.0);
+    loop {
+        let (w, h, src) = out.last().expect("one");
+        let (w, h) = (*w, *h);
+        if w == 1 && h == 1 {
+            break;
+        }
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let mut dst = Vec::with_capacity((nw * nh * 4) as usize);
+        for y in 0..nh {
+            for x in 0..nw {
+                let at = |dx: u32, dy: u32| (((y * 2 + dy).min(h - 1) * w + (x * 2 + dx).min(w - 1)) * 4) as usize;
+                let px = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)];
+                match how {
+                    Use::Color(_) => {
+                        for c in 0..3 {
+                            let v = px.iter().map(|p| decode[src[p + c] as usize]).sum::<f32>() * 0.25;
+                            dst.push(encode[(v * 4096.0 + 0.5) as usize]);
+                        }
+                        dst.push((px.iter().map(|p| u32::from(src[p + 3])).sum::<u32>().div_ceil(4)) as u8);
+                    }
+                    Use::Data => (0..4).for_each(|c| dst.push(((px.iter().map(|p| u32::from(src[p + c])).sum::<u32>() + 2) / 4) as u8)),
+                    Use::Normal => {
+                        let n: Vec3 = px.iter().map(|p| Vec3::from_array([0, 1, 2].map(|c| f32::from(src[p + c]) / 127.5 - 1.0))).sum();
+                        let n = n.normalize_or(Vec3::Z);
+                        dst.extend(n.to_array().map(|v| ((v * 0.5 + 0.5) * 255.0 + 0.5) as u8));
+                        dst.push(255);
+                    }
+                }
+            }
+        }
+        if how == Use::Color(true) && nw * nh > 16 {
+            // 縮めるほど細い葉が消えるので、残る面積が元と同じになるよう透け方を直す
+            let (mut lo, mut hi) = (0.25f32, 8.0f32);
+            for _ in 0..12 {
+                let k = (lo + hi) * 0.5;
+                if coverage(&dst, k) < want { lo = k } else { hi = k }
+            }
+            dst.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = (f32::from(p[3]) * hi).ceil().min(255.0) as u8);
+        }
+        out.push((nw, nh, dst));
+    }
+    out
+}
+
+fn material_data(m: &Material, t: Option<&PartTextures>) -> MaterialData {
+    let alpha = match m.alpha_mode {
+        AlphaMode::Opaque => 0.0,
+        AlphaMode::Mask => 1.0,
+        AlphaMode::Blend => 2.0,
+    };
+    let (maps, sets) = t.map_or(([1.0, 1.0], [0, 0]), |t| (t.maps, t.sets));
+    MaterialData {
+        base: m.base_color,
+        emissive: [m.emissive[0], m.emissive[1], m.emissive[2], alpha],
+        params: [m.metallic, m.roughness, m.clearcoat, m.clearcoat_roughness],
+        maps: [maps[0], maps[1], 0.0, 0.0],
+        sets: [sets[0], sets[1], 0, 0],
+    }
+}
+
+/// 影を落とす範囲 1 段分。
+struct Cascade {
+    matrix: Mat4,
+    start: f32,
+    center: Vec3,
+    axes: [Vec3; 3],
+    radius: f32,
+    texel: f32,
+    end: f32,
+}
+
+impl Cascade {
+    fn sees(&self, s: Vec4) -> bool {
+        let d = s.truncate() - self.center;
+        // 影の地図で 1 画素に満たない物は飛ばす
+        s.w > self.texel * 0.5
+            && d.dot(self.axes[0]).abs() < self.radius + s.w
+            && d.dot(self.axes[1]).abs() < self.radius + s.w
+            && d.dot(self.axes[2]) > -(self.radius * 2.0 + s.w)
+    }
+}
+
+/// 視野を距離で分け、それぞれを包む球に光の箱を合わせる。球なので、向きを変えても大きさが変わらない。
+fn cascades(eye: Vec3, forward: Vec3, tan: [f32; 2], far: f32, sun: Vec3, side: u32) -> [Cascade; CASCADES] {
+    let x = Vec3::Y.cross(sun).try_normalize().unwrap_or(Vec3::X);
+    let y = sun.cross(x);
+    let spread = tan[0] * tan[0] + tan[1] * tan[1];
+    let cut = |k: usize| {
+        let t = k as f32 / CASCADES as f32;
+        0.97 * 0.5 * (far / 0.5).powf(t) + 0.03 * far * t
+    };
+    std::array::from_fn(|k| {
+        let (a, b) = (if k == 0 { 0.0 } else { cut(k) }, cut(k + 1));
+        // 手前と奥の角の両方に接する球。中心が奥を越えるなら奥の面に置く
+        let mid = ((a + b) * 0.5 * (1.0 + spread)).min(b);
+        let radius = ((b - mid).powi(2) + b * b * spread).sqrt().max(0.5);
+        let texel = radius * 2.0 / side as f32;
+        let c = eye + forward * mid;
+        // 画素の刻みに合わせて動かし、カメラを動かしたときに影の縁が揺れるのを防ぐ
+        let snap = |v: f32| (v / texel).round() * texel;
+        let center = x * snap(c.dot(x)) + y * snap(c.dot(y)) + sun * c.dot(sun);
+        let reach = radius * 2.0;
+        let m = Mat4::from_cols(
+            Vec3::new(x.x / radius, y.x / radius, -sun.x * 0.5 / reach).extend(0.0),
+            Vec3::new(x.y / radius, y.y / radius, -sun.y * 0.5 / reach).extend(0.0),
+            Vec3::new(x.z / radius, y.z / radius, -sun.z * 0.5 / reach).extend(0.0),
+            Vec3::new(-x.dot(center) / radius, -y.dot(center) / radius, 0.5 + sun.dot(center) * 0.5 / reach).extend(1.0),
+        );
+        // 段の境目では、手前の段の終わり 12% にも次の段を混ぜている
+        Cascade { matrix: m, start: a * 0.88, center, axes: [x, y, sun], radius, texel, end: b }
+    })
+}
+
+/// この物の影が、この段の見える範囲に届くことがあるか。
+/// 物の球を光の進む向きへどこまでも伸ばし、視野のどれか 1 面の外から出られないなら、描かなくても絵は変わらない。
+fn can_shade(eye: Vec3, forward: Vec3, planes: &[Vec3; 4], c: &Cascade, s: Vec4) -> bool {
+    let (d, away) = (s.truncate() - eye, -c.axes[2]);
+    let enters = |n: Vec3, from: f32| d.dot(n) - from > -s.w || away.dot(n) > 0.0;
+    planes.iter().all(|n| enters(*n, 0.0)) && enters(forward, c.start) && enters(-forward, -c.end)
+}
+
+/// 視野に入る球か。`planes` は内側を向いた 4 面 (手前と奥は見ない)。
+fn in_view(eye: Vec3, planes: &[Vec3; 4], s: Vec4) -> bool {
+    let d = s.truncate() - eye;
+    planes.iter().all(|n| d.dot(*n) > -s.w)
+}
+
+impl Renderer {
+    /// テクスチャを GPU へ送る。予算を超えるなら、係数だけで描いて理由を返す。
+    fn upload_textures(&mut self, w: &mut World, key: &str, model: &kai_core::geom::Model) -> Result<(), String> {
+        if self.models[key].parts.iter().all(|p| p.textures.is_some()) {
+            return Ok(());
+        }
+        let mut need: HashMap<(*const Image, Use), Arc<Image>> = HashMap::new();
+        let uses = |p: &kai_core::geom::Part| {
+            let mask = p.material.alpha_mode == AlphaMode::Mask;
+            [Use::Color(mask), Use::Data, Use::Normal, Use::Data, Use::Color(false)]
+        };
+        for p in &model.parts {
+            for (t, u) in p.textures.all().into_iter().zip(uses(p)) {
+                if let Some(t) = t {
+                    need.insert((Arc::as_ptr(&t.image), u), t.image.clone());
+                }
+            }
+        }
+        let bytes: u64 = need.values().map(|i| i.rgba.len() as u64 * 4 / 3).sum();
+        let max = self.device.limits().max_texture_dimension_2d;
+        let fits = if need.values().any(|i| i.width > max || i.height > max) {
+            Err("画像が GPU の上限より大きいです".into())
+        } else {
+            self.reserve(bytes)
+        };
+        let failed = fits.err();
+        let views: HashMap<(*const Image, Use), wgpu::TextureView> = if failed.is_some() {
+            HashMap::new()
+        } else {
+            // 縮小は画像ごとに独立なので、並べて作る
+            let list: Vec<_> = need.into_iter().map(|((p, u), i)| (p as usize, u, i)).collect();
+            let chains: Vec<_> = std::thread::scope(|s| {
+                let jobs: Vec<_> = list.iter().map(|(_, u, i)| s.spawn(|| mip_chain(i, *u))).collect();
+                jobs.into_iter().map(|j| j.join().expect("mip")).collect()
+            });
+            list.iter()
+                .zip(chains)
+                .map(|((p, u, i), levels)| {
+                    let t = self.device.create_texture(&wgpu::TextureDescriptor {
+                        label: None,
+                        size: wgpu::Extent3d { width: i.width, height: i.height, depth_or_array_layers: 1 },
+                        mip_level_count: levels.len() as u32,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: if matches!(u, Use::Color(_)) {
+                            wgpu::TextureFormat::Rgba8UnormSrgb
+                        } else {
+                            wgpu::TextureFormat::Rgba8Unorm
+                        },
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                    });
+                    for (k, (w, h, px)) in levels.iter().enumerate() {
+                        write_level(&self.queue, &t, k as u32, [*w, *h], 4, px);
+                    }
+                    ((*p as *const Image, *u), view(&t))
+                })
+                .collect()
+        };
+        let used: Vec<&kai_core::geom::Part> = model.parts.iter().filter(|p| !p.mesh.indices.is_empty()).collect();
+        let mut made = Vec::new();
+        for p in used {
+            let slots = p.textures.all();
+            let find = |i: usize, t: &Option<Texture>| t.as_ref().and_then(|t| views.get(&(Arc::as_ptr(&t.image), uses(p)[i])));
+            let samplers: Vec<wgpu::Sampler> =
+                slots.iter().map(|t| w.sampler(&self.device, t.as_ref().map_or([Wrap::Repeat; 2], |t| t.wrap))).collect();
+            let entries: Vec<_> = slots
+                .iter()
+                .enumerate()
+                .flat_map(|(i, t)| {
+                    let v = find(i, t).unwrap_or(if i == 2 { &w.flat } else { &w.white });
+                    [
+                        wgpu::BindGroupEntry { binding: i as u32 * 2 + 1, resource: wgpu::BindingResource::TextureView(v) },
+                        wgpu::BindGroupEntry { binding: i as u32 * 2 + 2, resource: wgpu::BindingResource::Sampler(&samplers[i]) },
+                    ]
+                })
+                .collect();
+            let bits =
+                |f: &dyn Fn(usize, &Option<Texture>) -> bool| slots.iter().enumerate().fold(0, |b, (i, t)| b | (u32::from(f(i, t)) << i));
+            made.push(PartTextures {
+                bind: self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &w.maps_layout, entries: &entries }),
+                maps: [slots[2].as_ref().map_or(1.0, |t| t.strength), slots[3].as_ref().map_or(1.0, |t| t.strength)],
+                sets: [bits(&|_, t| t.as_ref().is_some_and(|t| t.uv1)), bits(&|i, t| find(i, t).is_some())],
+            });
+        }
+        let g = self.models.get_mut(key).expect("uploaded");
+        if failed.is_none() {
+            g.bytes += bytes;
+        }
+        g.parts.iter_mut().zip(made).for_each(|(p, t)| p.textures = Some(t));
+        match failed {
+            Some(e) => Err(format!("テクスチャなしで描いています: {e}")),
+            None => Ok(()),
+        }
+    }
+
+    /// 世界を描く。`resize` した大きさの画面へ書き、描けなかったものを返す。
+    pub fn render_world(&mut self, scene: &WorldScene) -> Vec<String> {
+        let mut w = self.world.take().unwrap_or_else(|| World::new(&self.device, &self.queue));
+        let r = self.draw_world(&mut w, scene, false);
+        self.world = Some(w);
+        r
+    }
+
+    /// 露出前の線形の値も残す。
+    pub(crate) fn render_world_linear(&mut self, scene: &WorldScene) -> (Vec<String>, wgpu::Texture) {
+        let mut w = self.world.take().unwrap_or_else(|| World::new(&self.device, &self.queue));
+        let r = self.draw_world(&mut w, scene, true);
+        let t = w.sized.as_ref().and_then(|s| s.linear.clone()).expect("drawn");
+        self.world = Some(w);
+        (r, t)
+    }
+
+    fn draw_world(&mut self, w: &mut World, scene: &WorldScene, linear: bool) -> Vec<String> {
+        self.frame += 1;
+        let frame = scene.frame;
+        let mut problems = Vec::new();
+        // 使うものを先に全部「使用中」にして、送っている途中で互いに追い出さないようにする
+        for (k, _) in frame.batches.iter().flat_map(levels) {
+            if let Some(m) = self.models.get_mut(k) {
+                m.used = self.frame;
+            }
+        }
+        let mut ready = vec![false; frame.batches.len()];
+        for (i, b) in frame.batches.iter().enumerate() {
+            ready[i] = true;
+            for (key, model) in levels(b) {
+                match self.upload(key, model) {
+                    Ok(()) => {
+                        self.models.get_mut(key).expect("uploaded").used = self.frame;
+                        if let Err(e) = self.upload_textures(w, key, model) {
+                            problems.push(format!("「{}」: {e}", b.name));
+                        }
+                    }
+                    Err(e) => {
+                        ready[i] = false;
+                        problems.push(format!("「{}」: {e}", b.name));
+                    }
+                }
+            }
+        }
+        let Some(size) = self.targets.as_ref().map(|t| t.size) else { return problems };
+        w.resize(&self.device, size);
+        w.set_air(&self.device, &self.queue, &frame.atmosphere);
+        self.load_instances(w, frame);
+
+        // ---- 視点と影の範囲 ----
+        let v = &scene.view;
+        let aspect = size[0] as f32 / size[1] as f32;
+        let (right, up, forward) = (v.pose.x_axis.truncate(), v.pose.y_axis.truncate(), -v.pose.z_axis.truncate());
+        let eye = v.pose.w_axis.truncate();
+        let ty = (v.yfov * 0.5).tan();
+        let tx = ty * aspect;
+        // 奥行きを反転し、奥の限界を置かない。遠くの山までちらつかない
+        let proj = Mat4::from_cols_array(&[1.0 / tx, 0.0, 0.0, 0.0, 0.0, 1.0 / ty, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, v.near, 0.0]);
+        let view_proj = proj * v.pose.inverse();
+        let sun_dir = Vec3::from(frame.atmosphere.sun.direction).normalize_or(Vec3::Y);
+        let all = w.spheres.iter().fold(None, |a, s| {
+            let (c, r) = (s.truncate(), Vec3::splat(s.w));
+            Some(Bounds::union(a, Bounds { min: (c - r).to_array(), max: (c + r).to_array() }))
+        });
+        let far = all.map_or(10.0, |b| b.corners().iter().map(|c| (*c - eye).dot(forward)).fold(5.0f32, f32::max)).min(6000.0);
+        let side = match scene.quality {
+            Quality::Draft => 1024,
+            Quality::Standard => 2048,
+            Quality::High => 4096,
+        };
+        if w.shadow_map.0 != side {
+            w.shadow_map = shadow_map(&self.device, side);
+        }
+        let casts = cascades(eye, forward, [tx, ty], far, sun_dir, side);
+        let shadows = sun_dir.y > -0.02 && frame.atmosphere.sun.irradiance.iter().any(|v| *v > 1.0e-6);
+
+        // ---- 描くものを選ぶ ----
+        let planes = [forward * tx + right, forward * tx - right, forward * ty + up, forward * ty - up].map(Vec3::normalize);
+        let pixel = 2.0 * ty / size[1] as f32;
+        let mut visible: Vec<u32> = Vec::new();
+        let mut materials: Vec<MaterialData> = Vec::new();
+        let mut main: Vec<Draw> = Vec::new();
+        let mut shadow: [Vec<Draw>; CASCADES] = Default::default();
+        let mut glass: Vec<(f32, Draw)> = Vec::new();
+        self.stats = Stats { geometry_bytes: self.bytes(), instances: frame.instances as u32, ..Default::default() };
+        let mut first = 0u32;
+        for (bi, b) in frame.batches.iter().enumerate() {
+            let range = first..first + b.worlds.len() as u32;
+            first = range.end;
+            if !ready[bi] {
+                continue;
+            }
+            for (level, (key, _)) in levels(b).enumerate() {
+                let simple = b.far.is_some();
+                // 画面での半径が小さい物は、粗い形に替える
+                let coarse = |i: u32| {
+                    let s = w.spheres[i as usize];
+                    let d = (s.truncate() - eye).dot(forward).max(v.near);
+                    s.w < d * pixel * FAR_PIXELS
+                };
+                let g = &self.models[key];
+                let start = materials.len() as u32;
+                let resolved: Vec<&Material> =
+                    g.parts.iter().map(|p| b.materials.iter().find(|m| m.name == p.material.name).unwrap_or(&p.material)).collect();
+                materials.extend(g.parts.iter().zip(&resolved).map(|(p, m)| material_data(m, p.textures.as_ref())));
+                // 鏡像の配置では面の表裏が入れ替わるので、分けて描く
+                for mirrored in [false, true] {
+                    let mine = |i: &u32| (b.worlds[(*i - range.start) as usize].determinant() < 0.0) == mirrored;
+                    let mut push = |list: &mut Vec<Draw>, see: &dyn Fn(u32) -> bool| -> (u32, u32) {
+                        let from = visible.len() as u32;
+                        visible.extend(range.clone().filter(mine).filter(|i| see(*i)));
+                        let to = visible.len() as u32;
+                        if to > from {
+                            for (part, m) in resolved.iter().enumerate() {
+                                if m.alpha_mode == AlphaMode::Blend {
+                                    continue;
+                                }
+                                let pipeline = if m.double_sided { 2 } else { usize::from(mirrored) };
+                                list.push(Draw {
+                                    key: bi,
+                                    level,
+                                    part,
+                                    material: start + part as u32,
+                                    pipeline,
+                                    alpha: m.alpha_mode,
+                                    from,
+                                    to,
+                                });
+                            }
+                        }
+                        (from, to)
+                    };
+                    let seen = |i: u32| {
+                        if simple && coarse(i) != (level == 1) {
+                            return false;
+                        }
+                        let s = w.spheres[i as usize];
+                        let d = (s.truncate() - eye).dot(forward);
+                        // 1 画素の半分に満たない物は飛ばす
+                        in_view(eye, &planes, s) && (d < s.w || s.w > d * pixel * 0.25)
+                    };
+                    let (from, to) = push(&mut main, &seen);
+                    self.stats.visible += to - from;
+                    if shadows {
+                        for (k, c) in casts.iter().enumerate() {
+                            if simple && (k >= 2) != (level == 1) {
+                                continue;
+                            }
+                            push(&mut shadow[k], &|i| {
+                                c.sees(w.spheres[i as usize]) && can_shade(eye, forward, &planes, c, w.spheres[i as usize])
+                            });
+                        }
+                    }
+                    if resolved.iter().any(|m| m.alpha_mode == AlphaMode::Blend) {
+                        // 半透明は 1 つずつ、奥から描く
+                        for i in range.clone().filter(|i| mine(i) && seen(*i)) {
+                            let d = (w.spheres[i as usize].truncate() - eye).length();
+                            let from = visible.len() as u32;
+                            visible.push(i);
+                            glass.extend(resolved.iter().enumerate().filter(|(_, m)| m.alpha_mode == AlphaMode::Blend).map(|(part, m)| {
+                                let pipeline = if m.double_sided { 2 } else { usize::from(mirrored) };
+                                let material = start + part as u32;
+                                (d, Draw { key: bi, level, part, material, pipeline, alpha: m.alpha_mode, from, to: from + 1 })
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+        glass.sort_by(|a, b| b.0.total_cmp(&a.0));
+        self.send_draws(w, &visible, &materials);
+
+        // ---- 値を送る ----
+        let steps = w.air.as_ref().expect("set").steps;
+        let sun = frame.atmosphere.sun.irradiance;
+        let sky_background =
+            Arc::ptr_eq(&frame.atmosphere.background, &frame.atmosphere.light_source) && frame.atmosphere.background.width <= 512;
+        let use_ao = scene.quality != Quality::Draft;
+        let data = FrameData {
+            view_proj: view_proj.to_cols_array_2d(),
+            cascades: std::array::from_fn(|k| casts[k].matrix.to_cols_array_2d()),
+            splits: std::array::from_fn(|k| [casts[k].end, casts[k].texel, 0.0, 0.0]),
+            eye: eye.extend(1.0).to_array(),
+            right: right.extend(tx).to_array(),
+            up: up.extend(ty).to_array(),
+            forward: forward.extend(v.near).to_array(),
+            sun_dir: sun_dir.extend(f32::from(u8::from(sky_background))).to_array(),
+            sun: [sun[0], sun[1], sun[2], 2f32.powf(v.exposure_ev)],
+            sh: frame.atmosphere.lighting.sh.map(|c| [c[0], c[1], c[2], 0.0]),
+            haze: frame
+                .haze
+                .map_or([0.0, 1.0, 0.0, (steps - 1) as f32], |h| [3.912 / (h.visibility_km * 1000.0), h.height_m, 1.0, (steps - 1) as f32]),
+            size: [size[0] as f32, size[1] as f32, f32::from(u8::from(use_ao)), frame.lights.len().min(64) as f32],
+        };
+        self.queue.write_buffer(&w.frame, 0, bytemuck::bytes_of(&data));
+        let mut lights = [LightData::zeroed(); 64];
+        for (o, l) in lights.iter_mut().zip(&frame.lights) {
+            // 全方向へ一様に出したときの放射強度。kW に直す
+            let k = l.power_w / 1000.0 / (4.0 * std::f32::consts::PI);
+            let dir = Vec3::from(l.direction).normalize_or(Vec3::NEG_Y);
+            *o = LightData {
+                place: [l.location[0], l.location[1], l.location[2], 0.0],
+                color: [l.color[0] * k, l.color[1] * k, l.color[2] * k, if l.kind == LightKind::Spot { 1.0 } else { 0.0 }],
+                dir: dir.extend((l.cone_deg.to_radians() * 0.5).cos()).to_array(),
+            };
+        }
+        self.queue.write_buffer(&w.lights, 0, bytemuck::cast_slice(&lights));
+        let slices = if scene.quality == Quality::High { [1.2f32, 4.0, 8.0, 0.0] } else { [1.2, 2.0, 6.0, 0.0] };
+        self.queue.write_buffer(&w.ao_params, 0, bytemuck::cast_slice(&slices));
+
+        if linear && w.sized.as_ref().is_some_and(|s| s.linear.is_none()) {
+            let t = texture(&self.device, size, LINEAR, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, &[]);
+            w.sized.as_mut().expect("sized").linear = Some(t);
+        }
+        let s = w.sized.as_ref().expect("sized");
+        let air = w.air.as_ref().expect("set");
+        let tex = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
+        let smp = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::Sampler(v) };
+        let light_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &w.light_layout,
+            entries: &[
+                tex(0, &w.shadow_map.1),
+                smp(1, &w.shadow_sampler),
+                tex(2, &air.env),
+                tex(3, &air.background),
+                smp(4, &w.env_sampler),
+                tex(5, &w.brdf),
+                smp(6, &w.clamp),
+                wgpu::BindGroupEntry { binding: 7, resource: w.lights.as_entire_binding() },
+                tex(8, if use_ao { &s.ao } else { &w.no_ao }),
+            ],
+        });
+        let frame_bind = w.frame_bind.as_ref().expect("bound");
+
+        // ---- 描く ----
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        let stamp = |begin: bool, end: bool| {
+            w.timer.as_ref().filter(|_| begin || end).map(|t| wgpu::RenderPassTimestampWrites {
+                query_set: &t.0,
+                beginning_of_pass_write_index: begin.then_some(0),
+                end_of_pass_write_index: end.then_some(1),
+            })
+        };
+        let depth_to = |view, clear, store| {
+            Some(wgpu::RenderPassDepthStencilAttachment {
+                view,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(clear), store }),
+                stencil_ops: None,
+            })
+        };
+        fn color_to(view: &wgpu::TextureView) -> Option<wgpu::RenderPassColorAttachment<'_>> {
+            Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+            })
+        }
+        let mut submitted = 0u64;
+        let mut run = |pass: &mut wgpu::RenderPass, list: &mut dyn Iterator<Item = &Draw>, plain: &Set, mask: &Set, blend: &Set| {
+            for d in list {
+                let p = &self.models[level_key(&frame.batches[d.key], d.level)].parts[d.part];
+                let set = match d.alpha {
+                    AlphaMode::Opaque => plain,
+                    AlphaMode::Mask => mask,
+                    AlphaMode::Blend => blend,
+                };
+                pass.set_pipeline(&set[d.pipeline]);
+                pass.set_bind_group(1, &p.textures.as_ref().expect("made").bind, &[]);
+                pass.set_bind_group(3, &w.materials.1, &[(u64::from(d.material) * w.material_stride) as u32]);
+                pass.set_vertex_buffer(0, p.vertices.slice(..));
+                pass.set_vertex_buffer(1, p.uvs.slice(..));
+                pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..p.count, 0, d.from..d.to);
+                submitted += u64::from(p.count / 3) * u64::from(d.to - d.from);
+            }
+        };
+        for (k, list) in shadow.iter().enumerate() {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("cascade"),
+                depth_stencil_attachment: depth_to(&w.shadow_map.2[k], 1.0, wgpu::StoreOp::Store),
+                timestamp_writes: stamp(k == 0, false),
+                ..Default::default()
+            });
+            pass.set_bind_group(0, frame_bind, &[]);
+            pass.set_bind_group(2, &w.cascade_bind, &[k as u32 * w.cascade_stride]);
+            run(&mut pass, &mut list.iter(), &w.shadow, &w.shadow_mask, &w.shadow);
+        }
+        if use_ao {
+            {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("depth"),
+                    color_attachments: &[color_to(&s.gbuffer)],
+                    depth_stencil_attachment: depth_to(&s.gbuffer_depth, 0.0, wgpu::StoreOp::Discard),
+                    ..Default::default()
+                });
+                pass.set_bind_group(0, frame_bind, &[]);
+                pass.set_bind_group(2, &w.none_bind, &[]);
+                run(&mut pass, &mut main.iter(), &w.depth, &w.depth, &w.depth);
+            }
+            for (to, bind, pipeline) in [(&s.raw, &s.ao_bind, &w.ao), (&s.ao, &s.blur_bind, &w.blur)] {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("ao"),
+                    color_attachments: &[color_to(to)],
+                    ..Default::default()
+                });
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, frame_bind, &[]);
+                pass.set_bind_group(1, bind, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("world"),
+                color_attachments: &[color_to(&s.hdr)],
+                depth_stencil_attachment: depth_to(&s.depth, 0.0, wgpu::StoreOp::Discard),
+                ..Default::default()
+            });
+            pass.set_bind_group(0, frame_bind, &[]);
+            pass.set_bind_group(2, &light_bind, &[]);
+            run(&mut pass, &mut main.iter(), &w.opaque, &w.mask, &w.blend);
+            pass.set_pipeline(&w.sky);
+            pass.set_bind_group(1, &w.none_bind, &[]);
+            pass.set_bind_group(2, &light_bind, &[]);
+            pass.draw(0..3, 0..1);
+            run(&mut pass, &mut glass.iter().map(|g| &g.1), &w.opaque, &w.mask, &w.blend);
+        }
+        let out = self.targets.as_ref().expect("sized").resolve.clone();
+        let extra = linear.then(|| view(s.linear.as_ref().expect("made")));
+        let mut finals = vec![(&out, &w.tone)];
+        finals.extend(extra.as_ref().map(|v| (v, &w.linear)));
+        for (i, (to, pipeline)) in finals.iter().enumerate() {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("tone"),
+                color_attachments: &[color_to(to)],
+                timestamp_writes: stamp(false, i == 0),
+                ..Default::default()
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, frame_bind, &[]);
+            pass.set_bind_group(1, &s.tone_bind, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        if let Some((q, resolve, read)) = &w.timer {
+            enc.resolve_query_set(q, 0..2, resolve, 0);
+            enc.copy_buffer_to_buffer(resolve, 0, read, 0, 16);
+        }
+        self.queue.submit([enc.finish()]);
+        let drawn = main.iter().chain(glass.iter().map(|g| &g.1));
+        self.stats.triangles = drawn
+            .clone()
+            .map(|d| u64::from(self.models[level_key(&frame.batches[d.key], d.level)].parts[d.part].count / 3) * u64::from(d.to - d.from))
+            .sum();
+        self.stats.draws =
+            drawn.count() as u32 + shadow.iter().map(|s| s.len() as u32).sum::<u32>() + if use_ao { main.len() as u32 } else { 0 };
+        self.stats.submitted = submitted;
+        problems
+    }
+
+    /// 配置の行列を送る。同じ配置なら送り直さない。
+    fn load_instances(&mut self, w: &mut World, frame: &Frame) {
+        if w.loaded == frame.id && w.frame_bind.is_some() {
+            return;
+        }
+        let mut data = Vec::with_capacity(frame.instances);
+        w.spheres.clear();
+        for b in &frame.batches {
+            let base = self.models.get(&b.key).and_then(|m| m.bounds);
+            for m in &b.worlds {
+                let n = Mat3::from_mat4(*m).inverse().transpose();
+                data.push(Instance {
+                    world: m.to_cols_array_2d(),
+                    normal: [n.x_axis, n.y_axis, n.z_axis].map(|v| v.extend(0.0).to_array()),
+                });
+                let scale = m.x_axis.length().max(m.y_axis.length()).max(m.z_axis.length());
+                w.spheres.push(base.map_or(Vec4::ZERO, |b| m.transform_point3(b.center()).extend(b.radius() * scale)));
+            }
+        }
+        if data.is_empty() {
+            data.push(Instance::zeroed());
+        }
+        if data.len() as u64 > w.instances.1 {
+            let n = (data.len() as u64).next_power_of_two();
+            w.instances = (self.storage(n * size_of::<Instance>() as u64), n);
+            w.frame_bind = None;
+        }
+        self.queue.write_buffer(&w.instances.0, 0, bytemuck::cast_slice(&data));
+        // 載らなかったモデルがあれば外形が分からないので、次の描画で作り直す
+        w.loaded = if frame.batches.iter().all(|b| self.models.contains_key(&b.key)) { frame.id } else { 0 };
+    }
+
+    fn storage(&self, size: u64) -> wgpu::Buffer {
+        self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn send_draws(&mut self, w: &mut World, visible: &[u32], materials: &[MaterialData]) {
+        if visible.len() as u64 > w.visible.1 {
+            let n = (visible.len() as u64).next_power_of_two();
+            w.visible = (self.storage(n * 4), n);
+            w.frame_bind = None;
+        }
+        if !visible.is_empty() {
+            self.queue.write_buffer(&w.visible.0, 0, bytemuck::cast_slice(visible));
+        }
+        if materials.len() as u64 > w.materials.2 {
+            w.materials =
+                material_buffer(&self.device, &w.material_layout, w.material_stride, (materials.len() as u64).next_power_of_two());
+        }
+        if !materials.is_empty() {
+            let mut raw = vec![0u8; materials.len() * w.material_stride as usize];
+            for (m, o) in materials.iter().zip(raw.chunks_mut(w.material_stride as usize)) {
+                o[..size_of::<MaterialData>()].copy_from_slice(bytemuck::bytes_of(m));
+            }
+            self.queue.write_buffer(&w.materials.0, 0, &raw);
+        }
+        if w.frame_bind.is_none() {
+            w.frame_bind = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &w.frame_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: w.frame.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: w.instances.0.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: w.visible.0.as_entire_binding() },
+                ],
+            }));
+        }
+    }
+
+    /// 直前の世界の描画に GPU が使った時間 (ms)。測れない装置では None。
+    pub(crate) fn world_gpu_ms(&self) -> Option<f64> {
+        let (_, _, read) = self.world.as_ref()?.timer.as_ref()?;
+        read.map_async(wgpu::MapMode::Read, .., |_| {});
+        self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(20)) }).ok()?;
+        let t: [u64; 2] = {
+            let data = read.get_mapped_range(..).ok()?;
+            bytemuck::pod_read_unaligned(&data[..16])
+        };
+        read.unmap();
+        Some(t[1].saturating_sub(t[0]) as f64 * f64::from(self.queue.get_timestamp_period()) / 1.0e6)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn half_floats_match_known_values() {
+        for (v, want) in [
+            (0.0, 0x0000),
+            (1.0, 0x3c00),
+            (0.5, 0x3800),
+            (2.0, 0x4000),
+            (65504.0, 0x7bff),
+            (1.0e9, 0x7bff),
+            (6.103_515_6e-5, 0x0400),
+            (5.960_464_5e-8, 0x0001),
+        ] {
+            assert_eq!(half(v), want, "{v}");
+        }
+    }
+
+    #[test]
+    fn mips_average_light_not_encoded_values_and_keep_leaf_area() {
+        let img = Image::new(2, 1, vec![255, 255, 255, 255, 0, 0, 0, 255]);
+        let (_, _, px) = mip_chain(&img, Use::Color(false)).pop().unwrap();
+        assert!((187..=189).contains(&px[0]), "白と黒の平均は、光の量で半分 (sRGB で 188): {}", px[0]);
+        // 4 画素に 1 つだけの葉
+        let img = Image::new(64, 64, (0..64 * 64).flat_map(|i| [9, 9, 9, if i % 4 == 0 && (i / 64) % 2 == 0 { 255 } else { 0 }]).collect());
+        let area = |px: &[u8]| px.chunks(4).filter(|p| p[3] >= 128).count() as f32 / (px.len() / 4) as f32;
+        let small = &mip_chain(&img, Use::Color(true))[2].2;
+        assert!(area(small) >= area(&img.rgba), "{}", area(small));
+    }
+
+    #[test]
+    fn only_objects_whose_shadow_cannot_be_seen_are_skipped() {
+        let (eye, forward) = (Vec3::new(0.0, 2.0, 0.0), Vec3::NEG_Z);
+        let tan = [0.8, 0.45];
+        let planes = [forward * tan[0] + Vec3::X, forward * tan[0] - Vec3::X, forward * tan[1] + Vec3::Y, forward * tan[1] - Vec3::Y]
+            .map(Vec3::normalize);
+        let sun = Vec3::new(0.6, 0.35, 0.2).normalize();
+        let casts = cascades(eye, forward, tan, 500.0, sun, 2048);
+        let mut rng = kai_core::geom::noise::Rng::new(5);
+        let (mut kept, mut skipped) = (0, 0);
+        for _ in 0..4000 {
+            let s = Vec4::new(rng.range(-400.0, 400.0), rng.range(-5.0, 40.0), rng.range(-500.0, 200.0), 3.0);
+            for c in &casts {
+                if can_shade(eye, forward, &planes, c, s) {
+                    kept += 1;
+                    continue;
+                }
+                skipped += 1;
+                // 影の筋の上に、この段で見える点が 1 つも無い
+                for k in 0..600 {
+                    let p = s.truncate() - sun * k as f32 - eye;
+                    let seen = planes.iter().all(|n| p.dot(*n) > 0.0) && (c.start..c.end).contains(&p.dot(forward));
+                    assert!(!seen, "{s} {k}");
+                }
+            }
+        }
+        assert!(kept > 1000 && skipped > 4000, "{kept} {skipped}");
+    }
+
+    #[test]
+    fn cascades_cover_the_view_they_are_responsible_for() {
+        let (eye, forward) = (Vec3::new(3.0, 2.0, 5.0), Vec3::new(0.3, -0.1, -0.9).normalize());
+        let right = forward.cross(Vec3::Y).normalize();
+        let up = right.cross(forward);
+        let c = cascades(eye, forward, [0.9, 0.5], 800.0, Vec3::new(0.4, 0.5, 0.3).normalize(), 2048);
+        let mut start = 0.0;
+        for k in &c {
+            for d in [start, (start + k.end) * 0.5, k.end] {
+                for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (0.0, 0.0)] {
+                    let p = eye + (forward + right * x * 0.9 + up * y * 0.5) * d;
+                    let q = k.matrix.project_point3(p);
+                    assert!(q.x.abs() <= 1.01 && q.y.abs() <= 1.01 && (0.0..=1.0).contains(&q.z), "{d} {q}");
+                }
+            }
+            start = k.end;
+        }
+        assert!((c[3].end - 800.0).abs() < 1.0);
+    }
+}

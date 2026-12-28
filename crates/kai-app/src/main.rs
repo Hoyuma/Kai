@@ -8,6 +8,7 @@ mod phone;
 mod ui_test;
 mod viewport;
 mod watch;
+mod world;
 
 use eframe::egui;
 use kai_core::service::default_workspace;
@@ -26,7 +27,8 @@ fn main() -> eframe::Result {
     }
     let workspace = std::path::absolute(&workspace).unwrap_or(workspace);
     let renderer: Arc<dyn PreviewRenderer> = Arc::new(kai_render::Headless::default());
-    let kai = kai_net::attach(Kai::new(workspace, "ui").with_renderer(renderer).with_flow(Arc::new(kai_flow::GpuFlow)));
+    let kai =
+        kai_net::attach(Kai::new(workspace, "ui").with_renderer(renderer).with_flow(Arc::new(kai_flow::GpuFlow(kai_render::shared_gpu))));
 
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

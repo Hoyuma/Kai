@@ -29,3 +29,4 @@ pub fn bench() -> Bench {
     let store = kai.create_project("試作").unwrap();
     Bench { dir, kai, store }
 }
+mod world;

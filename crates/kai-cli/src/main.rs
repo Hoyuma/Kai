@@ -20,6 +20,8 @@ const HELP: &str = "界 - kai - コマンドライン
   mcp-config claude|codex      接続設定を表示する。ファイルは書き換えない
   doctor                       GPU・Blender・保存先を確認する
   bench                        界のレンダラーの速さを、この PC で測る
+  bench-world <プロジェクト> <世界の ID>
+                               保存してある世界を描く速さを測る
   tools [--markdown]           ツールの一覧
   call <ツール> '<JSON>'       MCP と同じツールを 1 回呼ぶ (JSON の代わりに @ファイル も可)
   import <プロジェクト> <ファイル> [名前]
@@ -40,7 +42,11 @@ fn main() {
     let workspace = std::path::absolute(&workspace).unwrap_or(workspace);
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let kai = |origin| {
-        kai_net::attach(Kai::new(workspace.clone(), origin).with_renderer(Arc::new(Headless::default())).with_flow(Arc::new(GpuFlow)))
+        kai_net::attach(
+            Kai::new(workspace.clone(), origin)
+                .with_renderer(Arc::new(Headless::default()))
+                .with_flow(Arc::new(GpuFlow(kai_render::shared_gpu))),
+        )
     };
     let out = match a.as_slice() {
         ["mcp"] => {
@@ -50,6 +56,7 @@ fn main() {
         ["mcp-config", client] => setup::config(client, &workspace),
         ["doctor"] => setup::doctor(&kai("cli")),
         ["bench"] => setup::bench(),
+        ["bench-world", project, world] => setup::bench_world(&kai("cli"), project, world),
         ["tools"] => Ok(tools::all().iter().map(|t| format!("{:24} {}", t.name, t.description)).collect::<Vec<_>>().join("\n")),
         ["tools", "--markdown"] => Ok(tools::markdown()),
         ["call", name] => call(&kai("cli"), name, "{}"),
