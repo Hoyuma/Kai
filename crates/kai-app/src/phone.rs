@@ -167,7 +167,7 @@ impl App {
         let mut open = true;
         egui::Window::new("スマホ").open(&mut open).collapsible(false).resizable(false).default_width(460.0).show(ctx, |ui| {
             ui.set_width(460.0);
-            egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 140.0).max(320.0)).show(ui, |ui| self.phone_ui(ui));
+            egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 140.0).max(120.0)).show(ui, |ui| self.phone_ui(ui));
         });
         self.phone.show = open;
     }

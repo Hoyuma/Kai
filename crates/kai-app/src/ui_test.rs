@@ -426,6 +426,58 @@ fn e2e_ui_decides_the_final_and_sends_it_only_when_asked() {
     assert_eq!(store.last_final(&asset.id).unwrap().unwrap().revision_id, None);
 }
 
+/// 欄が増えても、画面が小さくても、ホイールで送れば一番下のボタンまで届いて押せる。
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_ui_phone_window_scrolls_to_its_last_button_on_a_small_screen() {
+    let d = tempfile::tempdir().unwrap();
+    Kai::new(d.path().into(), "cli").create_project("画面").unwrap();
+    let link = std::sync::Arc::new(Canned::default());
+    *link.shelf.lock().unwrap() = (0..20)
+        .map(|i| {
+            serde_json::json!({"id": format!("shf_{i:032}"), "item": "", "size": 1, "created": 1_798_400_000_000u64, "group": "",
+                "about": {"project": "画面", "model": format!("モデル {i}"), "number": 1}})
+        })
+        .collect();
+    let kai = Kai::new(d.path().into(), "ui").with_link(link.clone());
+    kai.relay_setup("https://kai-review.example.workers.dev").unwrap();
+    let mut h = open_with(kai, d.path());
+    let small = vec2(900.0, 480.0);
+    h.set_size(small);
+    settle(&mut h);
+    click(&mut h, "スマホ");
+    click(&mut h, "一覧を読み直す");
+    let last = |h: &Ui, label: &str| h.get_all_by_role_and_label(Role::Button, label).last().unwrap().rect();
+    assert!(last(&h, "この PC の設定を消す").top() > small.y, "送る前は、画面の外にある");
+
+    // 窓の中にポインターを置いて、下まで送る
+    let inside = last(&h, "一覧を読み直す").center();
+    h.hover_at(inside);
+    for _ in 0..30 {
+        h.event(eframe::egui::Event::MouseWheel {
+            unit: eframe::egui::MouseWheelUnit::Line,
+            source: eframe::egui::MouseWheelSource::Wheel,
+            delta: vec2(0.0, -10.0),
+            phase: eframe::egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        });
+        h.run_steps(2);
+    }
+    settle(&mut h);
+    // 決まった場所をマウスで押す。見えていなければ、ここで届かない
+    for label in ["この PC の設定を消す", "本当にこの PC の設定を消す"] {
+        let r = last(&h, label);
+        assert!(r.top() > 0.0 && r.bottom() < small.y, "{label}: {r:?}");
+        h.hover_at(r.center());
+        h.run_steps(1);
+        h.drag_at(r.center());
+        h.run_steps(1);
+        h.drop_at(r.center());
+        settle(&mut h);
+    }
+    assert!(link.config.lock().unwrap().is_none());
+}
+
 /// UI テストは本物の窓を使わないので、コピーと貼り付けが Windows につながっているかを見られない。
 /// 機能が外れると、ボタンは押せるのに何も起きなくなる。
 #[test]
