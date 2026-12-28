@@ -64,7 +64,6 @@ struct Run<'a> {
     force: wgpu::Buffer,
     mean: wgpu::Buffer,
     flux: wgpu::Buffer,
-    sponge: usize,
 }
 
 impl<'a> Run<'a> {
@@ -99,8 +98,6 @@ impl<'a> Run<'a> {
         for (w, r) in wheels.iter_mut().zip(&d.wheels) {
             *w = [cell(r[0], 0), cell(r[1], 1), 0.0, r[3] / d.dx];
         }
-        let behind = (-d.length * 0.5 - d.origin[0]) / d.dx;
-        let sponge = (behind / 3.0).clamp(4.0, 40.0) as usize;
         let params = Params {
             n: [d.n[0] as u32, d.n[1] as u32, d.n[2] as u32, total as u32],
             speed: SPEED,
@@ -108,7 +105,7 @@ impl<'a> Run<'a> {
             tau: 0.503 + 3.0 * SPEED * (d.length / d.dx) / 3.0e5,
             // 18√2 × Smagorinsky の係数 (0.173) の 2 乗
             smagorinsky: 0.764_212,
-            sponge: sponge as f32,
+            sponge: d.sponge as f32,
             wheels,
         };
         let cells = filled(bytemuck::cast_slice(&d.cells), storage);
@@ -159,7 +156,7 @@ impl<'a> Run<'a> {
             device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &layout, entries: &entries })
         };
         let groups = [group(&space[0], &space[1]), group(&space[1], &space[0])];
-        Self { device, queue, groups, advance: pipe("advance"), touch: pipe("touch"), gather: pipe("gather"), force, mean, flux, sponge }
+        Self { device, queue, groups, advance: pipe("advance"), touch: pipe("touch"), gather: pipe("gather"), force, mean, flux }
     }
 
     fn wait(&self) -> Result<()> {
@@ -241,7 +238,7 @@ impl<'a> Run<'a> {
     /// 形から離れた境界で、空気が失った勢いを集める。
     fn balance(&self, d: &Domain, flux: &[f32], samples: f64) -> Sum {
         let at = |x: usize, y: usize, z: usize, k: usize| f64::from(flux[d.id(x, y, z) * 4 + k]);
-        let (x1, x2) = (self.sponge + 12, d.n[0] - 12);
+        let [x1, x2] = d.planes;
         let place = |x: usize| f64::from(d.at(x, 0, 0).x);
         let (floor, roof) = (f64::from(d.origin[1]), f64::from(d.origin[1] + d.n[1] as f32 * d.dx));
         let mut s = Sum { samples, ..Default::default() };

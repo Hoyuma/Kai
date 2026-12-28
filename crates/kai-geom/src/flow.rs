@@ -66,6 +66,10 @@ pub struct Domain {
     pub repaired: f32,
     /// 絵にする断面 (z の番号)
     pub slices: Vec<usize>,
+    /// 出口の手前で粘りを上げる幅 (格子の数)
+    pub sponge: usize,
+    /// 空気の勢いを測る面 (x の番号)。形の後ろと前にあり、形には掛からない
+    pub planes: [usize; 2],
 }
 
 impl Domain {
@@ -167,15 +171,26 @@ pub fn domain(model: &Model, front: Front, ground: bool, resolution: u32, wheels
     drop(parts);
     let row = full[0] * full[1];
     let (mut solid, mut differ) = (0usize, 0usize);
+    let (mut rolling, mut uneven) = (0usize, 0usize);
+    // 同じ軸と半径なら、左右を別の組にしていても同じ動き
+    let same_roll = |a: u32, b: u32| {
+        let (p, q) = (rims[(a - WHEEL) as usize], rims[(b - WHEEL) as usize]);
+        a == b || p.iter().zip(q).all(|(p, q)| (p - q).abs() < dx * 0.05)
+    };
     for z in 0..side {
         let (a, b) = (&grid[z * row..(z + 1) * row], &grid[(full[2] - 1 - z) * row..(full[2] - z) * row]);
         solid += a.iter().chain(b).filter(|c| **c != 0).count();
         differ += a.iter().zip(b).filter(|(a, b)| (**a != 0) != (**b != 0)).count() * 2;
+        // 形が同じでも、片側だけが回るなら流れは左右で違う
+        for (a, b) in a.iter().zip(b).filter(|(a, b)| **a != 0 && **b != 0 && (**a).max(**b) >= WHEEL) {
+            rolling += 1;
+            uneven += usize::from((*a).min(*b) < WHEEL || !same_roll(*a, *b));
+        }
     }
     if solid == 0 {
         return Err(bad("形が格子より細かく、写せませんでした。cells を大きくしてください"));
     }
-    let half = differ as f32 <= solid as f32 * 0.005;
+    let half = differ as f32 <= solid as f32 * 0.005 && uneven as f32 <= rolling as f32 * 0.02;
     let (n, origin) = if half {
         grid.drain(..side * row);
         ([full[0], full[1], side], Vec3::new(origin.x, origin.y, 0.0))
@@ -199,8 +214,11 @@ pub fn domain(model: &Model, front: Front, ground: bool, resolution: u32, wheels
         gap: None,
         repaired,
         slices: vec![],
+        sponge: 0,
+        planes: [0; 2],
     };
     close_pockets(&mut d);
+    (d.sponge, d.planes) = measuring_planes(&d)?;
     let front_cells = (0..n[2])
         .map(|z| (0..n[1]).filter(|y| d.cells[d.id(0, *y, z)..d.id(0, *y, z) + n[0]].iter().any(|c| *c != 0)).count())
         .sum::<usize>();
@@ -230,10 +248,10 @@ fn cross(parts: &[(u8, Vec<Vec3>, &[u32])], n: [usize; 3], dx: f32, origin: Vec3
             }
             let (a, b) = (v[0].min(v[1]).min(v[2]), v[0].max(v[1]).max(v[2]));
             let range = |lo: f64, hi: f64, n: usize| (lo.ceil().max(0.0) as usize)..((hi.floor() + 1.0).clamp(0.0, n as f64) as usize);
-            for z in range(a.z - 1.0, b.z, n[2]) {
+            for z in range(a.z - 1.0, b.z + 1.0, n[2]) {
                 for x in range(a.x - 1.0, b.x, n[0]) {
-                    // 面の辺の真上を避けるため、わずかにずらす
-                    let (px, pz) = (x as f64 + 1.37e-4, z as f64 + 2.11e-4);
+                    // 面の辺の真上を避けるため、わずかにずらす。左右は鏡写しにずらし、対称な形を対称に写す
+                    let (px, pz) = (x as f64 + 1.37e-4, z as f64 + if z * 2 < n[2] { -2.11e-4 } else { 2.11e-4 });
                     let w = |p: glam::DVec3, q: glam::DVec3| ((q.x - p.x) * (pz - p.z) - (px - p.x) * (q.z - p.z)) / area;
                     let w = [w(v[1], v[2]), w(v[2], v[0]), w(v[0], v[1])];
                     if w.iter().all(|w| *w >= 0.0) {
@@ -303,6 +321,22 @@ fn close_pockets(d: &mut Domain) {
             *c = 1;
         }
     }
+}
+
+/// 空気の勢いを測る面を、形から離して置く。面が形に掛かると、形の一部しか測れない。
+fn measuring_planes(d: &Domain) -> Result<(usize, [usize; 2]), GeomError> {
+    let n = d.n[0];
+    let filled = |x: &usize| d.cells.iter().skip(*x).step_by(n).any(|c| *c != 0);
+    let (Some(rear), Some(fore)) = ((0..n).find(filled), (0..n).rev().find(filled)) else {
+        return Err(bad("形がありません"));
+    };
+    // 面のすぐ外 (3 格子) では流れが乱れているので、4 格子は空ける
+    let sponge = (rear / 3).clamp(1, 40);
+    let planes = [(sponge + 12).min(rear.saturating_sub(4)), (n - 12.min(n)).max(fore + 4)];
+    if planes[0] <= sponge || planes[1] + 2 >= n {
+        return Err(bad("形の前後に、力を測る場所を取れません。cells を大きくしてください"));
+    }
+    Ok((sponge, planes))
 }
 
 /// 床との隙間の、狭い方から 1 割の所の広さ (格子の数)。

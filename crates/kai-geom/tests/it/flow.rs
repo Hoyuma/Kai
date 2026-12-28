@@ -132,3 +132,42 @@ fn lopsided_shapes_are_solved_whole_and_impossible_requests_are_refused() {
     // 薄く長い塔は、前後に比べて縦横の格子が多すぎる
     assert_eq!(code(&model(vec![cube("t", [0.1, 5.0, 5.0], [0.0; 3])]), 200), "limit_exceeded");
 }
+
+#[test]
+fn measuring_planes_stay_clear_of_the_shape_even_on_a_coarse_grid() {
+    let long = model(vec![cube("a", [4.0, 1.0, 1.0], [0.0, 0.5, 0.0])]);
+    let short = model(vec![cube("a", [1.0, 1.0, 1.0], [0.0; 3])]);
+    for (m, ground) in [(&long, true), (&short, false)] {
+        for cells in [16, 24, 40] {
+            let d = domain(m, Front::PlusX, ground, cells, &[]).unwrap();
+            let filled = |x: usize| d.cells.iter().skip(x).step_by(d.n[0]).any(|c| is_solid(*c));
+            let body: Vec<usize> = (0..d.n[0]).filter(|x| filled(*x)).collect();
+            let [rear, fore] = d.planes;
+            assert!(
+                d.sponge < rear && rear + 4 <= body[0] && body[body.len() - 1] + 4 <= fore && fore + 2 < d.n[0],
+                "{cells}: {:?}",
+                d.planes
+            );
+        }
+    }
+}
+
+#[test]
+fn a_wheel_turning_on_one_side_only_is_solved_whole() {
+    let tyre = |n: &str, z: f32| part(n, Primitive::Cylinder { radius: 0.4, height: 0.3, segments: 64 }, [1.0, 0.4, z], [90.0, 0.0, 0.0]);
+    let m = model(vec![cube("車体", [4.0, 0.8, 1.4], [0.0, 0.9, 0.0]), tyre("左", 0.9), tyre("右", -0.9)]);
+    let half = |w: &[Wheel]| domain(&m, Front::PlusX, true, 40, w).unwrap().half;
+    assert!(half(&[]) && half(&[Wheel { parts: vec!["左".into(), "右".into()] }]));
+    // 左右を別の組にしても、同じ軸なら同じ動き
+    assert!(half(&[wheel("左"), wheel("右")]));
+    for one in ["左", "右"] {
+        let d = domain(&m, Front::PlusX, true, 40, &[wheel(one)]).unwrap();
+        assert!(!d.half, "{one}");
+        let turning = |side: f32| {
+            (0..d.n[2])
+                .filter(|z| d.at(0, 0, *z).z * side > 0.0)
+                .any(|z| d.cells[z * d.n[0] * d.n[1]..(z + 1) * d.n[0] * d.n[1]].contains(&WHEEL))
+        };
+        assert_eq!((turning(1.0), turning(-1.0)), (one == "左", one == "右"));
+    }
+}
