@@ -950,6 +950,11 @@
           "file": "crates/kai-cli/tests/it/world.rs",
           "test": "e2e_world_sky_light_settles_and_does_not_depend_on_where_the_camera_turns",
           "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_world_a_sunlit_wall_colours_the_shade_beside_it",
+          "layer": "e2e"
         }
       ]
     }

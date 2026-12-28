@@ -675,6 +675,34 @@ fn e2e_world_lit_ground_colours_the_shaded_side() {
 // Integrity: INV-020
 #[test]
 #[ignore = "e2e: GPU が要る"]
+fn e2e_world_a_sunlit_wall_colours_the_shade_beside_it() {
+    let s = Set::new();
+    let plate = flat_gray(&s);
+    let wall = |name: &str, c: [f32; 4]| {
+        s.make(name, json!({"shape": "box", "size": [0.3, 4, 8]}), json!({"name": name, "base_color": c, "roughness": 1}))
+    };
+    let (red, black) = (wall("赤", [0.6, 0.03, 0.03, 1.0]), wall("黒", [0.0, 0.0, 0.0, 1.0]));
+    let post = s.make("柱", json!({"shape": "box", "size": [1, 2, 1]}), json!({"roughness": 1}));
+    // 太陽は +X の側。柱の影が、-X にある壁の方へ伸びる
+    let g = s.edit(json!([{"op": "place", "asset_id": plate}, {"op": "place", "asset_id": post, "location": [1, 1, 0]},
+        {"op": "place", "asset_id": black, "location": [-2.5, 2, 0]}, above(12.0),
+        {"op": "set_environment", "environment": {"sun_elevation_deg": 45, "sun_azimuth_deg": 90}}]));
+    let shade = |q| {
+        let c = (128.0 - 0.6 / 8.23 * 256.0) as u32;
+        let c = mean(&s.draw(256, q).0, 256, c - 3..c + 3, 125..131);
+        c[0] / c[2]
+    };
+    let before = [Quality::Standard, Quality::High].map(shade);
+    let node = g["ids"][2].clone();
+    s.edit(json!([{"op": "remove", "node_id": node}, {"op": "place", "asset_id": red, "location": [-2.5, 2, 0]}]));
+    for (q, before) in [Quality::Standard, Quality::High].into_iter().zip(before) {
+        assert!(shade(q) > before * 1.5, "{q:?}: 日なたの赤い壁の色が影に出る: {} / {before}", shade(q));
+    }
+}
+
+// Integrity: INV-020
+#[test]
+#[ignore = "e2e: GPU が要る"]
 fn e2e_world_sky_light_settles_and_does_not_depend_on_where_the_camera_turns() {
     let s = Set::new();
     let plate = flat_gray(&s);

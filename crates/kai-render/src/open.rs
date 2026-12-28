@@ -7,8 +7,9 @@ pub(crate) const DIRS: usize = 32;
 /// 範囲の段。それぞれの半径 (m)
 pub(crate) const REACH: [f32; 3] = [12.0, 60.0, 400.0];
 pub(crate) const SIDE: u32 = 512;
-/// 地面を撮る範囲の半径 (m)
-pub(crate) const GROUND: [f32; 2] = [60.0, 400.0];
+/// 照らされた面を撮る範囲の半径 (m)。前の 2 つは地面を真上から、最後は物を太陽から
+pub(crate) const GROUND: [f32; 3] = [60.0, 400.0, 40.0];
+pub(crate) const FROM_SUN: usize = 2;
 pub(crate) const GROUND_LEVELS: u32 = 8;
 pub(crate) const MAPS: usize = DIRS * REACH.len();
 /// 1 度に撮る影の地図の数

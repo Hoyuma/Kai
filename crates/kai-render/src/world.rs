@@ -252,6 +252,8 @@ enum What {
     Maps { coarse: bool },
     /// 地形と道路と、置いた床だけ。影はすべての物が落とす
     Ground,
+    /// 地面のほかの物だけ。平らに写す範囲で選ぶ
+    Objects,
 }
 
 /// 何をどう選ぶか
@@ -1464,18 +1466,30 @@ impl Renderer {
         // 影は 1 段で全体を覆い、残りの段には何も入れない
         let casts: [Cascade; CASCADES] =
             std::array::from_fn(|k| cast(center, if k == 0 { r * 1.5 } else { 1.0e-3 }, [0.0, 1.0e9], sun, w.shadow_map.0));
+        // 真上から見た地面か、太陽から見た物か
+        let from_sun = unit == open::FROM_SUN;
+        let towards = if from_sun { sun } else { Vec3::Y };
+        let right = if from_sun { casts[0].axes[0] } else { Vec3::X };
+        let up = towards.cross(right);
         let mut eye = Eye {
             at: center,
-            right: Vec3::X,
-            up: Vec3::NEG_Z,
-            forward: Vec3::NEG_Y,
+            right,
+            up,
+            forward: -towards,
             tan: [1.0; 2],
             near: 0.05,
             size: [open::SIDE; 2],
             exposure_ev: 0.0,
             flat: Some([r, 0.0]),
         };
-        let choice = Choice { eye: &eye, casts: &casts, what: What::Ground, shadows: true, hidden: None, slots: HashMap::new() };
+        let choice = Choice {
+            eye: &eye,
+            casts: &casts,
+            what: if from_sun { What::Objects } else { What::Ground },
+            shadows: true,
+            hidden: None,
+            slots: HashMap::new(),
+        };
         let picked = self.pick(w, frame, ready, &choice);
         self.send_draws(w, &picked.visible, &picked.materials);
         // 高さは中心から測る。半精度なので、遠くから測ると粗くなる
@@ -1484,7 +1498,7 @@ impl Renderer {
         let mut count = self.draw_places(Shot { w, frame, picked: &picked }, &mut first, [&o.place[unit], &o.flat_depth]);
         self.queue.submit([first.finish()]);
         // 明るさは、どこも真上から見たものにする。中心から見ると、近くの路面が真横から照って見える
-        eye.at += Vec3::Y * 1.0e4;
+        eye.at += towards * 1.0e4;
         eye.flat = Some([r, 1.0e4]);
         self.send_frame(w, frame, &eye, &casts, false, false);
         o.data.ground[unit] = center.extend(r).to_array();
@@ -1646,9 +1660,14 @@ impl Renderer {
                         (from, to)
                     };
                     let seen = |i: u32| {
-                        if *what == What::Ground {
-                            return b.owners.iter().all(String::is_empty)
-                                || (w.spheres[i as usize].w > near::LARGE && is_floor(g.bounds, b.worlds[(i - range.start) as usize]));
+                        if matches!(what, What::Ground | What::Objects) {
+                            let s = w.spheres[i as usize];
+                            let d = s.truncate() - eye.at;
+                            let r = eye.flat.map_or(0.0, |f| f[0]) + s.w;
+                            let ground = b.owners.iter().all(String::is_empty)
+                                || (s.w > near::LARGE && is_floor(g.bounds, b.worlds[(i - range.start) as usize]));
+                            let inside = d.dot(eye.right).abs() < r && d.dot(eye.up).abs() < r;
+                            return if *what == What::Ground { ground } else { !ground && inside && (level == 1) == simple };
                         }
                         if matches!(what, What::Maps { .. }) || *hidden == Some(i) || (simple && coarse(i) != (level == 1)) {
                             return false;

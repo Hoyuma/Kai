@@ -528,10 +528,10 @@ fn face_dir(p: vec2f) -> vec3f {
 
 // ---- 空の見え方 (ADR 0023) ----
 // 隠れた向きから来る光。近くの地面の明るさに対する割合 (Cycles との差が小さくなるように決めた)
-const HIDDEN = 0.1;
+const HIDDEN = 0.05;
 const DIRS = 32;
 const MAP = 512.0;
-struct Open { matrices: array<mat4x4f, DIRS * 3>, dirs: array<vec4f, DIRS>, sky: array<vec4f, DIRS>, ground: array<vec4f, 2> };
+struct Open { matrices: array<mat4x4f, DIRS * 3>, dirs: array<vec4f, DIRS>, sky: array<vec4f, DIRS>, ground: array<vec4f, 3> };
 @group(1) @binding(1) var<uniform> open: Open;
 @group(1) @binding(2) var open_maps: texture_depth_2d_array;
 @group(1) @binding(3) var open_sampler: sampler_comparison;
@@ -577,6 +577,32 @@ fn sky_in(k: i32, reach: f32, world: vec3f, n: vec3f) -> vec4f {
   // 一様な明るさ 1 の空なら、上向きの面で 1 になる
   return vec4f(sky, hidden) * 2.0 / f32(DIRS);
 }
+// 日なたの物からの照り返し。太陽から見た絵の、近くの 32 か所を小さな光源とみなす (Dachsbacher & Stamminger 2005)
+fn lit_things(world: vec3f, n: vec3f) -> vec3f {
+  let sun = f.sun_dir.xyz;
+  let x = normalize(select(vec3f(1.0, 0.0, 0.0), vec3f(sun.z, 0.0, -sun.x), abs(sun.y) < 0.9999));
+  let y = cross(sun, x);
+  let center = open.ground[2].xyz;
+  let here = vec2f(dot(world - center, x), dot(world - center, y));
+  let wide = 8.0;
+  var sum = vec3f(0.0);
+  for (var i = 0; i < 32; i++) {
+    let u = (f32(i) + 0.5) / 32.0;
+    let a = f32(i) * 2.3999632;
+    let p = here + vec2f(cos(a), sin(a)) * u * wide;
+    if (max(abs(p.x), abs(p.y)) > 39.5) { continue; }
+    let uv = p / 40.0 * vec2f(0.5, -0.5) + 0.5;
+    let c = textureSampleLevel(ground_map, ground_sampler, uv, 2, 2.0).rgb;
+    let g = textureLoad(ground_place, vec2i(uv * MAP), 2, 0);
+    let d = center + x * p.x + y * p.y - sun * g.w - world;
+    let d2 = dot(d, d);
+    let l = d / sqrt(max(d2, 1e-4));
+    // 絵の中の広さを、面の上の広さに直す
+    let area = 2.0 * PI * wide * wide * u / 32.0 / max(dot(g.xyz, sun), 0.2);
+    sum += c * max(dot(n, l), 0.0) * max(-dot(g.xyz, l), 0.0) * area / (d2 + 1.0);
+  }
+  return sum / PI;
+}
 @fragment fn fs_open(q: Q) -> @location(0) vec4f {
   let p = vec2i(q.clip.xy);
   let size = vec2i(textureDimensions(gbuffer));
@@ -610,6 +636,7 @@ fn sky_in(k: i32, reach: f32, world: vec3f, n: vec3f) -> vec4f {
       let t = min(high / y, 80.0);
       below += ground_at(world.xz + d.xz * t, t * 0.35).rgb * c;
     }
+    light += lit_things(world, n) * (1.0 - rest);
     // 隠れた向きには、周りの地面 (3 m と 8 m の輪) に照らされた物があるとみなす
     var beside = vec3f(0.0);
     for (var i = 0; i < 8; i++) {
