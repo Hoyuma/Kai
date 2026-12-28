@@ -36,6 +36,13 @@ fn click(h: &mut Ui, label: &str) {
     settle(h);
 }
 
+/// 長い欄の下にあるボタンは、人と同じように、見える所まで送ってから押す。
+fn reach(h: &mut Ui, label: &str) {
+    h.get_all_by_role_and_label(Role::Button, label).last().unwrap().scroll_to_me();
+    settle(h);
+    click(h, label);
+}
+
 fn field(h: &Ui, i: usize) -> Pos2 {
     h.query_all_by_role(Role::SpinButton).nth(i).expect("数値欄").rect().center()
 }
@@ -391,17 +398,17 @@ fn e2e_ui_decides_the_final_and_sends_it_only_when_asked() {
     let (store, asset) = (o.store.clone(), o.snap.state.assets[0].clone());
     let project = o.snap.project.id.clone();
     assert!(h.query_by_label("まだ決めていません").is_some());
-    click(&mut h, "この版を決定版にする");
+    reach(&mut h, "この版を決定版にする");
     assert_eq!(store.last_final(&asset.id).unwrap().unwrap().revision_id.as_ref(), Some(&asset.current));
     assert!(h.query_by_label("決定版は r1").is_some());
 
     // 書き出すまで送れず、書き出しても、押すまで送らない
-    click(&mut h, "棚へ送る");
+    reach(&mut h, "棚へ送る");
     let p = serde_json::from_value(serde_json::json!({"revision_ids": [asset.current], "frames": 0})).unwrap();
     kai.export_review(&store, p, Default::default()).unwrap();
     settle(&mut h);
     assert_eq!(sent("PUT"), 0);
-    click(&mut h, "棚へ送る");
+    reach(&mut h, "棚へ送る");
     assert_eq!((sent("PUT /api/pc/shelf/shf_"), sent("POST /api/pc/shelf/shf_")), (3, 1), "説明・中身・表紙、最後に確定");
 
     // 棚の版が今の決定版と違えば知らせ、外すときは 1 度聞き返す
@@ -415,7 +422,7 @@ fn e2e_ui_decides_the_final_and_sends_it_only_when_asked() {
     assert_eq!(sent("DELETE"), 0);
     click(&mut h, "本当に棚から外す");
     assert_eq!(sent("DELETE /api/pc/shelf/shf_"), 1);
-    click(&mut h, "決定版を外す");
+    reach(&mut h, "決定版を外す");
     assert_eq!(store.last_final(&asset.id).unwrap().unwrap().revision_id, None);
 }
 
