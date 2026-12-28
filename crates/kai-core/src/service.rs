@@ -58,6 +58,7 @@ pub struct Kai {
     /// ui / mcp / cli
     pub origin: &'static str,
     renderer: Option<Arc<dyn PreviewRenderer>>,
+    pub(crate) link: Option<Arc<dyn crate::relay::Link>>,
     blender: Slot,
     solidcraft: Slot,
     heavy_lock: PathBuf,
@@ -260,6 +261,7 @@ impl Kai {
             workspace,
             origin,
             renderer: None,
+            link: None,
             blender: Arc::default(),
             solidcraft: Arc::default(),
             heavy_lock: std::env::temp_dir().join("kai-heavy-job.lock"),
@@ -271,6 +273,12 @@ impl Kai {
 
     pub fn with_renderer(mut self, r: Arc<dyn PreviewRenderer>) -> Self {
         self.renderer = Some(r);
+        self
+    }
+
+    /// スマホへの受け渡しに使う通信。渡さなければ、界は通信できない (ADR 0010)。
+    pub fn with_link(mut self, l: Arc<dyn crate::relay::Link>) -> Self {
+        self.link = Some(l);
         self
     }
 
@@ -983,9 +991,9 @@ impl Kai {
         let name = store.load()?.project.name;
         let page = review::html(&name, &entries, shader)?;
         let path = self.write_new(store, "exports", &format!("review-{}.html", uuid::Uuid::new_v4().simple()), page.as_bytes())?;
-        Ok(json!({"path": path, "bytes": page.len(), "frames_per_revision": p.frames,
+        Ok(json!({"path": path, "bytes": page.len(), "sha256": crate::store::sha256(page.as_bytes()), "frames_per_revision": p.frames,
             "contains": "表示用の形状・材質・寸法・検証結果・版の説明・レンダリング画像。原本と依頼文は含まない",
-            "next": "iPhone では https で開く必要がある。人に頼まれたときだけ、非公開の場所に置いて届ける"}))
+            "next": "人に頼まれたときだけ届ける。review_share にこのジョブの id を渡すか、非公開の場所に https で置く"}))
     }
 
     /// 全周の画像を撮ってから HTML にまとめる。

@@ -1,0 +1,16 @@
+# 界のレビューの通り道 (docs/adr/0010)。アカウントと実際の宛先はここに書かない
+name = "kai-review"
+main = "worker.mjs"
+compatibility_date = "2026-05-01"
+workers_dev = true
+preview_urls = false
+
+# PC_KEY_HASH (PC の鍵の SHA-256) は配置のときに `wrangler secret put` で入れる
+
+[[durable_objects.bindings]]
+name = "RELAY"
+class_name = "Relay"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Relay"]

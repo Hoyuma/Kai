@@ -52,6 +52,15 @@ fn status(s: CheckStatus) -> (&'static str, Color32) {
     }
 }
 
+/// この版を含む、完了した書き出しか。
+fn can_share(j: &kai_core::job::Job, revision: &str) -> bool {
+    let ids = j.params["revision_ids"].as_array();
+    j.kind == "review"
+        && j.status == kai_core::job::JobStatus::Succeeded
+        && ids.is_some_and(|v| v.iter().any(|x| x == revision))
+        && j.result.as_ref().is_some_and(|r| r["sha256"].is_string())
+}
+
 fn section(ui: &mut egui::Ui, t: &str) {
     ui.add_space(8.0);
     ui.label(RichText::new(t).color(MUTED).size(12.0));
@@ -143,6 +152,9 @@ impl App {
                         self.say(w.as_str().unwrap_or("").to_string(), WARN);
                     }
                 }
+            }
+            if ui.button("スマホ").on_hover_text("自分用の預かり先と、登録したスマホ").clicked() {
+                self.open_phone(&ctx);
             }
             ui.separator();
             let key = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, k)) && !ctx.egui_wants_keyboard_input();
@@ -568,6 +580,19 @@ impl App {
                 let ids: Vec<String> = std::iter::once(r.id.clone()).chain(other).collect();
                 let p: ReviewParams = serde_json::from_value(json!({"revision_ids": ids})).expect("defaults");
                 self.act("スマホ用に書き出す", |k, s, _| k.export_review(s, p, JobOptions::default()).map(drop));
+            }
+            let ready = self
+                .phone
+                .on
+                .then(|| self.open.as_ref()?.jobs.iter().filter(|j| can_share(j, &r.id)).max_by(|a, b| a.created_at.cmp(&b.created_at)))
+                .flatten();
+            if let Some(job) = ready.map(|j| j.id.clone())
+                && ui
+                    .add_enabled(!self.phone.busy, egui::Button::new("スマホへ送る"))
+                    .on_hover_text("この版の最新の書き出しを、自分用の預かり先へ送る")
+                    .clicked()
+            {
+                self.share(ui.ctx(), job);
             }
             if ui.button("返事を貼る").clicked() {
                 self.reply = Some(String::new());

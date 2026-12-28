@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 const PAGE: &str = include_str!("../assets/review.html");
+/// 自前の受け渡し先から配るときだけ、画面の本体に足す
+const SEND: &str = include_str!("../assets/review-send.js");
+const SEND_AT: &str = "/*KAI_SEND*/";
 pub const MAX_HTML: usize = 15 * 1024 * 1024;
 const MAX_REPLY: usize = 256 * 1024;
 /// 返事と一緒に貼られる、会話の前後の文のために残す分
@@ -91,6 +94,14 @@ pub fn html(project: &str, entries: &[Entry], shader: &str) -> Result<String> {
         ));
     }
     Ok(page)
+}
+
+/// 書き出した HTML を、自前の受け渡し先から配る形にする。返事を同じ宛先へ送ることだけを許す (CONTRACTS §9)。
+pub fn for_relay(html: &str) -> Option<String> {
+    // 印は画面の本体にある最後のもの。その前の data に同じ文字があっても、文字のまま残る
+    let (head, tail) = html.rsplit_once(SEND_AT)?;
+    let csp = "base-uri 'none'";
+    head.contains(csp).then(|| format!("{}{SEND}{tail}", head.replacen(csp, &format!("connect-src 'self'; {csp}"), 1)))
 }
 
 pub fn base64(b: &[u8]) -> String {

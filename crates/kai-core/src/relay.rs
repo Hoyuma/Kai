@@ -1,0 +1,313 @@
+//! スマホへの受け渡し (ADR 0010、CONTRACTS §9)。何を、いつ送ってよいかをここで決める。
+//! 通信と鍵の保管そのものは `Link` の向こう側 (kai-net) にある。
+
+use crate::job::JobStatus;
+use crate::review;
+use crate::store::{Store, sha256};
+use crate::{Kai, KaiError, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+const CHUNK: usize = 1024 * 1024;
+pub const DAYS: std::ops::RangeInclusive<u32> = 1..=30;
+
+/// 宛先と鍵。鍵を表示しないため、Debug は付けない。
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Config {
+    /// `https://<ホスト>`
+    pub url: String,
+    pub key: String,
+    #[serde(default)]
+    pub allow_ai: bool,
+}
+
+pub struct Request<'a> {
+    pub method: &'static str,
+    /// `/` で始まる
+    pub path: &'a str,
+    pub key: &'a str,
+    pub content_type: &'static str,
+    pub body: &'a [u8],
+}
+
+/// 設定した 1 か所との通信と、宛先・鍵の保管。
+pub trait Link: Send + Sync {
+    /// 必ず https で送り、転送に従わずに (状態, 本文) を返す。
+    fn send(&self, host: &str, r: &Request) -> Result<(u16, Vec<u8>)>;
+    fn load(&self) -> Result<Option<Config>>;
+    fn save(&self, c: Option<&Config>) -> Result<()>;
+}
+
+/// `https://<ホスト>` だけを認める。
+pub fn check_url(text: &str) -> Result<String> {
+    let t = text.trim();
+    let t = t.strip_suffix('/').unwrap_or(t).to_ascii_lowercase();
+    let label = |l: &str| {
+        (1..=63).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') && !l.starts_with('-') && !l.ends_with('-')
+    };
+    let ok = t.strip_prefix("https://").is_some_and(|h| {
+        h.len() <= 253
+            && h.contains('.')
+            && h.split('.').all(label)
+            // 数字だけで終わるのは IP アドレス
+            && h.rsplit('.').next().is_some_and(|l| l.bytes().any(|b| b.is_ascii_alphabetic()))
+    });
+    if ok {
+        Ok(t)
+    } else {
+        Err(KaiError::invalid("宛先は https://<名前> の形で入れてください (例: https://kai-review.example.workers.dev)"))
+    }
+}
+
+fn secret() -> String {
+    format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
+}
+
+/// 読み違えやすい I・L・O・U を除いた 8 文字 (40 ビット)。
+fn new_code() -> String {
+    const T: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    // UUID v4 の先頭 6 バイトは全部乱数
+    let b = [uuid::Uuid::new_v4().into_bytes(), uuid::Uuid::new_v4().into_bytes()];
+    (0..8).map(|i| T[usize::from(b[i / 4][i % 4] & 31)] as char).collect()
+}
+
+fn remote(status: u16, body: &[u8]) -> Result<Value> {
+    let v: Option<Value> = serde_json::from_slice(body).ok();
+    if (200..300).contains(&status) {
+        return v.ok_or_else(|| KaiError::new("relay_failed", "預かり先の応答を読めませんでした"));
+    }
+    let e = v.as_ref().map(|v| &v["error"]);
+    Err(match e.and_then(|e| Some((e["code"].as_str()?, e["message"].as_str()?))) {
+        Some((c, m)) if c.len() <= 40 && m.chars().count() <= 200 => KaiError::new(c, m),
+        _ => KaiError::new("relay_failed", format!("預かり先が要求を断りました (状態 {status})")),
+    })
+}
+
+struct Peer<'a> {
+    link: &'a dyn Link,
+    config: Config,
+}
+impl Peer<'_> {
+    fn call(&self, method: &'static str, path: &str, content_type: &'static str, body: &[u8]) -> Result<Value> {
+        let host = self.config.url.strip_prefix("https://").ok_or_else(|| KaiError::corrupt("宛先の設定が壊れています"))?;
+        let path = format!("/api/pc/{path}");
+        let (status, body) = self.link.send(host, &Request { method, path: &path, key: &self.config.key, content_type, body })?;
+        remote(status, &body)
+    }
+    fn json(&self, method: &'static str, path: &str, v: &Value) -> Result<Value> {
+        self.call(method, path, "application/json", v.to_string().as_bytes())
+    }
+    fn get(&self, path: &str) -> Result<Value> {
+        self.call("GET", path, "", &[])
+    }
+    fn delete(&self, path: &str) -> Result<Value> {
+        self.call("DELETE", path, "", &[])
+    }
+}
+
+/// パスに入れる前に、種類と 16 進 32 桁であることを確かめる。
+fn check_id(id: &str, prefix: &str) -> Result<()> {
+    if crate::store::valid_id(id, prefix) { Ok(()) } else { Err(KaiError::not_found("指定したものがありません")) }
+}
+
+impl Kai {
+    fn link(&self) -> Result<&dyn Link> {
+        self.link.as_deref().ok_or_else(|| KaiError::new("unsupported", "この起動方法では、スマホへ送れません"))
+    }
+    fn peer(&self) -> Result<Peer<'_>> {
+        let link = self.link()?;
+        let config = link.load()?.ok_or_else(|| {
+            KaiError::new(
+                "not_configured",
+                "スマホへの送り先が未設定です。PC の界の「スマホ」で設定してください。書き出した HTML はそのまま使えます",
+            )
+        })?;
+        Ok(Peer { link, config })
+    }
+    /// 宛先・許可・端末は、画面の前の人だけが変えられる。
+    fn only_ui(&self) -> Result<()> {
+        if self.origin == "ui" {
+            Ok(())
+        } else {
+            Err(KaiError::new("not_allowed", "この設定は、PC の界の画面からだけ変えられます"))
+        }
+    }
+
+    /// 通信せずに、今の設定を返す。鍵は含めない。
+    pub fn relay_settings(&self) -> Result<Value> {
+        Ok(match self.link()?.load()? {
+            Some(c) => json!({"configured": true, "url": c.url, "allow_ai": c.allow_ai, "key_hash": sha256(c.key.as_bytes())}),
+            None => json!({"configured": false}),
+        })
+    }
+
+    /// 宛先を決める。宛先が変わったら、前の鍵を新しい相手に見せないよう鍵も作り直す。
+    pub fn relay_setup(&self, url: &str) -> Result<Value> {
+        self.only_ui()?;
+        let (link, url) = (self.link()?, check_url(url)?);
+        if link.load()?.is_none_or(|c| c.url != url) {
+            link.save(Some(&Config { url, key: secret(), allow_ai: false }))?;
+        }
+        self.relay_settings()
+    }
+
+    pub fn relay_allow_ai(&self, allow: bool) -> Result<()> {
+        self.only_ui()?;
+        let p = self.peer()?;
+        p.link.save(Some(&Config { allow_ai: allow, ..p.config.clone() }))
+    }
+
+    pub fn relay_forget(&self) -> Result<()> {
+        self.only_ui()?;
+        self.link()?.save(None)
+    }
+
+    /// 成功した書き出しを 1 つ送る。同じ書き出しと依頼 ID なら、何度送っても 1 つ。
+    pub fn share_review(&self, store: &Store, job_id: &str, days: u32, request_id: Option<&str>) -> Result<Value> {
+        let p = self.peer()?;
+        if self.origin != "ui" && !p.config.allow_ai {
+            return Err(KaiError::new("not_allowed", "AI からの送信は許可されていません。PC の界の「スマホ」で、人が許可できます"));
+        }
+        if !DAYS.contains(&days) {
+            return Err(KaiError::invalid("期限は 1〜30 日で指定してください"));
+        }
+        let job = store.job(job_id)?;
+        let result = job.result.as_ref().filter(|_| job.kind == "review" && job.status == JobStatus::Succeeded);
+        let result = result.ok_or_else(|| KaiError::invalid("送れるのは、完了した review_export のジョブだけです"))?;
+        let again = || KaiError::conflict("書き出したファイルが無いか、書き出したときと違います。もう一度書き出してください");
+        let (path, digest) = result["path"].as_str().zip(result["sha256"].as_str()).ok_or_else(again)?;
+        let html = std::fs::read(store.path(path)?).map_err(|_| again())?;
+        if sha256(&html) != digest {
+            return Err(again());
+        }
+        let page = review::for_relay(&String::from_utf8(html).map_err(|_| again())?).ok_or_else(again)?;
+
+        let mut numbers = Vec::new();
+        for id in job.params["revision_ids"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            numbers.push(format!("r{}", store.revision(id)?.number));
+        }
+        let title = format!("{} {}", store.load()?.project.name, numbers.join("・"));
+        let id = format!("shr_{}", &sha256(json!([job.id, request_id, p.config.key]).to_string().as_bytes())[..32]);
+        let about = json!({"digest": sha256(page.as_bytes()), "size": page.len(), "title": title, "days": days});
+        let mut state = p.json("PUT", &format!("reviews/{id}"), &about)?;
+        if state["state"] != "ready" {
+            for (n, part) in page.as_bytes().chunks(CHUNK).enumerate() {
+                p.call("PUT", &format!("reviews/{id}/{n}"), "application/octet-stream", part)?;
+            }
+            state = p.json("POST", &format!("reviews/{id}/ready"), &json!({}))?;
+        }
+        Ok(json!({"share_id": id, "url": format!("{}/r/{id}", p.config.url), "title": title, "bytes": page.len(),
+            "expires_at": state["expires"].as_u64().map(crate::time::iso)}))
+    }
+
+    /// 預けているレビューと、登録した端末。
+    pub fn relay_state(&self) -> Result<Value> {
+        let p = self.peer()?;
+        let s = p.get("state")?;
+        let at = |v: &Value| v.as_u64().map(crate::time::iso);
+        let list = |k: &str| s[k].as_array().cloned().unwrap_or_default();
+        let shares: Vec<Value> = list("reviews")
+            .iter()
+            .map(|r| {
+                json!({"share_id": r["id"], "title": r["title"], "state": r["state"], "bytes": r["size"], "expires_at": at(&r["expires"]),
+                    "url": r["id"].as_str().map(|id| format!("{}/r/{id}", p.config.url))})
+            })
+            .collect();
+        let devices: Vec<Value> = list("devices")
+            .iter()
+            .map(|d| json!({"device_id": d["id"], "name": d["name"], "registered_at": at(&d["created"]), "last_seen_at": at(&d["seen"])}))
+            .collect();
+        Ok(json!({"shares": shares, "devices": devices, "waiting_replies": s["replies"], "allow_ai": p.config.allow_ai}))
+    }
+
+    /// 取り消す。預けた中身はすぐ消え、同じ依頼では復活しない。
+    pub fn revoke_share(&self, id: &str) -> Result<()> {
+        check_id(id, "shr")?;
+        self.peer()?.delete(&format!("reviews/{id}")).map(drop)
+    }
+
+    /// 返事を、対象の版を持つプロジェクトへ残す。残せてから預かり先を消す。
+    pub fn receive_replies(&self) -> Result<Value> {
+        let p = self.peer()?;
+        let (mut received, mut waiting, mut after) = (Vec::new(), Vec::new(), 0);
+        loop {
+            let got = p.get(&format!("replies/{after}"))?;
+            let list = got["replies"].as_array().cloned().unwrap_or_default();
+            for r in &list {
+                let (id, body) = (r["id"].as_str().unwrap_or(""), r["body"].as_str().unwrap_or(""));
+                check_id(id, "rpl")?;
+                match self.file_reply(body) {
+                    Ok((project, review)) => {
+                        p.delete(&format!("replies/{id}"))?;
+                        received.push(json!({"project": project, "review": review}));
+                    }
+                    Err(e) => waiting.push(json!({"reply_id": id, "error": e})),
+                }
+            }
+            match got["next"].as_u64() {
+                Some(n) if n > after && !list.is_empty() => after = n,
+                _ => return Ok(json!({"received": received, "waiting": waiting})),
+            }
+        }
+    }
+
+    fn file_reply(&self, body: &str) -> Result<(String, review::Review)> {
+        let id = review::parse(body)?.revision_id;
+        for name in self.list_projects()?.iter().filter_map(|v| v["project"].as_str()) {
+            let Ok(store) = self.open_project(name) else { continue };
+            if store.revision(&id).is_ok() {
+                return Ok((name.into(), self.import_review(&store, body)?));
+            }
+        }
+        Err(KaiError::not_found("この返事の対象の版が、この保存先のプロジェクトにありません"))
+    }
+
+    /// 端末を 1 台登録するためのコード。前のコードは使えなくなる。
+    pub fn relay_code(&self) -> Result<String> {
+        self.only_ui()?;
+        let code = new_code();
+        self.peer()?.json("PUT", "code", &json!({"hash": sha256(code.as_bytes())}))?;
+        Ok(code)
+    }
+
+    pub fn remove_device(&self, id: &str) -> Result<()> {
+        self.only_ui()?;
+        check_id(id, "dev")?;
+        self.peer()?.delete(&format!("devices/{id}")).map(drop)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Integrity: INV-010
+    #[test]
+    fn only_an_https_host_can_be_the_destination() {
+        assert_eq!(check_url(" https://Kai-Review.Example.workers.dev/ ").unwrap(), "https://kai-review.example.workers.dev");
+        for bad in [
+            "",
+            "http://a.example",
+            "https://",
+            "https://localhost",
+            "https://127.0.0.1",
+            "https://a.example:8443",
+            "https://a.example/x",
+            "https://u@a.example",
+            "https://a.example?x",
+            "https://a..example",
+            "https://a.example\r\nx: y",
+            "https://-a.example",
+        ] {
+            assert!(check_url(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn codes_are_eight_readable_letters() {
+        let c = new_code();
+        assert!(c.len() == 8 && c.bytes().all(|b| b.is_ascii_alphanumeric() && !b"ILOU".contains(&b)), "{c}");
+        assert_ne!(c, new_code());
+        assert_eq!(secret().len(), 64);
+    }
+}

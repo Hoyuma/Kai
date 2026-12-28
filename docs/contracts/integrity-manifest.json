@@ -105,6 +105,14 @@
         {
           "file": "crates/kai-testkit/tests/it/review.rs",
           "test": "unsent_comments_are_kept_per_revision"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/relay.rs",
+          "test": "a_review_reaches_the_phone_and_the_reply_comes_back_once"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/relay.rs",
+          "test": "a_reply_that_does_not_match_is_kept_waiting_with_a_reason"
         }
       ]
     },
@@ -144,6 +152,14 @@
         {
           "file": "crates/kai-testkit/tests/it/review.rs",
           "test": "resending_an_export_without_pictures_returns_the_same_file"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/relay.rs",
+          "test": "a_review_reaches_the_phone_and_the_reply_comes_back_once"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/relay.rs",
+          "test": "an_interrupted_or_repeated_upload_ends_as_one_review"
         }
       ]
     },
@@ -354,6 +370,10 @@
           "file": "crates/kai-app/src/ui_test.rs",
           "test": "e2e_ui_compares_versions_and_makes_parts_with_either_engine",
           "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/relay.rs",
+          "test": "a_review_reaches_the_phone_and_the_reply_comes_back_once"
         }
       ]
     },
@@ -388,6 +408,34 @@
           "file": "crates/kai-cli/tests/it/e2e.rs",
           "test": "e2e_review_page_has_a_turntable_and_accepts_the_reply",
           "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/relay.rs",
+          "test": "nothing_is_sent_until_a_person_sets_the_destination_and_allows_the_ai"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/relay.rs",
+          "test": "only_the_exported_page_leaves_and_secrets_stay_home"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/relay.rs",
+          "test": "strangers_revoked_and_expired_reviews_are_refused"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/relay.rs",
+          "test": "a_code_works_once_for_ten_minutes_and_dies_after_wrong_guesses"
+        },
+        {
+          "file": "crates/kai-core/src/relay.rs",
+          "test": "only_an_https_host_can_be_the_destination"
+        },
+        {
+          "file": "crates/kai-net/src/http.rs",
+          "test": "a_request_carries_only_the_key_and_never_follows_a_redirect"
+        },
+        {
+          "file": "crates/kai-net/src/vault.rs",
+          "test": "settings_survive_in_the_windows_vault_and_can_be_removed"
         }
       ]
     },

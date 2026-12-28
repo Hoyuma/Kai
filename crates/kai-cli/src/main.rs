@@ -38,7 +38,7 @@ fn main() {
     }
     let workspace = std::path::absolute(&workspace).unwrap_or(workspace);
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    let kai = |origin| Kai::new(workspace.clone(), origin).with_renderer(Arc::new(Headless::default()));
+    let kai = |origin| kai_net::attach(Kai::new(workspace.clone(), origin).with_renderer(Arc::new(Headless::default())));
     let out = match a.as_slice() {
         ["mcp"] => {
             mcp::serve(kai("mcp"));

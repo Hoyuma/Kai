@@ -6,7 +6,7 @@ use kai_core::{Edit, PreviewRenderer, PreviewRequest, Result};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-struct NoGpu;
+pub struct NoGpu;
 impl PreviewRenderer for NoGpu {
     fn render(&self, _: &PreviewRequest) -> Result<Vec<u8>> {
         Ok(vec![])
