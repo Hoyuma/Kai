@@ -398,3 +398,26 @@ fn a_request_lost_with_a_damaged_state_can_be_sent_again() {
     assert_eq!((now.state.nodes.len(), now.warnings.len()), (2, 0));
     assert!(now.project.generation > p.generation);
 }
+
+/// 記録を差し替えている瞬間に読んでも、「作品の外」と取り違えない。
+#[test]
+fn a_file_being_replaced_is_still_inside_the_project() {
+    let b = bench();
+    let path = b.store.path("derived/x.json").unwrap();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            for i in 0..600 {
+                kai_core::store::write_atomic(&path, format!("{i}").as_bytes()).unwrap();
+            }
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        let mut bad = std::collections::BTreeMap::new();
+        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Err(e) = b.store.path("derived/x.json") {
+                *bad.entry(e.to_string()).or_insert(0) += 1;
+            }
+        }
+        assert!(bad.is_empty(), "{bad:?}");
+    });
+}

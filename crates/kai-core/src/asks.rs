@@ -194,7 +194,9 @@ impl Kai {
         // 同じ依頼から作れる処理は 1 つだけ。2 つの界が同時に来ても、2 枚描かない (INV-004・INV-021)
         let job = match store.replay_job("kai", KIND, &params, Some(id)) {
             Ok(j) => j,
-            Err(e) => return Ok(Err(e)),
+            Err(e) if ["idempotency_mismatch", "corrupt"].contains(&e.code.as_str()) => return Ok(Err(e)),
+            // 記録を一時的に読めなかっただけなら、次に確かめるときにやり直す
+            Err(e) => return Err(e),
         };
         let Some(job) = job else {
             let mut phone = self.clone();
@@ -246,7 +248,8 @@ impl Kai {
         let mut all: Vec<_> = opened.iter().cloned().chain(listed).filter_map(|s| s.window(up).ok().flatten().map(|w| (s, w))).collect();
         all.sort_by_cached_key(|(s, w)| {
             let same = self.world(s, &w.world_id).is_ok_and(|(at, ..)| at.generation == w.generation);
-            (!s.asked(ask).is_ok_and(|j| j.is_some()), !same, s.root().to_path_buf())
+            // 記録を読めないものも、描き始めたものとして扱う。ほかの複製で 2 枚目を描かない
+            (s.asked(ask).is_ok_and(|j| j.is_none()), !same, s.root().to_path_buf())
         });
         all.into_iter().next()
     }

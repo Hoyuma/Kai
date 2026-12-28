@@ -1013,6 +1013,10 @@
         },
         {
           "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "a_pc_that_refuses_does_not_stop_the_others"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
           "test": "pictures_leave_with_the_window_the_device_or_after_thirty_days"
         },
         {

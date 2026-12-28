@@ -1,6 +1,6 @@
 //! 依頼 (ADR 0021、CONTRACTS §19)。スマホから静止画を頼み、PC が描いて返すまでを、本物の Worker のコードと往復させる。
 
-use crate::relay::{HOUR, Rig, http, kai, rig};
+use crate::relay::{HOUR, Rig, Wire, http, kai, rig};
 use kai_core::relay::{Config, Link, Request};
 use kai_core::store::sha256;
 use kai_core::window::{Panorama, PanoramaRequest};
@@ -494,6 +494,37 @@ fn a_person_at_the_pc_decides_whether_requests_are_taken() {
     t.r.ui.relay_accept_asks(false).unwrap();
     t.r.ui.relay_setup("https://other.example").unwrap();
     assert_eq!(t.r.ui.relay_settings().unwrap()["accept_asks"], false);
+}
+
+// Integrity: INV-021
+#[test]
+fn a_pc_that_refuses_does_not_stop_the_others() {
+    let t = Stage::new();
+    // 同じ預かり先を使う別の保存先の界が、受け取りを切にしている
+    let (far, wire) = (tempfile::tempdir().unwrap(), Arc::new(Wire::default()));
+    *wire.config.lock().unwrap() = t.r.wire.config.lock().unwrap().clone();
+    *wire.port.lock().unwrap() = Some(t.r.port);
+    let other = Kai::new(far.path().into(), "ui").with_link(wire);
+    other.relay_accept_asks(false).unwrap();
+    assert_eq!(t.list()["pc"], "refusing", "受け取る PC が 1 台も無い");
+    t.serve(&t.r.ui);
+    other.serve_asks(&[]).unwrap();
+    assert_eq!(t.list()["pc"], "open", "後から切の PC が確かめに来ても");
+    t.ok(1);
+    t.finish(&t.r.ui);
+    assert_eq!(t.seen(1), s("done", ""));
+    // 受け取る PC が閉じている間も頼める。全部が切なら断る
+    t.r.advance(HOUR);
+    other.serve_asks(&[]).unwrap();
+    assert_eq!(t.list()["pc"], "closed");
+    t.ok(2);
+    t.r.ui.relay_accept_asks(false).unwrap();
+    assert_eq!((t.list()["pc"].as_str(), t.ask(3, &t.body())), (Some("refusing"), (409, "not_accepting".into())));
+    // 使わなくなった PC の「受け取る」は、7 日で忘れる
+    t.r.ui.relay_accept_asks(true).unwrap();
+    t.r.advance(7 * 24 * HOUR);
+    other.serve_asks(&[]).unwrap();
+    assert_eq!(t.list()["pc"], "refusing");
 }
 
 // Integrity: INV-018, INV-021

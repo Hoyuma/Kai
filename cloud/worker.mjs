@@ -6,7 +6,7 @@ import {sw} from './sw.mjs';
 const MB=1024*1024,DAY=86400_000;
 export const LIMITS={html:15*MB,chunk:MB,total:200*MB,days:30,replies:200,reply:256*1024,replyDays:90,codeMs:600_000,tries:10,devices:10,deviceDays:180,
   shelf:200,places:8,shelfTotal:2_000_000_000,cover:MB,openMs:DAY,group:40,retryMs:600_000,
-  asks:10,askRows:500,askDays:30,awayMs:100_000};
+  asks:10,askRows:500,askDays:30,awayMs:100_000,pcDays:7};
 const CSP="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const HEAD={'cache-control':'no-store','x-robots-tag':'noindex, nofollow','x-content-type-options':'nosniff','referrer-policy':'no-referrer','content-security-policy':CSP};
 const json=(v,status=200,more)=>new Response(JSON.stringify(v),{status,headers:{...HEAD,'content-type':'application/json; charset=utf-8',...more}});
@@ -49,7 +49,7 @@ export class Relay {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS review_item(review TEXT PRIMARY KEY,item TEXT NOT NULL)`);
     // 依頼 (§19)。pc は受け取った PC の見分け、hidden は人が消したか期限が来た印。絵は R2 の <id>/<番号>
     this.sql.exec(`CREATE TABLE IF NOT EXISTS asks(id TEXT PRIMARY KEY,up TEXT NOT NULL,item TEXT NOT NULL,about TEXT NOT NULL,place INTEGER NOT NULL,shape TEXT NOT NULL,quality TEXT NOT NULL,device TEXT NOT NULL,retry TEXT NOT NULL,state TEXT NOT NULL,pc TEXT NOT NULL,reason TEXT NOT NULL,digest TEXT NOT NULL,size INTEGER NOT NULL,created INTEGER NOT NULL,changed INTEGER NOT NULL,hidden INTEGER NOT NULL,dirty INTEGER NOT NULL)`);
-    this.sql.exec(`CREATE TABLE IF NOT EXISTS pc(one INTEGER PRIMARY KEY CHECK(one=1),seen INTEGER NOT NULL,accept INTEGER NOT NULL)`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS pcs(id TEXT PRIMARY KEY,seen INTEGER NOT NULL,accept INTEGER NOT NULL)`);
   }
   all(q,...a){return this.sql.exec(q,...a).toArray()}
   one(q,...a){return this.all(q,...a)[0]}
@@ -208,8 +208,8 @@ export class Relay {
   }
 
   // ---- 依頼 (iPhone) ----
-  // PC が最後に確かめに来た時刻から分かること。まだ来たことが無ければ、閉じているのと同じ
-  pcState(){const p=this.one(`SELECT * FROM pc`);return p&&!p.accept?'refusing':p&&this.now()-p.seen<=LIMITS.awayMs?'open':'closed'}
+  // 1 台でも受け取るなら頼める。受け取らない設定の PC は、ほかの PC の分を止めない。まだ誰も来ていなければ、閉じているのと同じ
+  pcState(){const all=this.all(`SELECT * FROM pcs`),on=all.filter(p=>p.accept);return on.some(p=>this.now()-p.seen<=LIMITS.awayMs)?'open':all.length&&!on.length?'refusing':'closed'}
   asks(device){return this.all(`SELECT * FROM asks WHERE hidden=0 ORDER BY created DESC,rowid DESC`).map(a=>({id:a.id,up:a.up,item:a.item,about:JSON.parse(a.about),place:a.place,shape:a.shape,quality:a.quality,
     state:a.state,reason:a.reason,retry:a.retry,created:a.created,changed:a.changed,mine:a.device===device,...(a.state==='done'?{size:a.size,sha256:a.digest}:{})}))}
   // 終わっていない依頼だけが変わる。状態は戻らない
@@ -368,7 +368,9 @@ export class Relay {
     if(!HASH.test(by??''))return no(400,'invalid_argument','PC の見分けの形が正しくありません');
     if(m==='POST'&&id==='poll'&&n===undefined){
       if(typeof v.accept!=='boolean')return no(400,'invalid_argument','受け取るかどうかがありません');
-      this.sql.exec(`INSERT OR REPLACE INTO pc VALUES(1,?,?)`,this.now(),v.accept?1:0);
+      this.sql.exec(`INSERT OR REPLACE INTO pcs VALUES(?,?,?)`,by,this.now(),v.accept?1:0);
+      // 使わなくなった PC や保存先が、いつまでも「受け取る」と答えないようにする
+      this.sql.exec(`DELETE FROM pcs WHERE seen<=?`,this.now()-LIMITS.pcDays*DAY);
       const pick=`SELECT id,up,place,shape,quality FROM asks WHERE `;
       return json({taken:this.all(pick+`state='taken' AND pc=? ORDER BY created`,by),
         // 描いている間に取り消されたもの。PC が片付けたと答えるまで伝える
@@ -410,8 +412,9 @@ export class Relay {
   async askPart(q,id,n){
     const row=()=>this.one(`SELECT * FROM asks WHERE id=? AND state='taken' AND digest!=''`,id),a=row();
     const want=a?Math.min(LIMITS.chunk,a.size-n*LIMITS.chunk):0;
-    if(want<=0)return no(409,'conflict','受け付けていない部分です');
+    // 断るときも本文は読み切る。読まずに閉じると、断った理由が PC に届かないことがある
     const b=await this.body(q,LIMITS.chunk);
+    if(want<=0)return no(409,'conflict','受け付けていない部分です');
     if(b?.length!==want)return no(400,'invalid_argument','部分の大きさが違います');
     // 置いている間に取り消されたら、消し忘れないよう、もう一度印を付ける
     try{await this.env.SHELF.put(`${id}/${n}`,b)}finally{if(!row())this.sql.exec(`UPDATE asks SET dirty=dirty+1 WHERE id=?`,id)}
