@@ -925,9 +925,7 @@ impl Kai {
                     let mut n = s.node(id)?.clone();
                     n.id = ids[k].clone();
                     if k == 0 {
-                        for a in 0..3 {
-                            n.transform.translation[a] += offset[a];
-                        }
+                        reframe(&mut n, Mat4::from_translation(offset.into()))?;
                     } else {
                         n.parent = n.parent.and_then(|p| from.iter().position(|f| *f == p)).map(|i| ids[i].clone());
                     }

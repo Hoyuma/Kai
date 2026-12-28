@@ -213,6 +213,12 @@ impl Store {
         Ok(self.read_project()?.0.generation)
     }
 
+    /// 造形か、どれかの世界が変われば変わる印。開いたままの画面が、読み直すかどうかを決める。
+    pub fn stamp(&self) -> Result<(u64, Vec<(String, u64)>)> {
+        let p = self.read_project()?.0;
+        Ok((p.generation, p.worlds.into_iter().map(|w| (w.id, w.generation)).collect()))
+    }
+
     fn read_project(&self) -> Result<(ProjectFile, Vec<String>)> {
         let read = |name: &str| -> Result<ProjectFile> {
             let v: Value = parse(&fs::read(self.path(name)?)?, name)?;
@@ -508,6 +514,7 @@ impl Tx<'_> {
         self.store.fault("commit.state")?;
         let mut next = ProjectFile { head, redo: vec![], ..p.clone() };
         remember(&mut next, edit, result)?;
+        next.generation += 1;
         self.finish(next, state)
     }
 
@@ -568,11 +575,11 @@ impl Tx<'_> {
         Ok(w)
     }
 
+    /// 造形の世代は、造形を変えた呼び出し元が進める。世界の編集では進めない (ADR 0012)。
     fn finish(self, mut next: ProjectFile, state: SceneState) -> Result<Snapshot> {
         if self.format_2 || state.nodes.iter().any(|n| !n.materials.is_empty() || n.material.as_ref().is_some_and(newer_material)) {
             next.format_version = FORMAT_VERSION;
         }
-        next.generation += 1;
         if self.snap.warnings.is_empty() {
             // 壊れた世界があっても、読める版への道を残す。`project.json` の側は直さず、壊れていることを伝え続ける
             let mut keep = self.snap.project.clone();
@@ -593,6 +600,7 @@ impl Tx<'_> {
         let state = self.store.read_state(&parent)?;
         let mut next = self.snap.project.clone();
         next.redo.push(std::mem::replace(&mut next.head, parent));
+        next.generation += 1;
         self.finish(next, state)
     }
 
@@ -601,6 +609,7 @@ impl Tx<'_> {
         let head = next.redo.pop().ok_or_else(|| KaiError::new("nothing_to_redo", "やり直す操作はありません"))?;
         let state = self.store.read_state(&head)?;
         next.head = head;
+        next.generation += 1;
         self.finish(next, state)
     }
 }

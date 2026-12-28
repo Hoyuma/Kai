@@ -418,3 +418,48 @@ fn regrouping_and_ungrouping_keep_places_and_motion() {
     .unwrap_err();
     assert_eq!(e.code, "unsupported");
 }
+
+// Integrity: INV-003
+#[test]
+fn world_edits_do_not_make_modeling_edits_conflict() {
+    let b = bench();
+    let car = cube(&b.kai, "車");
+    let w = new_world(&b.kai);
+    let seen = b.store.load().unwrap().project.generation;
+    let stamp = b.store.stamp().unwrap();
+    edit(&b.kai, &w, 1, json!([{"op": "group", "name": "a"}])).unwrap();
+    assert_ne!(b.store.stamp().unwrap(), stamp, "開いたままの画面が、世界の変化に気づける");
+    call(&b.kai, "world_undo", json!({"project": "試作", "world_id": w, "base_generation": 2})).unwrap();
+    call(&b.kai, "world_redo", json!({"project": "試作", "world_id": w, "base_generation": 3})).unwrap();
+    new_world(&b.kai);
+    // 世界の編集の前に見ていた世代で、造形を直せる
+    let revise = |g: u64| {
+        call(
+            &b.kai,
+            "mesh_revise_primitive",
+            json!({"project": "試作", "asset_id": car["asset_id"], "base_generation": g, "primitive": {"shape": "box", "size": [3, 1, 4]}}),
+        )
+    };
+    revise(seen).unwrap();
+    assert_eq!(revise(seen).unwrap_err().code, "conflict", "造形どうしの古い編集は、これまでどおり断る");
+}
+
+#[test]
+fn a_duplicate_keeps_its_offset_while_moving() {
+    let b = bench();
+    let car = cube(&b.kai, "車");
+    let w = new_world(&b.kai);
+    let keys = json!([{"time": 0, "location": [0, 0, 0]}, {"time": 2, "location": [0, 0, 10]}]);
+    let ids =
+        edit(&b.kai, &w, 1, json!([{"op": "place", "asset_id": car["asset_id"]}, {"op": "group", "name": "組"}])).unwrap()["ids"].clone();
+    edit(&b.kai, &w, 2, json!([{"op": "update", "node_id": ids[0], "parent": ids[1], "keyframes": keys}, {"op": "update", "node_id": ids[1], "keyframes": keys}])).unwrap();
+    edit(&b.kai, &w, 3, json!([{"op": "duplicate", "node_id": ids[1], "offset": [5, 0, 0]}])).unwrap();
+    let s = b.kai.world(&b.store, &w).unwrap().1;
+    // 複製は [組, 中身] の順に並ぶ
+    for (from, to) in [(1, 2), (0, 3)] {
+        for t in [None, Some(0.0), Some(1.0), Some(2.0)] {
+            let at = |i: usize| kai_core::service::world_matrix(&s.nodes, &s.nodes[i].id, t).w_axis.truncate();
+            assert!((at(to) - at(from) - glam::Vec3::X * 5.0).length() < 1e-5, "{from} {t:?}: {} {}", at(from), at(to));
+        }
+    }
+}

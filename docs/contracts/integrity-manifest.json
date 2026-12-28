@@ -167,6 +167,10 @@
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "a_cycles_render_uses_the_version_it_was_asked_for"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "world_edits_do_not_make_modeling_edits_conflict"
         }
       ]
     },

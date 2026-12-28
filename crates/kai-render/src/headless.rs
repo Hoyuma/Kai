@@ -11,6 +11,9 @@ pub struct Headless(Mutex<Option<(wgpu::Device, wgpu::Queue, String)>>);
 /// 描いた 1 枚: 画面の色 (RGBA8)、頼まれたときだけ線形の値、描いた量、描けなかったもの
 pub type Drawn = (Vec<u8>, Option<Vec<[f32; 3]>>, crate::Stats, Vec<String>);
 
+/// プロセスの中で 1 つだけ開く GPU。開くのに 1 秒以上かかるうえ、十数個を同時に開け閉めすると、ドライバーの中で止まることがある。
+static SHARED: Mutex<Option<(wgpu::Device, wgpu::Queue, String)>> = Mutex::new(None);
+
 fn gpu_error(e: impl std::fmt::Display) -> KaiError {
     KaiError::new("gpu", format!("GPU を使えません: {e}"))
 }
@@ -37,7 +40,11 @@ impl Headless {
     pub fn adapter(&self) -> Result<String> {
         let mut g = self.0.lock().unwrap();
         if g.is_none() {
-            *g = Some(Self::open()?);
+            let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+            if shared.is_none() {
+                *shared = Some(Self::open()?);
+            }
+            g.clone_from(&shared);
         }
         Ok(g.as_ref().expect("set").2.clone())
     }

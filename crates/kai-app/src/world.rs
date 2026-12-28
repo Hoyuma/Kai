@@ -77,6 +77,27 @@ pub struct Studio {
 }
 
 impl Studio {
+    /// いま画面に見せているもの。途中の値・再生時刻・掴んで動かしている分を含む。描く・選ぶ・枠を出す所のすべてで使う。
+    fn shown(&self) -> Option<Frame> {
+        let (l, s) = (self.loaded.as_ref()?, self.state()?);
+        let mut f = self.preview.as_ref().unwrap_or(&l.frame).clone();
+        let time = (self.playing || self.time > 0.0).then_some(self.time);
+        if self.moved.is_some() || (time.is_some() && s.nodes.iter().any(|n| !n.keyframes.is_empty())) {
+            let mut nodes = s.nodes.clone();
+            if let Some((id, t)) = &self.moved
+                && let Some(n) = nodes.iter_mut().find(|n| n.id == *id)
+            {
+                // 触っている間は、動きではなく手元の値を見せる
+                n.transform = *t;
+                n.keyframes.clear();
+            }
+            let at: HashMap<String, Mat4> =
+                nodes.iter().filter(|n| visible(&nodes, n)).map(|n| (n.id.clone(), world_matrix(&nodes, &n.id, time))).collect();
+            f.preview_move(&at);
+        }
+        Some(f)
+    }
+
     /// 「静止画を撮る」の依頼。
     fn still(&self, world_id: &str, camera: &str) -> CaptureParams {
         CaptureParams {
@@ -142,7 +163,7 @@ impl App {
                 let done = kai.edit_world(&store, &edit, &id, &ops).and_then(|e| Ok((load(kai, &store, &id)?, e.ids)));
                 Msg::World(done.map_or_else(News::Failed, |(l, ids)| News::Loaded(Box::new(l), ids)))
             });
-        } else if now.as_ref().map(|w| w.generation) != seen && now != self.studio.failed {
+        } else if now.as_ref().map(|w| w.generation) > seen && now != self.studio.failed {
             self.studio.busy = true;
             self.background(ctx, move |kai| {
                 Msg::World(load(kai, &store, &id).map_or_else(News::Failed, |l| News::Loaded(Box::new(l), vec![])))
@@ -1077,8 +1098,9 @@ impl App {
         if std::mem::take(&mut self.view.fit)
             && let Some(l) = &self.studio.loaded
         {
+            let shown = self.studio.shown();
             let one = match &self.studio.pick {
-                Pick::Node(id) => l.frame.batches.iter().find_map(|b| {
+                Pick::Node(id) => shown.as_ref().unwrap_or(&l.frame).batches.iter().find_map(|b| {
                     b.owners.iter().position(|o| o == id).and_then(|i| kai_core::geom::measure::model_bounds(&b.model, b.worlds[i]))
                 }),
                 _ => None,
@@ -1101,24 +1123,7 @@ impl App {
         let view = self.studio_view(&s);
         self.pick_world(ui, r, &s, &view, aspect);
 
-        let Some(l) = &self.studio.loaded else { return };
-        let base = self.studio.preview.as_ref().unwrap_or(&l.frame);
-        let time = (self.studio.playing || self.studio.time > 0.0).then_some(self.studio.time);
-        let moving = self.studio.moved.is_some() || (time.is_some() && s.nodes.iter().any(|n| !n.keyframes.is_empty()));
-        let shown = moving.then(|| {
-            let mut nodes = s.nodes.clone();
-            if let Some((id, t)) = &self.studio.moved
-                && let Some(n) = nodes.iter_mut().find(|n| n.id == *id)
-            {
-                n.transform = *t;
-            }
-            let at: HashMap<String, Mat4> =
-                nodes.iter().filter(|n| visible(&nodes, n)).map(|n| (n.id.clone(), world_matrix(&nodes, &n.id, time))).collect();
-            let mut f = base.clone();
-            f.preview_move(&at);
-            f
-        });
-        let mut now = shown.as_ref().unwrap_or(base).clone();
+        let Some(mut now) = self.studio.shown() else { return };
         now.exposure_ev = s.environment.exposure_ev;
         now.haze = s.environment.haze;
         self.studio.problems = self.view.renderer.render_world(&WorldScene { frame: &now, view, quality: self.studio.quality });
@@ -1126,7 +1131,7 @@ impl App {
 
     /// 選んだものの枠と、置いてあるカメラ・ライトの印。
     pub fn world_marks(&self, ui: &egui::Ui, rect: egui::Rect) {
-        let (Some(s), Some(l)) = (self.studio.state(), &self.studio.loaded) else { return };
+        let Some(s) = self.studio.state() else { return };
         let view = self.studio_view(s);
         let aspect = rect.width() / rect.height();
         let to = |p: Vec3| -> Option<egui::Pos2> {
@@ -1141,13 +1146,9 @@ impl App {
         };
         let paint = ui.painter().with_clip_rect(rect);
         if let Pick::Node(id) = &self.studio.pick {
-            let moved = self.studio.moved.as_ref().filter(|m| m.0 == *id).map(|m| m.1);
-            for b in &l.frame.batches {
+            for b in self.studio.shown().iter().flat_map(|f| &f.batches) {
                 let Some(i) = b.owners.iter().position(|o| o == id) else { continue };
-                let world = match moved {
-                    Some(t) if s.nodes.iter().any(|n| n.id == *id && n.parent.is_none()) => t.matrix(),
-                    _ => b.worlds[i],
-                };
+                let world = b.worlds[i];
                 let Some(b) = kai_core::geom::measure::model_bounds(&b.model, Mat4::IDENTITY) else { continue };
                 let c = b.corners().map(|c| to(world.transform_point3(c)));
                 for (i, j) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
@@ -1182,10 +1183,12 @@ impl App {
             let ty = (view.yfov * 0.5).tan();
             (view.pose.w_axis.truncate(), view.pose.transform_vector3(Vec3::new(x * ty * aspect, y * ty, -1.0)).normalize())
         };
+        // 見えている所で選ぶ。要るときだけ作る
+        let shown = if r.clicked() || r.drag_started() { self.studio.shown() } else { None };
         let hit = |p: egui::Pos2| -> Option<(String, Vec3)> {
             let (from, dir) = ray(p);
             let mut best: Option<(f32, &str)> = None;
-            for b in &l.frame.batches {
+            for b in &shown.as_ref()?.batches {
                 let Some(o) = kai_core::geom::measure::model_bounds(&b.model, Mat4::IDENTITY) else { continue };
                 for (w, owner) in b.worlds.iter().zip(&b.owners) {
                     // 外接球に当たらないものは、三角形まで調べない
@@ -1222,7 +1225,10 @@ impl App {
             && let Some(n) = s.nodes.iter().find(|n| n.id == id && n.parent.is_none())
         {
             self.studio.pick = Pick::Node(id.clone());
-            self.studio.grab = Some((id, at, n.transform));
+            // 動いている物は、いま見えている姿勢から動かし始める
+            let time = (self.studio.time > 0.0).then_some(self.studio.time);
+            let from = time.and_then(|t| kai_core::geom::sample(&n.keyframes, t)).unwrap_or(n.transform);
+            self.studio.grab = Some((id, at, from));
         }
         let Some((id, at, before)) = self.studio.grab.clone() else { return };
         if let Some(p) = r.interact_pointer_pos() {

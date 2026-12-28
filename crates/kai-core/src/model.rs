@@ -19,7 +19,7 @@ pub struct ProjectFile {
     pub created_at: String,
     pub units: String,
     pub axes: String,
-    /// 書き込みのたびに必ず増える。Undo でも増える。
+    /// 造形を変えるたびに必ず増える。Undo でも増える。世界の編集では増えず、世界ごとの世代が増える。
     pub generation: u64,
     pub head: HeadRef,
     #[serde(default)]

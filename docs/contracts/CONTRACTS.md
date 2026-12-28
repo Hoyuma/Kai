@@ -139,7 +139,7 @@ MCP の stderr にはツール名・結果コード・時間だけを出す。
 [ADR 0012](../adr/0012-world-model.md)・[ADR 0014](../adr/0014-terrain-and-placement.md)。
 
 - 世界を作るか、形式 1 で表せないモデルを登録した最初の書き込みで、形式が 2 になる。形式 1 の作品は、開いただけでは変わらない。
-- 世界ごとに `generation` を持つ。編集には、見ていた世界の `generation` を `base_generation` として渡す。違えば `conflict`。Undo / Redo も世界ごと。
+- 世界ごとに `generation` を持つ。編集には、見ていた世界の `generation` を `base_generation` として渡す。違えば `conflict`。Undo / Redo も世界ごと。造形の `generation` は造形の変更だけで進むので、片方の編集がもう片方を `conflict` にすることはない。
 - 置いたモデルは、必ず `asset_id` と `revision_id` の組。造形で版を替えても世界は変わらない。別の版へは `update` の `revision_id` だけで替える。
 - まとめる・まとまりを外す操作は、中身の見えている位置と動きを変えない。変えずに済まない指定 (縦横の拡大率の違う親によるゆがみ、動いている親) は `unsupported` で断る。
 - 世界の今の版が壊れていれば、1 つ前の保存が指す版で開いて警告する。ほかの編集をしても、その版への道は失われない。

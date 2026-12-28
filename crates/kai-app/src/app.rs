@@ -223,7 +223,10 @@ impl App {
             match n {
                 News::Scene(s) => {
                     // 自分の編集の直後に、それより古い知らせが届くことがある
-                    if s.project.generation >= open.snap.project.generation {
+                    // 造形と世界の世代は別に進み、どちらも戻らない
+                    let age = |s: &Snapshot| (s.project.generation, s.project.worlds.iter().map(|w| w.generation).sum::<u64>());
+                    let (new, old) = (age(&s), age(&open.snap));
+                    if new.0 >= old.0 && new.1 >= old.1 {
                         if s.project.generation > open.snap.project.generation && s.state.origin != "ui" {
                             notes.push((format!("{}: {}", origin_name(&s.state.origin), s.state.label), ACCENT));
                         }

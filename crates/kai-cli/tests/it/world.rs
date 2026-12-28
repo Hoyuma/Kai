@@ -320,3 +320,31 @@ fn e2e_world_golden_scene_is_built_with_tools_alone_and_survives_a_restart() {
     assert!(snow.iter().all(|c| *c > 110.0) && snow[0] / snow[2] < 1.4, "日なたの雪は明るく、色が偏らない: {snow:?}");
     assert!(car[0] > 1.8 * car[1], "赤い車がある: {car:?}");
 }
+
+/// 直す前は、GPU を十数個同時に開け閉めすると 60 秒待っても終わらなかった。
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_many_renderers_at_once_do_not_hang() {
+    use kai_core::service::{PreviewItem, PreviewRequest};
+    let (tx, rx) = std::sync::mpsc::channel();
+    for _ in 0..24 {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let parts = kai_core::geom::Primitive::Box { size: [1.0; 3] }.parts(&Default::default()).unwrap();
+            let model = Arc::new(kai_core::geom::Model { parts, warnings: vec![] });
+            let items = vec![PreviewItem { model, world: glam::Mat4::IDENTITY, material: None }];
+            let px = Headless::default().pixels(&PreviewRequest {
+                items,
+                width: 64,
+                height: 64,
+                yaw_deg: 0.0,
+                pitch_deg: 0.0,
+                wireframe: false,
+            });
+            let _ = tx.send(px.map(|p| p.len()));
+        });
+    }
+    for _ in 0..24 {
+        assert_eq!(rx.recv_timeout(Duration::from_secs(60)).expect("GPU が止まりました").unwrap(), 64 * 64 * 4);
+    }
+}

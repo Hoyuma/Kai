@@ -532,3 +532,43 @@ fn e2e_ui_shows_the_golden_world_in_each_stage() {
     assert!(h.state().studio.through.is_some());
     shoot(&mut h, "cinema.png");
 }
+
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_ui_selects_a_moving_object_where_it_is_shown() {
+    use crate::world::{Pick, Stage};
+    let d = tempfile::tempdir().unwrap();
+    let kai = Kai::new(d.path().into(), "mcp");
+    kai.create_project("画面").unwrap();
+    let call = |name: &str, v: serde_json::Value| kai_core::tools::call(&kai, name, v).unwrap().value;
+    let a = call(
+        "mesh_create_primitive",
+        serde_json::json!({"project": "画面", "name": "箱", "primitive": {"shape": "box", "size": [2, 2, 2]}}),
+    );
+    let w = call("world_create", serde_json::json!({"project": "画面", "name": "w"}))["world_id"].clone();
+    let node = call("world_edit", serde_json::json!({"project": "画面", "world_id": w, "base_generation": 1, "operations": [{"op": "place", "asset_id": a["asset_id"]}]}))["ids"][0].clone();
+    call(
+        "world_edit",
+        serde_json::json!({"project": "画面", "world_id": w, "base_generation": 2, "operations": [{"op": "update", "node_id": node, "keyframes": [{"time": 0, "location": [0, 1, 0]}, {"time": 2, "location": [12, 1, 0]}]}]}),
+    );
+    let mut h = open(d.path());
+    h.state_mut().stage = Stage::World;
+    wait_world(&mut h);
+    let look = |h: &mut Ui, x: f32, time: f32| {
+        let s = h.state_mut();
+        s.view.camera = kai_render::Camera { target: glam::Vec3::new(x, 1.0, 0.0), distance: 12.0, ..Default::default() };
+        s.studio.time = time;
+        s.studio.pick = Pick::Sky;
+        settle(h);
+        let c = h.state().view.rect.center();
+        h.hover_at(c);
+        h.drag_at(c);
+        h.run_steps(1);
+        h.drop_at(c);
+        settle(h);
+        matches!(&h.state().studio.pick, Pick::Node(n) if *n == node.as_str().unwrap())
+    };
+    assert!(look(&mut h, 0.0, 0.0), "止まっている所で選べる");
+    assert!(look(&mut h, 12.0, 2.0), "動いた先で選べる");
+    assert!(!look(&mut h, 0.0, 2.0), "もう居ない所では選べない");
+}
