@@ -694,7 +694,7 @@ fn e2e_world_a_sunlit_wall_colours_the_shade_beside_it() {
     };
     let before = [Quality::Standard, Quality::High].map(shade);
     let node = g["ids"][2].clone();
-    s.edit(json!([{"op": "remove", "node_id": node}, {"op": "place", "asset_id": red, "location": [-2.5, 2, 0]}]));
+    s.edit(json!([{"op": "remove", "id": node}, {"op": "place", "asset_id": red, "location": [-2.5, 2, 0]}]));
     for (q, before) in [Quality::Standard, Quality::High].into_iter().zip(before) {
         assert!(shade(q) > before * 1.5, "{q:?}: 日なたの赤い壁の色が影に出る: {} / {before}", shade(q));
     }

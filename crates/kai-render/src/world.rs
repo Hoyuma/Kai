@@ -1372,7 +1372,7 @@ impl Renderer {
             Some(k) => open::REACH[k * open::BATCH / open::DIRS],
         };
         let mut stale: Vec<(usize, u64)> = Vec::new();
-        for unit in 0..open::UNITS {
+        for (unit, made) in o.made.iter().enumerate() {
             let center = whole(open::center(eye.at, reach(unit)));
             let now = sign(&|h| {
                 center.hash(h);
@@ -1380,7 +1380,7 @@ impl Renderer {
                     (w.shadow_map.0, &air.key, format!("{:?}{:?}", frame.haze, frame.lights)).hash(h);
                 }
             });
-            if o.made[unit] != now {
+            if *made != now {
                 stale.push((unit, now));
             }
         }
