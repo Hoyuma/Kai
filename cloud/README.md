@@ -1,0 +1,26 @@
+# 界のレビューの預かり先
+
+スマホへレビューを届け、返事を預かる Cloudflare Worker。考え方は [ADR 0010](../docs/adr/0010-phone-relay.md)、約束は [契約 §9](../docs/contracts/CONTRACTS.md)。
+
+| ファイル | 役割 |
+|---|---|
+| `worker.mjs` | 受け渡しの全部。Worker 1 つと、SQLite の Durable Object 1 種類 (`Relay`) |
+| `page.mjs` | 端末の登録・一覧・終了の画面 |
+| `wrangler.toml` | 配置の設定。アカウントや実際の宛先は書かない |
+| `local.mjs` | 試験用。Cloudflare に触れず、`worker.mjs` を Node で動かす (`cargo test -p kai-testkit relay`) |
+
+## 配置の手順
+
+配置するのは人の了承を得てから。**ログインと許可の画面は、本人が操作する。** 作られるのは、本人の Cloudflare アカウントの Worker `kai-review` と、その Durable Object だけ。R2・KV・有料プランは使わない。無料枠の値は ADR 0010 に、確かめた日と一緒に書いてある。
+
+1. `cloud` フォルダで `npx wrangler login`。ブラウザで本人がログインし、許可する。
+2. `npx wrangler deploy`。表示された `https://kai-review.….workers.dev` を控える。鍵を入れるまでは、何を開いても「PC の鍵がまだ設定されていません」と答える。
+3. PC の界で「スマホ」を開き、宛先に入れて「設定する」。「預かり先に入れる値」をコピーする。
+4. `npx wrangler secret put PC_KEY_HASH` に、その値を貼る。これは鍵そのものではなくハッシュ。
+5. 界で「登録コードを出す」。iPhone で宛先を開き、10 分以内に 8 文字を入れる。
+6. 外出先から AI に頼みたければ、界で「AI からの送信を許す」を入れる。
+
+## やめるとき
+
+- 1 件だけ: 界の「スマホ」で「取り消す」。
+- 全部: `npx wrangler delete`。預けた中身も消える。界では「この PC の設定を消す」。先に設定だけを消すと、界からは取り消せなくなり、中身は期限まで残る。

@@ -17,7 +17,10 @@ Claude Code・Codex・その他の自動化に同じ強さで適用する。**AI
 | `crates/kai-core` | Application Service (`service.rs`)、保存 (`store.rs`)、ジョブ、Blender、ツール一覧 (`tools.rs`) |
 | `crates/kai-core/worker/kai_worker.py` | Blender の中で動く唯一の Python |
 | `crates/kai-core/src/solidcraft.rs` | SolidCraft のスクリプトを組み立てる唯一の場所。使うコマンドは `COMMANDS` だけ |
-| `crates/kai-core/assets/review.html` | スマホのレビュー画面。通信しない。描画は `kai-render` の WGSL をそのまま使うので、uniform の並びを変えたら両方直す |
+| `crates/kai-core/assets/review.html` | スマホのレビュー画面。書き出したものは通信しない (預かり先から配るときだけ `review-send.js` を足す)。描画は `kai-render` の WGSL をそのまま使うので、uniform の並びを変えたら両方直す |
+| `crates/kai-core/src/relay.rs` | スマホへ何を送ってよいかの判断 |
+| `crates/kai-net` | 界が通信する唯一の場所 (WinHTTP) と、鍵の保管 |
+| `cloud/` | スマホへの預かり先 (Cloudflare Worker)。配置は人の了承を得てから |
 | `crates/kai-render` | 独自レンダラー (wgpu・WGSL) |
 | `crates/kai-app` / `crates/kai-cli` | 画面 / CLI と MCP。処理は持たない |
 | `crates/kai-testkit` | 偽の Blender と、保存・ジョブ・ツールの結合テスト |
@@ -32,7 +35,7 @@ Claude Code・Codex・その他の自動化に同じ強さで適用する。**AI
 - 不変条件のテストを足したら、直前に `// Integrity: INV-xxx` を書き、manifest に登録する。ID は再利用しない。
 - 確かめていないことを「確認済み」と書かない。測っていない数字を載せない。Blender・GPU・画面・Claude Code・Codex は、それぞれ別に確かめる。
 - 見た目だけの機能を置かない。未実装なら画面と `engine_list` に「未実装」と出す。
-- 通信するコード、任意のコードを実行する口、利用者の設定ファイルを書き換える処理を足さない。
+- `crates/kai-net` のほかに通信するコード、任意のコードを実行する口、利用者の設定ファイルを書き換える処理を足さない。
 - 作品・素材・鍵・Blender 本体を Git に入れない。`git add -f` は使わない。
 - `git reset --hard`・`git clean`・force push・公開済み履歴の書き換えをしない。
 

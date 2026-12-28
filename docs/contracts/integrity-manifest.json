@@ -436,6 +436,11 @@
         {
           "file": "crates/kai-net/src/vault.rs",
           "test": "settings_survive_in_the_windows_vault_and_can_be_removed"
+        },
+        {
+          "layer": "e2e",
+          "file": "crates/kai-app/src/ui_test.rs",
+          "test": "e2e_ui_phone_window_sets_up_and_asks_before_removing"
         }
       ]
     },
