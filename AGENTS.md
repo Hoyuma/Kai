@@ -22,6 +22,7 @@ Claude Code・Codex・その他の自動化に同じ強さで適用する。**AI
 | `crates/kai-net` | 界が通信する唯一の場所 (WinHTTP) と、鍵の保管 |
 | `cloud/` | スマホへの預かり先 (Cloudflare Worker)。配置は人の了承を得てから |
 | `crates/kai-render` | 独自レンダラー (wgpu・WGSL) |
+| `crates/kai-flow` | 気流の計算 (wgpu・WGSL)。形を格子に写すのは `kai-geom/src/flow.rs`、結果の読み方と検査は `kai-core/src/aero.rs` |
 | `crates/kai-app` / `crates/kai-cli` | 画面 / CLI と MCP。処理は持たない |
 | `crates/kai-testkit` | 偽の Blender と、保存・ジョブ・ツールの結合テスト |
 | `crates/xtask` | Architecture Guard と品質ゲート |
