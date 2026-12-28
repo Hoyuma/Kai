@@ -1,0 +1,46 @@
+{
+  "seq": 1,
+  "parent": {
+    "seq": 0,
+    "sha256": "16fcc9bee7f59085b6447522b75e361412c5a482887102b84af32b9c6c632dcc"
+  },
+  "created_at": "2026-12-28T14:25:57Z",
+  "origin": "cli",
+  "label": "箱を追加",
+  "assets": [
+    {
+      "id": "ast_2cb5aae27c7b4b9c90bf79a0048d68cb",
+      "name": "箱",
+      "current": "rev_5b1e9ea75d074e5391957edb0272b3f2"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "nod_e233d61412524d458a06fa1efab601f7",
+      "name": "箱",
+      "parent": null,
+      "asset": "ast_2cb5aae27c7b4b9c90bf79a0048d68cb",
+      "transform": {
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "material": null,
+      "visible": true,
+      "keyframes": []
+    }
+  ]
+}

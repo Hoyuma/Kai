@@ -1,6 +1,7 @@
 mod e2e;
 mod golden;
 mod mcp;
+mod movie;
 
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};

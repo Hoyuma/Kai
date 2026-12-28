@@ -35,7 +35,7 @@ impl JobStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Job {
     pub id: String,
-    /// generate / render / import
+    /// generate / render / import / review / aero / world_render / movie
     pub kind: String,
     pub engine: String,
     pub engine_version: Option<String>,
@@ -168,6 +168,9 @@ impl Store {
             job.message = "実行していたプロセスが終了したため中断しました".into();
             job.error = Some(KaiError::new("interrupted", job.message.clone()));
             self.write_job(&job)?;
+            if job.kind == "movie" {
+                crate::movie::clear_parts(&self.job_dir(id)?);
+            }
         }
         Ok(job)
     }

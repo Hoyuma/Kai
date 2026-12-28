@@ -1,0 +1,301 @@
+{
+ "active_camera": "cam_3b0a5956776942b890439443af494b36",
+ "axes": "right_handed_y_up",
+ "cameras": [
+  {
+   "exposure_ev": null,
+   "focal_length_mm": 35.0,
+   "id": "cam_3b0a5956776942b890439443af494b36",
+   "keyframes": 7,
+   "location": [
+    0.0,
+    2.0,
+    9.0
+   ],
+   "name": "前",
+   "near_m": 0.10000000149011612,
+   "rotation_deg": [
+    -9.462324142456055,
+    0.0,
+    0.0
+   ],
+   "sensor_height_mm": 24.0,
+   "vertical_fov_deg": 37.84928894042969
+  }
+ ],
+ "can_redo": false,
+ "can_undo": true,
+ "environment": {
+  "aerosol": 1.0,
+  "altitude_m": 0.0,
+  "exposure_ev": 1.0,
+  "ground_albedo": [
+   0.30000001192092896,
+   0.30000001192092896,
+   0.30000001192092896
+  ],
+  "sky_intensity": 1.0,
+  "sun_azimuth_deg": 40.0,
+  "sun_elevation_deg": 35.0,
+  "sun_intensity": 1.0
+ },
+ "generation": 3,
+ "last_edit": {
+  "at": "2026-12-28T14:25:58Z",
+  "label": "世界を編集 (2 件)",
+  "origin": "cli"
+ },
+ "light": {
+  "sky_irradiance_kw_m2": [
+   0.05395817756652832,
+   0.08223612606525421,
+   0.16106016933918
+  ],
+  "sun_azimuth_deg": 40.0,
+  "sun_elevation_deg": 35.0,
+  "sun_irradiance_kw_m2": [
+   1.2928682565689087,
+   1.0394477844238281,
+   0.8201385140419006
+  ]
+ },
+ "lights": [],
+ "motions": {
+  "cam_3b0a5956776942b890439443af494b36": [
+   {
+    "ease": "smooth",
+    "location": [
+     0.0,
+     2.0,
+     9.0
+    ],
+    "rotation_deg": [
+     -9.462324142456055,
+     0.0,
+     0.0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "time": 0.0
+   },
+   {
+    "ease": "smooth",
+    "location": [
+     0.6974319219589233,
+     2.0,
+     8.972936630249023
+    ],
+    "rotation_deg": [
+     -9.49034595489502,
+     4.383854866027832,
+     0.7320915460586548
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "time": 0.5
+   },
+   {
+    "ease": "smooth",
+    "location": [
+     2.4135537147521973,
+     2.0,
+     8.670337677001953
+    ],
+    "rotation_deg": [
+     -9.815226554870605,
+     15.338665008544922,
+     2.6202330589294434
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "time": 1.0
+   },
+   {
+    "ease": "smooth",
+    "location": [
+     4.5,
+     2.0,
+     7.794228553771973
+    ],
+    "rotation_deg": [
+     -10.893396377563477,
+     29.550926208496094,
+     5.422032356262207
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "time": 1.5
+   },
+   {
+    "ease": "smooth",
+    "location": [
+     6.3019561767578125,
+     2.000000238418579,
+     6.425367832183838
+    ],
+    "rotation_deg": [
+     -13.14034652709961,
+     43.68476486206055,
+     9.159616470336914
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "time": 2.0
+   },
+   {
+    "ease": "smooth",
+    "location": [
+     7.422075271606445,
+     2.0,
+     5.090462684631348
+    ],
+    "rotation_deg": [
+     -16.418598175048828,
+     54.4348258972168,
+     13.479458808898926
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "time": 2.5
+   },
+   {
+    "ease": "smooth",
+    "location": [
+     7.794228553771973,
+     2.0,
+     4.5
+    ],
+    "rotation_deg": [
+     -18.434953689575195,
+     58.67612075805664,
+     15.894169807434082
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "time": 3.0
+   }
+  ],
+  "nod_2c024aba0c014fe1886adae0441ae226": [
+   {
+    "ease": "smooth",
+    "location": [
+     0.0,
+     0.5,
+     0.0
+    ],
+    "rotation_deg": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "time": 0.0
+   },
+   {
+    "ease": "smooth",
+    "location": [
+     1.0,
+     0.5,
+     0.0
+    ],
+    "rotation_deg": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "time": 1.0
+   },
+   {
+    "ease": "linear",
+    "location": [
+     1.0,
+     0.5,
+     2.0
+    ],
+    "rotation_deg": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "time": 3.0
+   }
+  ]
+ },
+ "name": "回り込み",
+ "nodes": [
+  {
+   "asset_id": "ast_2cb5aae27c7b4b9c90bf79a0048d68cb",
+   "ground_gap_m": 0.0,
+   "keyframes": 3,
+   "location": [
+    0.0,
+    0.5,
+    0.0
+   ],
+   "materials": [],
+   "name": "箱",
+   "newer_revision_id": null,
+   "node_id": "nod_2c024aba0c014fe1886adae0441ae226",
+   "parent": null,
+   "revision_id": "rev_5b1e9ea75d074e5391957edb0272b3f2",
+   "revision_number": 1,
+   "rotation_deg": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "visible": true,
+   "world_size": [
+    2.0,
+    1.0,
+    4.0
+   ]
+  }
+ ],
+ "roads": [],
+ "scatters": [],
+ "terrain": null,
+ "units": "meter",
+ "warnings": [],
+ "world_id": "wld_8acc046b8b014c7c8895a62eff907e32"
+}

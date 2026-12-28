@@ -280,6 +280,7 @@ fn modeling() -> Vec<Tool> {
                             .map(|f| Keyframe {
                                 time: f.time,
                                 transform: patch_transform(node.transform, Some(f.location), f.rotation_deg, f.scale),
+                                ease: Default::default(),
                             })
                             .collect()
                     }),

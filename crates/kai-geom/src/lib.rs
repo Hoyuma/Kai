@@ -18,7 +18,7 @@ pub mod terrain;
 pub mod texture;
 pub mod transform;
 
-pub use anim::{Keyframe, sample};
+pub use anim::{Ease, Keyframe, sample};
 pub use loft::Loft;
 pub use measure::{Bounds, Check, CheckStatus, Measurement, measure, overall, validate};
 pub use mesh::{AlphaMode, Material, Mesh, Model, Part};

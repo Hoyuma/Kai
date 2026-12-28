@@ -545,11 +545,62 @@ def render(req):
     return {"blender": bpy.app.version_string, "device": device or "CPU", "warnings": []}
 
 
+def movie(req):
+    """界が描いた連番を、1 本の MP4 にする。頼まれたコマは、出来た動画から絵に戻して返す。"""
+    clear_scene()
+    scene, n = bpy.context.scene, req["count"]
+    r, folder = scene.render, os.path.abspath(req["frames"])
+    r.resolution_x, r.resolution_y, r.resolution_percentage = req["width"], req["height"], 100
+    r.fps, r.fps_base = req["fps"], 1.0
+    r.use_sequencer, r.use_compositing, r.use_file_extension = True, False, False
+    scene.frame_start, scene.frame_end = 1, n
+    # 絵はもう画面の色なので、もう一度変換しない
+    scene.view_settings.view_transform, scene.view_settings.look = "Standard", "None"
+    scene.view_settings.exposure, scene.view_settings.gamma = 0.0, 1.0
+    scene.sequencer_colorspace_settings.name = "sRGB"
+    editor = scene.sequence_editor_create()
+    strips = editor.strips if hasattr(editor, "strips") else editor.sequences
+    strip = strips.new_image("frames", os.path.join(folder, "frame-00000.png"), 1, 1)
+    for i in range(1, n):
+        strip.elements.append("frame-%05d.png" % i)
+    strip.frame_final_duration = n
+    image = r.image_settings
+    if hasattr(image, "media_type"):
+        image.media_type = "VIDEO"
+    image.file_format = "FFMPEG"
+    f = r.ffmpeg
+    f.format, f.codec, f.audio_codec = "MPEG4", "H264", "NONE"
+    f.constant_rate_factor = {"draft": "MEDIUM", "standard": "HIGH", "high": "PERC_LOSSLESS"}[req["quality"]]
+    f.ffmpeg_preset, f.gopsize = "GOOD", req["fps"]
+    r.filepath = os.path.abspath(req["out"])
+    done = [0]
+
+    def wrote(*_):
+        done[0] += 1
+        if done[0] % 10 == 0:
+            progress(0.95 * done[0] / n, "動画に変換中 %d/%d 枚" % (done[0], n))
+
+    bpy.app.handlers.render_write.append(wrote)
+    bpy.ops.render.render(animation=True)
+    bpy.app.handlers.render_write.remove(wrote)
+    strips.remove(strip)
+    progress(0.96, "変換した動画を読み直しています")
+    strips.new_movie("movie", os.path.abspath(req["out"]), 1, 1)
+    if hasattr(image, "media_type"):
+        image.media_type = "IMAGE"
+    image.file_format, image.color_mode, image.color_depth = "PNG", "RGB", "8"
+    for k, i in enumerate(req["check"]):
+        scene.frame_set(1 + i)
+        r.filepath = os.path.abspath("check-%d.png" % k)
+        bpy.ops.render.render(write_still=True)
+    return {"blender": bpy.app.version_string, "warnings": []}
+
+
 def main():
     with open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8") as f:
         req = json.load(f)
     try:
-        report = {"generate": generate, "convert": convert, "render": render, "world": world}[req["mode"]](req)
+        report = {"generate": generate, "convert": convert, "render": render, "world": world, "movie": movie}[req["mode"]](req)
         report["ok"] = True
     except Exception as e:  # 理由を界へ返してから失敗で終わる
         with open("report.json", "w", encoding="utf-8") as f:

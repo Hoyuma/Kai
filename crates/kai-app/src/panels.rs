@@ -68,6 +68,7 @@ pub fn job_name(j: &Job) -> &'static str {
         "review" => "スマホ用の書き出し",
         "aero" => "空力の比較",
         "world_render" => "Cycles との比較",
+        "movie" => "動画の書き出し",
         _ => "処理",
     }
 }
@@ -882,7 +883,7 @@ impl App {
                 .color(MUTED),
             );
         }
-        let (mut cancel, mut retry, mut show, mut engines) = (None, None, None, false);
+        let (mut cancel, mut retry, mut show, mut engines, mut play) = (None, None, None, false, None);
         for j in o.jobs.iter().take(50) {
             let failed = j.status.is_done() && j.status != JobStatus::Succeeded;
             ui.horizontal_wrapped(|ui| {
@@ -916,6 +917,18 @@ impl App {
                 {
                     engines = true;
                 }
+                if let Some(m) = (j.kind == "movie").then_some(j.result.as_ref()).flatten() {
+                    let video = m["format"] == "mp4";
+                    if ui.small_button(if video { "動画を開く" } else { "連番を開く" }).clicked() {
+                        play = Some(j.id.clone());
+                    }
+                    let (w, h, n) = (&m["width"], &m["height"], &m["frames"]);
+                    let about = format!("{:.2} 秒　{n} 枚　{w} × {h}", m["seconds"].as_f64().unwrap_or(0.0));
+                    ui.label(RichText::new(about).color(MUTED).size(12.0));
+                    if !video {
+                        ui.label(RichText::new("Blender が無いので、画像の連番です").color(WARN).size(12.0));
+                    }
+                }
                 if let Some(path) = j.result.as_ref().and_then(|r| r["path"].as_str())
                     && ui.small_button("場所を開く").on_hover_text(path).clicked()
                 {
@@ -940,6 +953,9 @@ impl App {
         }
         if let Some(id) = retry {
             self.act("やり直し", |k, s, _| k.retry(s, &id, None));
+        }
+        if let Some(id) = play {
+            self.act("動画を開く", |k, s, _| k.open_movie(s, &id));
         }
         if let Some(p) = show {
             self.act("場所を開く", |k, s, _| k.show_file(s, &p));
@@ -972,7 +988,7 @@ impl App {
         let mut settle = None;
         ui.horizontal(|ui| {
             if ui.button(format!("{time:.2} 秒に、右の欄の姿勢を記録")).clicked() {
-                keys.push(Keyframe { time, transform: node.transform });
+                keys.push(Keyframe { time, transform: node.transform, ease: Default::default() });
                 commit = true;
             }
             if !keys.is_empty()

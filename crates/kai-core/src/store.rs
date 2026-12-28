@@ -128,8 +128,8 @@ pub struct Tx<'a> {
     store: &'a Store,
     _lock: File,
     pub snap: Snapshot,
-    /// 形式 1 では表せないものを書く
-    format_2: bool,
+    /// 書くものを表せる、最も古い形式
+    format: u32,
 }
 
 impl Store {
@@ -357,7 +357,7 @@ impl Store {
     pub fn begin(&self) -> Result<Tx<'_>> {
         let lock = lock_file(&self.path(".lock")?, Duration::from_secs(10))?
             .ok_or_else(|| KaiError::new("busy", "ほかの界がこの作品に書き込み中です。少し待ってやり直してください"))?;
-        Ok(Tx { store: self, _lock: lock, snap: self.load()?, format_2: false })
+        Ok(Tx { store: self, _lock: lock, snap: self.load()?, format: BASE_VERSION })
     }
 
     // ---- リビジョン ----
@@ -520,12 +520,16 @@ impl Tx<'_> {
 
     /// 形式 1 では表せないものを書く前に呼ぶ。
     pub fn need_format_2(&mut self) {
-        self.format_2 = true;
+        self.need_format(WORLD_VERSION);
     }
 
     /// 世界の新しい版を書き、最後に `project.json` を差し替える。`state.seq` と `parent` はここで決める。
     pub fn commit_world<T: Serialize>(mut self, edit: &Edit, id: &str, mut state: WorldState, result: &T) -> Result<WorldRef> {
         self.need_format_2();
+        let keys = state.nodes.iter().map(|n| &n.keyframes).chain(state.cameras.iter().map(|c| &c.keyframes));
+        if keys.flatten().any(|k| !k.ease.is_linear()) {
+            self.need_format(FORMAT_VERSION);
+        }
         // 今の版が壊れていれば、読めた版を親にする
         let old = match self.snap.project.worlds.iter().any(|w| w.id == id) {
             true => Some(self.store.load_world(&self.snap.project, id)?.0),
@@ -575,11 +579,20 @@ impl Tx<'_> {
         Ok(w)
     }
 
+    fn need_format(&mut self, version: u32) {
+        self.format = self.format.max(version);
+    }
+
     /// 造形の世代は、造形を変えた呼び出し元が進める。世界の編集では進めない (ADR 0012)。
     fn finish(self, mut next: ProjectFile, state: SceneState) -> Result<Snapshot> {
-        if self.format_2 || state.nodes.iter().any(|n| !n.materials.is_empty() || n.material.as_ref().is_some_and(newer_material)) {
-            next.format_version = FORMAT_VERSION;
+        let mut format = self.format;
+        if state.nodes.iter().any(|n| !n.materials.is_empty() || n.material.as_ref().is_some_and(newer_material)) {
+            format = format.max(WORLD_VERSION);
         }
+        if state.nodes.iter().flat_map(|n| &n.keyframes).any(|k| !k.ease.is_linear()) {
+            format = FORMAT_VERSION;
+        }
+        next.format_version = next.format_version.max(format);
         if self.snap.warnings.is_empty() {
             // 壊れた世界があっても、読める版への道を残す。`project.json` の側は直さず、壊れていることを伝え続ける
             let mut keep = self.snap.project.clone();

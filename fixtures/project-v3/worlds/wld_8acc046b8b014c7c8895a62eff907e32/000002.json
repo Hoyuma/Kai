@@ -1,0 +1,310 @@
+{
+  "seq": 2,
+  "parent": {
+    "seq": 1,
+    "sha256": "36732fc5eacd0ee237d403955ca68c15382a13b922aba842b0d311cc41a7b3bc"
+  },
+  "created_at": "2026-12-28T14:25:58Z",
+  "origin": "cli",
+  "label": "世界を編集 (2 件)",
+  "name": "回り込み",
+  "environment": {
+    "sun_elevation_deg": 35.0,
+    "sun_azimuth_deg": 40.0,
+    "sun_intensity": 1.0,
+    "sky_intensity": 1.0,
+    "aerosol": 1.0,
+    "altitude_m": 0.0,
+    "ground_albedo": [
+      0.3,
+      0.3,
+      0.3
+    ],
+    "exposure_ev": 1.0
+  },
+  "terrain": null,
+  "roads": [],
+  "scatters": [],
+  "nodes": [
+    {
+      "id": "nod_2c024aba0c014fe1886adae0441ae226",
+      "name": "箱",
+      "parent": null,
+      "asset": "ast_2cb5aae27c7b4b9c90bf79a0048d68cb",
+      "revision": "rev_5b1e9ea75d074e5391957edb0272b3f2",
+      "transform": {
+        "translation": [
+          0.0,
+          0.5,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          -0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "material": null,
+      "visible": true,
+      "keyframes": [
+        {
+          "time": 0.0,
+          "transform": {
+            "translation": [
+              0.0,
+              0.5,
+              0.0
+            ],
+            "rotation": [
+              0.0,
+              -0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "ease": "smooth"
+        },
+        {
+          "time": 1.0,
+          "transform": {
+            "translation": [
+              1.0,
+              0.5,
+              0.0
+            ],
+            "rotation": [
+              0.0,
+              -0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "ease": "smooth"
+        },
+        {
+          "time": 3.0,
+          "transform": {
+            "translation": [
+              1.0,
+              0.5,
+              2.0
+            ],
+            "rotation": [
+              0.0,
+              -0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "lights": [],
+  "cameras": [
+    {
+      "id": "cam_3b0a5956776942b890439443af494b36",
+      "name": "前",
+      "transform": {
+        "translation": [
+          0.0,
+          2.0,
+          9.0
+        ],
+        "rotation": [
+          -0.08248054,
+          0.0,
+          0.0,
+          0.9965927
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "focal_length_mm": 35.0,
+      "sensor_height_mm": 24.0,
+      "near_m": 0.1,
+      "exposure_ev": null,
+      "keyframes": [
+        {
+          "time": 0.0,
+          "transform": {
+            "translation": [
+              0.0,
+              2.0,
+              9.0
+            ],
+            "rotation": [
+              -0.08248054,
+              0.0,
+              0.0,
+              0.9965927
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "ease": "smooth"
+        },
+        {
+          "time": 0.5,
+          "transform": {
+            "translation": [
+              0.6974319,
+              2.0,
+              8.972937
+            ],
+            "rotation": [
+              -0.08241852,
+              0.038643256,
+              0.003198214,
+              0.99584323
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "ease": "smooth"
+        },
+        {
+          "time": 1.0,
+          "transform": {
+            "translation": [
+              2.4135537,
+              2.0,
+              8.670338
+            ],
+            "rotation": [
+              -0.08172175,
+              0.1348702,
+              0.011162201,
+              0.98742443
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "ease": "smooth"
+        },
+        {
+          "time": 1.5,
+          "transform": {
+            "translation": [
+              4.5,
+              2.0,
+              7.7942286
+            ],
+            "rotation": [
+              -0.07967009,
+              0.25793716,
+              0.021347536,
+              0.9626346
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "ease": "smooth"
+        },
+        {
+          "time": 2.0,
+          "transform": {
+            "translation": [
+              6.301956,
+              2.0000002,
+              6.425368
+            ],
+            "rotation": [
+              -0.07635421,
+              0.37691122,
+              0.03119413,
+              0.92256975
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "ease": "smooth"
+        },
+        {
+          "time": 2.5,
+          "transform": {
+            "translation": [
+              7.4220753,
+              2.0,
+              5.0904627
+            ],
+            "rotation": [
+              -0.072975636,
+              0.46445554,
+              0.03843952,
+              0.8817472
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "ease": "smooth"
+        },
+        {
+          "time": 3.0,
+          "transform": {
+            "translation": [
+              7.7942286,
+              2.0,
+              4.5
+            ],
+            "rotation": [
+              -0.07143024,
+              0.49829635,
+              0.04124027,
+              0.8630746
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "ease": "smooth"
+        }
+      ]
+    }
+  ],
+  "active_camera": "cam_3b0a5956776942b890439443af494b36"
+}

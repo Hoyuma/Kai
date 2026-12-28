@@ -4,6 +4,7 @@
 mod app;
 mod commands;
 mod home;
+mod movie;
 mod panels;
 mod phone;
 mod settings;

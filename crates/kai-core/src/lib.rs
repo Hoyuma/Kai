@@ -8,6 +8,7 @@ pub mod finals;
 pub mod job;
 pub mod library;
 pub mod model;
+pub mod movie;
 pub mod paths;
 pub mod process;
 pub mod relay;

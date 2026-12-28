@@ -36,6 +36,9 @@ fn main() {
         fs::write("report.json", json!({"ok": true, "device": "fake"}).to_string()).unwrap();
         return;
     }
+    if req["mode"] == "movie" {
+        return movie(&req);
+    }
     let part = &req["parts"][0];
     match part["name"].as_str().unwrap_or("") {
         "crash" => {
@@ -108,6 +111,47 @@ fn main() {
     };
     let _ = asked;
     fs::write("report.json", json!({"ok": true, "measured": measured, "parts": parts, "warnings": []}).to_string()).unwrap();
+}
+
+/// 界が読む箱だけの MP4。幅で、失敗のしかたを選ぶ。
+fn movie(req: &Value) {
+    let int = |k: &str| req[k].as_u64().unwrap() as u32;
+    let (n, width, height) = (int("count"), int("width"), int("height"));
+    for i in 0..n {
+        assert!(fs::exists(format!("{}/frame-{i:05}.png", req["frames"].as_str().unwrap())).unwrap());
+    }
+    match width {
+        66 => {
+            fs::write("movie.mp4", b"half").unwrap();
+            fs::write("report.json", json!({"ok": false, "error": "わざと失敗"}).to_string()).unwrap();
+            exit(3);
+        }
+        68 => {
+            fs::write("movie.mp4", b"half").unwrap();
+            sleep(Duration::from_secs(60));
+        }
+        _ => {}
+    }
+    // 1 枚落とした変換のふりをする
+    let made = if width == 70 { n - 1 } else { n };
+    let chunk = |name: &[u8; 4], body: Vec<u8>| [&(body.len() as u32 + 8).to_be_bytes()[..], name, &body].concat();
+    let ints = |v: &[u32]| v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+    let mut entry = vec![0u8; 78];
+    entry[24..26].copy_from_slice(&(width as u16).to_be_bytes());
+    entry[26..28].copy_from_slice(&(height as u16).to_be_bytes());
+    let table = [
+        chunk(b"stsd", [ints(&[0, 1]), chunk(b"avc1", entry)].concat()),
+        chunk(b"stts", ints(&[0, 1, made, 1])),
+        chunk(b"stsz", ints(&[0, 100, made])),
+    ];
+    let minf = chunk(b"minf", chunk(b"stbl", table.concat()));
+    let media = [chunk(b"mdhd", ints(&[0, 0, 0, int("fps"), made, 0])), minf].concat();
+    let file = [chunk(b"ftyp", b"isom".to_vec()), chunk(b"moov", chunk(b"trak", chunk(b"mdia", media)))].concat();
+    fs::write("movie.mp4", file).unwrap();
+    for (k, i) in req["check"].as_array().unwrap().iter().enumerate() {
+        fs::copy(format!("{}/frame-{:05}.png", req["frames"].as_str().unwrap(), i.as_u64().unwrap()), format!("check-{k}.png")).unwrap();
+    }
+    fs::write("report.json", json!({"ok": true}).to_string()).unwrap();
 }
 
 /// 偽の SolidCraft。最初の箱だけを作り、本物と同じ並びで結果を返す。

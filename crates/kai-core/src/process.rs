@@ -149,10 +149,35 @@ pub fn open_gui(exe: &Path, args: &[String], cwd: &Path) -> Result<()> {
         .map_err(|e| KaiError::new("engine_unavailable", format!("アプリを起動できません: {e}")))
 }
 
+fn explorer() -> PathBuf {
+    std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from("C:\\Windows"), Into::into).join("explorer.exe")
+}
+
 /// フォルダをエクスプローラーで開く。
 pub fn explore(dir: &Path) -> Result<()> {
-    let windows = std::env::var_os("SystemRoot").map_or_else(|| std::path::PathBuf::from("C:\\Windows"), Into::into);
-    open_gui(&windows.join("explorer.exe"), &[dir.to_string_lossy().into_owned()], dir)
+    open_gui(&explorer(), &[dir.to_string_lossy().into_owned()], dir)
+}
+
+/// ファイルを、Windows で決めてあるアプリで開く。界が作った動画だけに使う。
+pub(crate) fn open_file(file: &Path) -> Result<()> {
+    open_gui(&explorer(), &[file.to_string_lossy().into_owned()], file.parent().unwrap_or(file))
+}
+
+/// 置き場所の空き (バイト)。分からなければ None。
+#[cfg(windows)]
+pub(crate) fn free_space(at: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = at.as_os_str().encode_wide().chain([0]).collect();
+    let mut free = 0u64;
+    // SAFETY: wide は 0 で終わり、free はこの呼び出しの間有効
+    let ok = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut())
+    };
+    (ok != 0).then_some(free)
+}
+#[cfg(not(windows))]
+pub(crate) fn free_space(_: &Path) -> Option<u64> {
+    None
 }
 
 #[cfg(windows)]

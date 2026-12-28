@@ -509,13 +509,7 @@ impl eframe::App for App {
             o.discard = o.discard.saturating_sub(1);
         }
         if self.studio.playing {
-            let d = self.studio.loaded.as_ref().map_or(0.0, |l| l.state.duration());
-            self.studio.time += ctx.input(|i| i.stable_dt).min(0.1);
-            if d <= 0.0 {
-                self.studio.playing = false;
-            } else if self.studio.time > d {
-                self.studio.time %= d;
-            }
+            self.studio.play(ctx.input(|i| i.stable_dt).min(0.1));
             ctx.request_repaint();
         }
         self.studio_step(&ctx);

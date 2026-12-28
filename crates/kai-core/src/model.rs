@@ -6,7 +6,9 @@ use serde_json::Value;
 
 pub const FORMAT: &str = "kai.project";
 /// 読める最も新しい形式。
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
+/// 世界か、形式 1 で表せないモデルのある作品の形式。
+pub const WORLD_VERSION: u32 = 2;
 /// 世界も自然物も無い作品の形式。古い界でも開けるように、必要になるまでこのまま書く。
 pub const BASE_VERSION: u32 = 1;
 

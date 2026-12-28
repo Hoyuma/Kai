@@ -1,5 +1,6 @@
 use crate::{Camera, Item, Renderer, Scene, WorldScene};
 use kai_core::geom::{Bounds, measure::model_bounds};
+use kai_core::movie::{Sequence, Shot};
 use kai_core::window::{Panorama, PanoramaRequest, faces};
 use kai_core::world::{Quality, View, WorldImage, WorldRequest};
 use kai_core::{KaiError, PreviewRenderer, PreviewRequest, Result};
@@ -332,6 +333,23 @@ impl PreviewRenderer for Headless {
                 Ok(Panorama { flat, faces: faces.collect::<Result<_>>()? })
             })
             .collect()
+    }
+
+    fn sequence(&self, s: Sequence) -> Result<()> {
+        self.adapter()?;
+        // 動画は長くかかるので、その間もほかの絵を描けるように、GPU の鍵は持ち続けない
+        let (device, queue, _) = self.0.lock().unwrap().clone().expect("set");
+        // 形とテクスチャを送るのは 1 度だけ。撮り直しは 1 枚ごとに全部終わらせる (`reflections_per_frame` の既定)
+        let mut r = Renderer::new(device.clone(), queue.clone());
+        r.resize(s.size);
+        for i in 0..s.count {
+            let (frame, view) = (s.next)(i)?;
+            let problems = r.render_world(&WorldScene { frame: &frame, view, quality: s.quality });
+            debug_assert_eq!((r.stats.reflections_waiting, r.stats.open_waiting), (0, 0));
+            let px = read(&device, &queue, r.output_texture(), s.size, 4)?;
+            (s.done)(i, Shot { png: png(s.size[0], s.size[1], px)?, problems })?;
+        }
+        Ok(())
     }
 
     fn render_world(&self, req: &WorldRequest) -> Result<WorldImage> {

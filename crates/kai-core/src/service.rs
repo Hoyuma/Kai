@@ -55,6 +55,10 @@ pub trait PreviewRenderer: Send + Sync {
     fn panorama(&self, _: &crate::window::PanoramaRequest) -> Result<Vec<crate::window::Panorama>> {
         Err(KaiError::new("unsupported", "この起動方法では、全周を描けません"))
     }
+    /// 続けて描く。1 枚ごとに、映り込みと日陰の光をそろえてから描く (契約 §20)
+    fn sequence(&self, _: crate::movie::Sequence) -> Result<()> {
+        Err(KaiError::new("unsupported", "この起動方法では、動画を描けません"))
+    }
     /// 描画に使っている WGSL。スマホの画面でも同じものを使う
     fn shader(&self) -> &'static str;
 }
@@ -1184,6 +1188,9 @@ impl Kai {
         }
         if job.kind == "aero" {
             return self.run_aero(store, owner, &job, &dir);
+        }
+        if job.kind == "movie" {
+            return self.run_movie(store, owner, &job, &dir);
         }
         owner.progress(Some(0.02), "Blender を起動しています");
         if job.kind == "world_render" {
