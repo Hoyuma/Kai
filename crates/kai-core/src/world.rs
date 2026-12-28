@@ -567,6 +567,7 @@ pub fn capabilities() -> Value {
         "hdri": ["lighting", "backdrop"], "haze": true, "lights": ["sun", "point", "spot"], "shadows": ["sun", "point", "spot"], "local_shadow_limit": SHADOW_LIGHTS, "ambient_occlusion": true,
         "textures": ["base_color", "metallic_roughness", "normal", "occlusion", "emissive"], "clearcoat": true, "reflections": "sky + surroundings of up to 8 glossy objects", "alpha": ["mask", "blend"], "cameras": true, "cycles_comparison": true,
         "camera_moves": ["dolly", "orbit", "truck"], "movie": {"format": "mp4 (needs Blender) or png_sequence", "fps": crate::movie::FPS, "max_frames": crate::movie::MAX_FRAMES, "audio": false},
+        "glb_transmission": {"constants": ["transmissionFactor", "ior"], "world_preview": "opaque via alpha blend, no refraction", "cycles": "forward GLB extensions", "transmission_texture": false},
         "not_implemented": ["refraction", "clouds", "precipitation", "water", "depth_of_field", "motion_blur", "movie_to_phone", "general_lod", "usd", "global_illumination"]})
 }
 
@@ -1465,6 +1466,9 @@ impl Kai {
         });
         if skewed {
             lost.push("斜めにゆがんだ配置は、近い位置・回転・拡大に直しました".into());
+        }
+        if models.iter().flat_map(|m| &m.parts).any(|p| p.material.transmission.is_some() || p.material.ior.is_some()) {
+            lost.push("GLB は元の透過・屈折率の係数を保持します。界の世界は屈折せず、OPAQUE の透過をアルファ混合で近似します".into());
         }
         Ok((glb::write_with(&nodes, cameras)?, lost))
     }

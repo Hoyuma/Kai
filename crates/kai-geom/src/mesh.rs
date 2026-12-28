@@ -78,6 +78,11 @@ pub struct Material {
     pub clearcoat: f32,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub clearcoat_roughness: f32,
+    /// 任意の GLB 拡張。元の GLB が保持し、作品 JSON や上書き用の材質には加えない。
+    #[serde(skip)]
+    pub transmission: Option<f32>,
+    #[serde(skip)]
+    pub ior: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -121,12 +126,32 @@ impl Default for Material {
             alpha_mode: AlphaMode::Opaque,
             clearcoat: 0.0,
             clearcoat_roughness: 0.0,
+            transmission: None,
+            ior: None,
         }
     }
 }
 
 impl Material {
+    /// 世界の表示だけで使う透過の近似。OPAQUE のテクスチャの A は無視する。
+    pub fn world_opacity(&self) -> Option<f32> {
+        self.transmission.filter(|t| self.alpha_mode == AlphaMode::Opaque && *t > 0.0).map(|t| 1.0 - 0.82 * t)
+    }
+
+    pub fn world_alpha_mode(&self) -> AlphaMode {
+        if self.world_opacity().is_some() { AlphaMode::Blend } else { self.alpha_mode }
+    }
+
+    pub(crate) fn check_optics(&self) -> Result<(), crate::GeomError> {
+        if self.transmission.is_some_and(|t| !(0.0..=1.0).contains(&t)) || self.ior.is_some_and(|v| !v.is_finite() || (v != 0.0 && v < 1.0))
+        {
+            return Err(crate::GeomError::new("invalid_argument", "透過は 0〜1、屈折率は 0 または 1 以上です"));
+        }
+        Ok(())
+    }
+
     pub fn check(&self) -> Result<(), crate::GeomError> {
+        self.check_optics()?;
         let unit = |v: f32| (0.0..=1.0).contains(&v);
         if !self.base_color.iter().all(|v| unit(*v))
             || ![self.metallic, self.roughness, self.clearcoat, self.clearcoat_roughness].into_iter().all(unit)

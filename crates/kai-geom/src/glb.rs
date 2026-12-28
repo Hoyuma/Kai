@@ -93,7 +93,7 @@ fn read_inner(bytes: &[u8]) -> Result<Model, GeomError> {
     warn(doc.animations().count() > 0, "アニメーションは読み込みません");
     warn(doc.skins().count() > 0, "スキン (骨) は読み込みません。初期姿勢の形状になります");
     warn(doc.cameras().count() > 0, "カメラは読み込みません");
-    let exts: Vec<&str> = doc.extensions_used().filter(|e| *e != CLEARCOAT).collect();
+    let exts: Vec<&str> = doc.extensions_used().filter(|e| !matches!(*e, CLEARCOAT | TRANSMISSION | IOR)).collect();
     warn(!exts.is_empty(), &format!("未対応の拡張を無視しました: {}", exts.join(", ")));
 
     let scene = doc.default_scene().or_else(|| doc.scenes().next()).ok_or_else(|| bad("シーンがありません"))?;
@@ -177,6 +177,15 @@ fn read_inner(bytes: &[u8]) -> Result<Model, GeomError> {
                     textures.normal.is_some() && prim.get(&gltf::Semantic::Tangents).is_some(),
                     "接線 (TANGENT) は使わず、UV から計算します",
                 );
+                let trans = m.extension_value(TRANSMISSION);
+                let transmission = optical_factor(trans, "transmissionFactor", 0.0, |v| (0.0..=1.0).contains(&v))?;
+                let ior = optical_factor(m.extension_value(IOR), "ior", 1.5, |v| v == 0.0 || v >= 1.0)?;
+                warn(trans.is_some_and(|t| t.get("transmissionTexture").is_some()), "透過のテクスチャは使いません。係数だけを使います");
+                warn(
+                    transmission.is_some_and(|v| v > 0.0) || ior.is_some(),
+                    "界は屈折を描きません。世界の OPAQUE は透過係数をアルファ混合で近似し、Cycles には元の材質を渡します",
+                );
+                warn(ior == Some(0.0), "特殊な屈折率 0 は GLB で保持しますが、Cycles での再現は未確認です");
                 let coat = m.extension_value(CLEARCOAT);
                 let coat_factor = |k: &str| coat.and_then(|c| c[k].as_f64()).unwrap_or(0.0).clamp(0.0, 1.0) as f32;
                 warn(
@@ -206,6 +215,8 @@ fn read_inner(bytes: &[u8]) -> Result<Model, GeomError> {
                         },
                         clearcoat: coat_factor("clearcoatFactor"),
                         clearcoat_roughness: coat_factor("clearcoatRoughnessFactor"),
+                        transmission,
+                        ior,
                     },
                     textures,
                 });
@@ -223,6 +234,22 @@ fn read_inner(bytes: &[u8]) -> Result<Model, GeomError> {
 }
 
 const CLEARCOAT: &str = "KHR_materials_clearcoat";
+const TRANSMISSION: &str = "KHR_materials_transmission";
+const IOR: &str = "KHR_materials_ior";
+
+// f32 に丸めてから判定すると、範囲外の値が 0 や 1 になって通ってしまう。
+fn optical_factor(ext: Option<&Value>, key: &str, default: f64, valid: impl Fn(f64) -> bool) -> Result<Option<f32>, GeomError> {
+    let Some(ext) = ext else { return Ok(None) };
+    let invalid = || bad(format!("GLB の {key} が不正です"));
+    let v = match ext.as_object().ok_or_else(invalid)?.get(key) {
+        Some(value) => value.as_f64().ok_or_else(invalid)?,
+        None => default,
+    };
+    if !valid(v) || !(v as f32).is_finite() || (v != 0.0 && v as f32 == 0.0) {
+        return Err(invalid());
+    }
+    Ok(Some(v as f32))
+}
 
 /// 使える画像と、使えなかった理由。画像が壊れていても、形状は読めるようにする。
 fn read_images(doc: &gltf::Document, blob: &[u8]) -> (HashMap<usize, Arc<Image>>, Vec<String>) {
@@ -298,7 +325,7 @@ pub fn write_with(nodes: &[ExportNode], cameras: &[ExportCamera]) -> Result<Vec<
     let mut out_nodes: Vec<Value> = Vec::new();
     let (mut images, mut samplers, mut textures) = (Vec::<Value>::new(), Vec::<Value>::new(), Vec::<Value>::new());
     let (mut image_ids, mut mesh_ids) = (HashMap::<*const Image, usize>::new(), HashMap::<*const Model, usize>::new());
-    let mut coated = false;
+    let mut used = [false; 3];
     let mut push = |bytes: Vec<u8>, target: u32, mut acc: Value| -> usize {
         views.push(json!({"buffer": 0, "byteOffset": bin.len(), "byteLength": bytes.len()}));
         if target != 0 {
@@ -355,9 +382,18 @@ pub fn write_with(nodes: &[ExportNode], cameras: &[ExportCamera]) -> Result<Vec<
                     AlphaMode::Blend => mat["alphaMode"] = json!("BLEND"),
                 }
                 if p.material.clearcoat > 0.0 {
-                    coated = true;
+                    used[0] = true;
                     mat["extensions"][CLEARCOAT] =
                         json!({"clearcoatFactor": p.material.clearcoat, "clearcoatRoughnessFactor": p.material.clearcoat_roughness});
+                }
+                p.material.check_optics()?;
+                if let Some(t) = p.material.transmission {
+                    used[1] = true;
+                    mat["extensions"][TRANSMISSION] = json!({"transmissionFactor": t});
+                }
+                if let Some(ior) = p.material.ior {
+                    used[2] = true;
+                    mat["extensions"][IOR] = json!({"ior": ior});
                 }
                 let mut texture = |t: &Texture| -> Result<Value, GeomError> {
                     let source = match image_ids.get(&Arc::as_ptr(&t.image)) {
@@ -447,8 +483,9 @@ pub fn write_with(nodes: &[ExportNode], cameras: &[ExportCamera]) -> Result<Vec<
             doc[k] = json!(v);
         }
     }
-    if coated {
-        doc["extensionsUsed"] = json!([CLEARCOAT]);
+    let extensions: Vec<_> = [CLEARCOAT, TRANSMISSION, IOR].into_iter().zip(used).filter_map(|(name, yes)| yes.then_some(name)).collect();
+    if !extensions.is_empty() {
+        doc["extensionsUsed"] = json!(extensions);
     }
     let mut text = serde_json::to_vec(&doc).expect("json");
     text.resize(text.len().next_multiple_of(4), b' ');

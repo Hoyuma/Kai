@@ -29,7 +29,7 @@ struct Material {
   base: vec4f,
   emissive: vec4f, // w: 透け方 (0 不透明, 1 切り抜き, 2 半透明)
   params: vec4f,   // 金属, 粗さ, クリアコート, その粗さ
-  maps: vec4f,     // 法線の強さ, occlusion の効き, 0, 0
+  maps: vec4f,     // 法線の強さ, occlusion の効き, 透過の近似アルファ (0 は使わない), 0
   sets: vec4u,     // テクスチャごとに UV1 を使うか (ビット)、テクスチャがあるか (ビット)
 };
 @group(0) @binding(0) var<uniform> f: Frame;
@@ -289,7 +289,7 @@ fn open_at(clip: vec2f, depth: f32) -> vec4f {
   var alpha = 1.0;
   let spread = fwidth(base.a);
   if (m.emissive.w > 1.5) {
-    alpha = base.a;
+    alpha = select(base.a, m.maps.z, m.maps.z > 0.0);
   } else if (m.emissive.w > 0.5) {
     // 切り抜きの縁を、MSAA の標本の数に振り分ける
     alpha = clamp((base.a - 0.5) / max(spread, 1e-4) + 0.5, 0.0, 1.0);

@@ -13,6 +13,8 @@
 
 ## 2. GLB の対応範囲
 
+透過・屈折率の係数と世界での近似は [補足](transmission.md) に従う。
+
 | 読む | 警告して無視する | 断る |
 |---|---|---|
 | 三角形リスト、位置・法線・UV0・UV1、インデックス、ノードの階層と変換、baseColor・metallic・roughness・emissive の係数とテクスチャ、normal・occlusion のテクスチャ、alphaMode、clearcoat の係数、doubleSided | 読めない・大きすぎるテクスチャ、頂点カラー、スキン、モーフ、アニメーション、カメラ、ライト、三角形以外 | 外部 URI の参照、範囲外のアクセサ、sparse、未対応の必須拡張、上限超え |
