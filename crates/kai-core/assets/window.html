@@ -97,7 +97,7 @@ async function stand(n){
   chips.forEach((b,i)=>b.setAttribute("aria-pressed",i===n));chips[n].scrollIntoView({inline:"center",block:"nearest"});
   $("where").textContent=p.name;$("flat").src=p.flat;$("flat").alt=D.world+"、"+p.name;$("flat").hidden=false;cv.classList.remove("on");
   // 頼めるのは場所の番号だけ。見回した向きは送らない
-  const up=/^\/s\/(shf_[0-9a-f]{32})$/.exec(location.pathname);$("ask").hidden=!up;if(up)$("ask").href="/#irai/"+up[1]+"/"+n;
+  const up=/^\/s\/(shf_[0-9a-f]{32})$/.exec(new URL(document.URL).pathname);$("ask").hidden=!up;if(up)$("ask").href="/#irai/"+up[1]+"/"+n;
   if(!G)return plain("この端末では全周を描けません");
   say("見回す用意をしています…",true);
   try{if(!await load(n))return}

@@ -396,7 +396,7 @@ fn e2e_ui_shows_requests_from_the_phone_and_a_person_can_turn_them_off() {
     let link = std::sync::Arc::new(Canned::default());
     let ask = |n: u32, state: &str, place: &str| {
         serde_json::json!({"id": format!("ask_{n:032x}"), "about": {"project": "雪山の道路", "model": "峠", "place": place}, "shape": "tall",
-            "quality": "high", "state": state, "reason": "", "created": 1_798_400_000_000u64, "changed": 1_798_400_000_000u64})
+            "quality": "high", "state": state, "reason": if state == "failed" { "changed" } else { "" }, "created": 1_798_400_000_000u64, "changed": 1_798_400_000_000u64})
     };
     *link.asks.lock().unwrap() =
         vec![ask(4, "waiting", "谷"), ask(3, "taken", "入口"), ask(2, "failed", "見晴らし"), ask(1, "done", "入口")];
@@ -407,7 +407,8 @@ fn e2e_ui_shows_requests_from_the_phone_and_a_person_can_turn_them_off() {
     let accepts = || link.config.lock().unwrap().as_ref().unwrap().accept_asks;
     assert!(accepts(), "受け取りは入から始まる");
     click(&mut h, "一覧を読み直す");
-    for label in ["待機", "実行中", "失敗", "完了", "峠・谷", "峠・見晴らし"] {
+    for label in ["待機", "実行中", "失敗", "完了", "峠・谷", "峠・見晴らし", "窓に出した後に、世界が変わりました"]
+    {
         assert!(h.query_by_label(label).is_some(), "{label}");
     }
     shoot(&mut h, "phone-asks-window.png");

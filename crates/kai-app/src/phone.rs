@@ -465,6 +465,17 @@ impl App {
                         show = Some(path.to_string())
                     }
                     Some((None, why)) if a["state"] == "failed" => drop(ui.label(RichText::new(why).color(MUTED).size(12.0))),
+                    None if a["state"] == "failed" => {
+                        let why = match a["reason"].as_str() {
+                            Some("changed") => "窓に出した後に、世界が変わりました",
+                            Some("missing") => "窓を出した作品か、描いた絵が見つかりません",
+                            Some("incomplete") => "描けないものがありました",
+                            Some("interrupted") => "描いている途中で、界が閉じました",
+                            Some("full") => "預かり先に絵を置けませんでした",
+                            _ => "作品を開くと、「処理」に理由があります",
+                        };
+                        ui.label(RichText::new(why).color(MUTED).size(12.0));
+                    }
                     _ => {}
                 }
             });
