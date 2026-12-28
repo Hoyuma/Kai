@@ -282,3 +282,24 @@ fn camera_moves_become_keys_that_can_be_changed_and_undone() {
     }
     assert_eq!(keys(Some(9)), k);
 }
+
+#[test]
+fn an_orbit_keeps_its_distance_whatever_the_angle() {
+    let (b, _, w, cam) = film(0);
+    let store = &b.store;
+    for (i, (deg, ease)) in
+        [(3, "smooth"), (30, "smooth"), (45, "smooth"), (-75, "smooth"), (300, "smooth"), (12, "linear"), (200, "linear")]
+            .into_iter()
+            .enumerate()
+    {
+        let op = json!([{"op": "move_camera", "camera_id": cam, "kind": "orbit", "amount": deg, "seconds": 2, "look_at": [0, 2, 0], "ease": ease}]);
+        edit(&b.kai, &w, 2 + 2 * i as u64, op).unwrap();
+        let c = b.kai.world(store, &w).unwrap().1.cameras[0].clone();
+        for k in 0..=200 {
+            let [x, _, z] = c.pose(Some(k as f32 / 100.0)).translation;
+            let off = (x.hypot(z) / 8.0 - 1.0).abs();
+            assert!(off <= 0.002, "{deg} 度 ({ease}) の {k}: {:.3}%", off * 100.0);
+        }
+        call(&b.kai, "world_undo", json!({"world_id": w, "base_generation": 3 + 2 * i})).unwrap();
+    }
+}

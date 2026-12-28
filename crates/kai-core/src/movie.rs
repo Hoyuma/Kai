@@ -152,7 +152,9 @@ impl Move {
                 // 画面の中央に中心が来る向きから始める。look_at を省いたときは、もう中央にある
                 let first = look_at(at, center).ok_or_else(|| KaiError::invalid("カメラの位置と look_at が同じです"))?;
                 let first = if target.is_none() { turn } else { first };
-                let n = (self.amount.abs() / if self.ease == Ease::Smooth { 10.0 } else { 5.0 }).ceil().max(2.0) as u32;
+                // 滑らかな動きは、区間が 6 つ以上なら、どの角度でも中心までの距離のずれが 0.2% に収まる (契約 §20)
+                let (step, least) = if self.ease == Ease::Smooth { (10.0, 6.0) } else { (5.0, 2.0) };
+                let n = (self.amount.abs() / step).ceil().max(least) as u32;
                 (0..=n)
                     .map(|i| {
                         let u = i as f32 / n as f32;

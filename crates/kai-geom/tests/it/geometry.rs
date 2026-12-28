@@ -151,6 +151,22 @@ fn smooth_motion_passes_every_key_without_stopping_and_rests_at_the_ends() {
 }
 
 #[test]
+fn smooth_scale_stays_between_the_keys_on_every_axis() {
+    // 1 つの軸の大きな変化が、別の軸の拡大率を 0 や負にしない
+    let key = |time: f32, scale| Keyframe { time, transform: Transform { scale, ..Default::default() }, ease: Ease::Smooth };
+    let keys = [key(0.0, [1.0, 1.0, 9.0]), key(1.0, [1.0, 10.0, 0.1]), key(2.0, [17.0, 10.0, 9.0]), key(2.1, [0.01, 1.0, 9.0])];
+    for i in 0..=210 {
+        let t = i as f32 / 100.0;
+        let s = sample(&keys, t).unwrap().scale;
+        let j = keys.partition_point(|k| k.time <= t).clamp(1, keys.len() - 1);
+        let (a, b) = (keys[j - 1].transform.scale, keys[j].transform.scale);
+        for k in 0..3 {
+            assert!(s[k] >= a[k].min(b[k]) - 1e-4 && s[k] <= a[k].max(b[k]) + 1e-4, "{t} 秒の {k} 軸: {s:?}");
+        }
+    }
+}
+
+#[test]
 fn raycast_hits_nearest_surface() {
     let m = model(Primitive::Box { size: [2.0; 3] });
     let w = Mat4::from_translation(Vec3::new(5.0, 0.0, 0.0));

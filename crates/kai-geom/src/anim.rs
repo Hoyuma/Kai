@@ -55,6 +55,12 @@ fn speed(keys: &[Keyframe], i: usize, k: usize) -> Vec4 {
     let (before, after) = (now - at(i - 1), at(i + 1) - now);
     let [h, g] = [keys[i].time - keys[i - 1].time, keys[i + 1].time - keys[i].time].map(|t| t.max(1.0e-6));
     let v = (before + after) / (h + g);
+    if k == 2 {
+        // 拡大率は軸ごとに独立。間のキーの値の外 (0 や負) へ出ないよう、軸ごとに速さを抑える
+        let (a, b) = (before / h, after / g);
+        let most = 3.0 * a.abs().min(b.abs());
+        return Vec4::select(a.cmpgt(Vec4::ZERO) ^ b.cmpgt(Vec4::ZERO), Vec4::ZERO, v.clamp(-most, most));
+    }
     // 片方の区間がずっと遅いとき、行き過ぎて戻らないようにする
     v.clamp_length_max(3.0 * (before.length() / h).min(after.length() / g))
 }
