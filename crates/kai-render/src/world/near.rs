@@ -39,7 +39,9 @@ pub(crate) struct Candidate {
     pub who: String,
     pub instance: u32,
     pub center: Vec3,
-    /// 画面での半径 (画素)
+    /// いま視野に入っているか
+    pub seen: bool,
+    /// 画面の中心に置いたときの半径 (画素)。向きによらない
     pub pixels: f32,
 }
 
@@ -282,7 +284,7 @@ mod tests {
         pixels
             .iter()
             .enumerate()
-            .map(|(i, p)| Candidate { who: i.to_string(), instance: i as u32, center: Vec3::ZERO, pixels: *p })
+            .map(|(i, p)| Candidate { who: i.to_string(), instance: i as u32, center: Vec3::ZERO, seen: true, pixels: *p })
             .collect()
     }
 

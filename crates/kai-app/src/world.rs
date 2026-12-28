@@ -128,7 +128,7 @@ impl Studio {
         }
     }
 
-    fn state(&self) -> Option<&WorldState> {
+    pub fn state(&self) -> Option<&WorldState> {
         self.draft.as_ref().or(self.loaded.as_ref().map(|l| &l.state))
     }
 }
@@ -505,7 +505,10 @@ impl App {
             let name = format!("カメラ {}", s.cameras.len() + 1);
             self.world_ops("カメラを置く", vec![camera_op(None, &name, v.pose, 35.0, None)]);
         }
-        let Some(id) = self.shot() else { return };
+        let Some(id) = self.shot() else {
+            self.window_ui(ui);
+            return;
+        };
         section(ui, "撮る");
         let mut look = self.studio.through.is_some();
         if ui.checkbox(&mut look, "カメラから見る").changed() {
@@ -525,6 +528,7 @@ impl App {
                 }
             }
         });
+        self.window_ui(ui);
         section(ui, "まだできないこと");
         ui.label(RichText::new("被写界深度、モーションブラー、動画の書き出し、カット編集は未実装です。").color(MUTED).size(12.0));
     }
@@ -551,6 +555,41 @@ impl App {
 
     pub fn world_duration(&self) -> f32 {
         self.studio.loaded.as_ref().map_or(0.0, |l| l.state.duration())
+    }
+
+    /// 世界を窓に出せない理由。
+    pub fn window_blocked(&self) -> Option<&'static str> {
+        let Some(s) = self.studio.state().filter(|_| self.studio.loaded.is_some()) else {
+            return Some("「世界」で世界を開くと使えます");
+        };
+        if !self.phone.on {
+            Some("先に「スマホへ送る」で宛先を設定してください")
+        } else if s.cameras.is_empty() {
+            Some("先に「撮影」で、立つ場所へカメラを置いてください")
+        } else if self.phone.busy || self.studio.busy || self.studio.draft.is_some() {
+            Some("進んでいる処理が終わるのを待っています")
+        } else {
+            None
+        }
+    }
+
+    /// 世界をスマホで見回せるようにする。出すのは人だけ (INV-018)。
+    pub fn window_ui(&mut self, ui: &mut egui::Ui) {
+        section(ui, "スマホの窓");
+        let why = self.window_blocked();
+        let b = ui.add_enabled(why.is_none(), egui::Button::new("スマホの窓に出す"));
+        if b.on_hover_text("カメラの場所ごとに全周を描いて送り、人が外すまで棚に置く。送るのは画像と名前だけ").clicked()
+        {
+            self.run(&ui.ctx().clone(), crate::commands::Cmd::Window);
+        }
+        if self.phone.showing {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new("描いて送っています").color(MUTED).size(12.0));
+            });
+        } else if let Some(why) = why {
+            ui.label(RichText::new(why).color(MUTED).size(12.0));
+        }
     }
 
     // ---- 右 ----

@@ -322,9 +322,11 @@ impl kai_core::relay::Link for Canned {
         self.sent.lock().unwrap().push(format!("{} {}", r.method, r.path));
         let id = "0".repeat(32);
         let v = match (r.method, r.path) {
-            ("GET", "/api/pc/state") => serde_json::json!({"replies": 0, "shelf": *self.shelf.lock().unwrap(), "shelf_ready": true,
+            ("GET", "/api/pc/state") => {
+                serde_json::json!({"replies": 0, "shelf": *self.shelf.lock().unwrap(), "shelf_ready": true, "window": true,
                 "reviews": [{"id": format!("shr_{id}"), "title": "試作車 r1・r3", "size": 1, "expires": 1_799_000_000_000u64, "state": "ready"}],
-                "devices": [{"id": format!("dev_{id}"), "name": "iPhone", "created": 1_798_400_000_000u64, "seen": 1_798_400_000_000u64}]}),
+                "devices": [{"id": format!("dev_{id}"), "name": "iPhone", "created": 1_798_400_000_000u64, "seen": 1_798_400_000_000u64}]})
+            }
             ("GET", _) => serde_json::json!({"replies": [], "next": 0}),
             _ => serde_json::json!({}),
         };
@@ -395,6 +397,55 @@ impl kai_core::PreviewRenderer for Blank {
     fn shader(&self) -> &'static str {
         ""
     }
+    fn panorama(&self, r: &kai_core::window::PanoramaRequest) -> kai_core::Result<Vec<kai_core::window::Panorama>> {
+        Ok(r.views.iter().map(|_| kai_core::window::Panorama { faces: vec![vec![255]; 6], flat: vec![255] }).collect())
+    }
+}
+
+// Integrity: INV-018
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_ui_puts_a_world_in_the_window_only_when_asked() {
+    let d = tempfile::tempdir().unwrap();
+    let link = std::sync::Arc::new(Canned::default());
+    let kai = Kai::new(d.path().into(), "ui").with_link(link.clone()).with_renderer(std::sync::Arc::new(Blank));
+    let store = kai.create_project("画面").unwrap();
+    let id = kai.create_world(&store, &Default::default(), "峠").unwrap().world_id;
+    kai.relay_setup("https://kai-review.example.workers.dev").unwrap();
+    let mut h = open_with(kai.clone(), d.path());
+    let sent = |what: &str| link.sent.lock().unwrap().iter().filter(|s| s.starts_with(what)).count();
+
+    click(&mut h, "世界");
+    wait_world(&mut h);
+    click(&mut h, "撮影");
+    // 立つ場所が無ければ、理由を出し、押しても操作の一覧から選んでも送らない
+    let why = "先に「撮影」で、立つ場所へカメラを置いてください";
+    assert!(h.query_by_label(why).is_some());
+    assert_eq!(h.state().blocked(crate::commands::Cmd::Window), Some(why));
+    let ctx = h.ctx.clone();
+    h.state_mut().run(&ctx, crate::commands::Cmd::Window);
+    settle(&mut h);
+    click(&mut h, "スマホの窓に出す");
+    assert_eq!(sent("PUT"), 0);
+    click(&mut h, "いまの視点にカメラを置く");
+    wait_world(&mut h);
+    assert_eq!(sent("PUT"), 0);
+    click(&mut h, "スマホの窓に出す");
+    assert_eq!((sent("PUT /api/pc/shelf/shf_"), sent("POST /api/pc/shelf/shf_")), (3, 1), "説明・中身・表紙、最後に確定");
+
+    // 出した後に世界が変われば知らせ、外すときは 1 度聞き返す
+    let project = store.load().unwrap().project;
+    *link.shelf.lock().unwrap() =
+        vec![serde_json::json!({"id": format!("shf_{}", "0".repeat(32)), "size": 1, "created": 1_798_400_000_000u64, "group": "",
+        "item": kai_core::relay::shelf_item(&project.id, &id), "seq": project.worlds[0].generation - 1,
+        "about": {"kind": "world", "project": "画面", "model": "峠", "places": ["カメラ 1"]}})];
+    click(&mut h, "スマホへ送る");
+    click(&mut h, "一覧を読み直す");
+    assert!(h.query_by_label("世界「峠」").is_some() && h.query_by_label("出した後に、世界が変わっています").is_some());
+    click(&mut h, "棚から外す");
+    assert_eq!(sent("DELETE"), 0);
+    click(&mut h, "本当に棚から外す");
+    assert_eq!(sent("DELETE /api/pc/shelf/shf_"), 1);
 }
 
 // Integrity: INV-015

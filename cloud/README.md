@@ -6,7 +6,7 @@
 |---|---|
 | `worker.mjs` | 受け渡しの全部。Worker 1 つと、SQLite の Durable Object 1 種類 (`Relay`) |
 | `page.mjs` | 端末の登録・棚の骨組み・終了の画面 |
-| `app.mjs`・`sw.mjs` | 棚の画面と、圏外用の部品 ([ADR 0017](../docs/adr/0017-phone-shelf.md)、契約 §13) |
+| `app.mjs`・`sw.mjs` | 窓・棚・依頼・設定の画面と、圏外用の部品 ([ADR 0017](../docs/adr/0017-phone-shelf.md)・[0021](../docs/adr/0021-phone-window.md)、契約 §13・§16) |
 | `icon.mjs` | ホーム画面のアイコン。登録していない端末にも見せる |
 | `wrangler.toml` | 配置の設定。アカウントや実際の宛先は書かない |
 | `local.mjs` | 試験用。Cloudflare に触れず、`worker.mjs` を Node で動かす (`cargo test -p kai-testkit relay`) |
@@ -24,13 +24,13 @@
 
 ## 更新の手順
 
-棚を足した版へ替えるときも同じ。表は足すだけなので、登録済みの端末・届いているレビュー・PC の鍵はそのまま残る (`shelf` の試験で確かめている)。
+棚や窓を足した版へ替えるときも同じ。表は足すだけで、窓では表も増えないので、登録済みの端末・届いているレビュー・PC の鍵はそのまま残る (`shelf` の試験で確かめている)。
 
 1. `npx wrangler whoami` でアカウントが合っているか、`npx wrangler r2 bucket info kai-shelf` でバケットがあるかを確かめる。
 2. `npx wrangler deployments list` で、今の版の ID を控える。
 3. `npx wrangler deploy --dry-run` の後に `npx wrangler deploy`。**`PC_KEY_HASH` は入れ直さない。** 宛先も変わらない。
 4. PC の界で「スマホ」→「一覧を読み直す」。端末とレビューが前のまま並び、「スマホの棚」に R2 や古い預かり先の警告が出なければよい。
-5. iPhone のホーム画面のアイコンから開き、登録し直さずに棚が出ることを確かめる。
+5. iPhone のホーム画面のアイコンから開き、登録し直さずに棚が出ることを確かめる。窓を足した版なら、PC の「撮影」で「スマホの窓に出す」を押し、「窓」から中に入れることも確かめる。
 6. おかしければ `npx wrangler rollback <控えた ID>`。足した表は、前の版では使われないだけで害は無い。棚は見えなくなるが、R2 の中身は残る。
 
 ## やめるとき

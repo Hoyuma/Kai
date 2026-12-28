@@ -5,7 +5,7 @@ import {sw} from './sw.mjs';
 
 const MB=1024*1024,DAY=86400_000;
 export const LIMITS={html:15*MB,chunk:MB,total:200*MB,days:30,replies:200,reply:256*1024,replyDays:90,codeMs:600_000,tries:10,devices:10,deviceDays:180,
-  shelf:200,shelfTotal:2_000_000_000,cover:MB,openMs:DAY,group:40,retryMs:600_000};
+  shelf:200,places:8,shelfTotal:2_000_000_000,cover:MB,openMs:DAY,group:40,retryMs:600_000};
 const CSP="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const HEAD={'cache-control':'no-store','x-robots-tag':'noindex, nofollow','x-content-type-options':'nosniff','referrer-policy':'no-referrer','content-security-policy':CSP};
 const json=(v,status=200,more)=>new Response(JSON.stringify(v),{status,headers:{...HEAD,'content-type':'application/json; charset=utf-8',...more}});
@@ -88,7 +88,7 @@ export class Relay {
     const u=this.one(`SELECT item,state FROM ups WHERE id=?`,id);if(!u)return json({ok:true});
     const now=this.one(`SELECT up FROM shelf WHERE item=?`,u.item)?.up;
     // 見ていた版がもう替わっていたら、外れていないのに「外した」と答えない
-    if(now&&now!==id&&u.state!=='open')return no(410,'gone','新しい決定版に替わっています。一覧を読み直してから外してください');
+    if(now&&now!==id&&u.state!=='open')return no(410,'gone','新しいものに替わっています。一覧を読み直してから外してください');
     this.ctx.storage.transactionSync(()=>{
       if(now===id)for(const o of this.all(`SELECT id FROM ups WHERE item=? AND state='open'`,u.item))this.drop(o.id);
       this.drop(id)});
@@ -120,6 +120,11 @@ export class Relay {
     if(m==='GET'&&path==='/')return html(page('app',this.reviews()));
     if(m==='GET'&&path==='/api/shelf')return json({shelf:!!this.env.SHELF,items:this.items(),reviews:this.reviews()});
     const [,r,id,tail,...rest]=path.split('/');
+    if(path==='/api/device'){
+      if(m==='GET')return json({name:device.name,created:device.created,until:device.seen+LIMITS.deviceDays*DAY});
+      // 自分の登録だけを外せる
+      if(m==='DELETE'){this.sql.exec(`DELETE FROM devices WHERE id=?`,device.id);return json({ok:true},200,{'set-cookie':'__Host-kai=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0'})}
+    }
     if(r==='s'&&UP.test(id)&&!rest.length)return this.shelf(q,m,id,tail);
     if(r==='api'&&id==='shelf'&&UP.test(tail)&&rest.length<2)return this.arrange(q,m,tail,rest[0]);
     if(r!=='r'||!ID.test(id)||rest.length)return no(404,'not_found','ありません');
@@ -136,7 +141,7 @@ export class Relay {
   async device(q){
     const secret=/(?:^|;\s*)__Host-kai=([0-9a-f]{64})(?:;|$)/.exec(q.headers.get('cookie')||'')?.[1];
     const d=secret&&this.one(`SELECT * FROM devices WHERE hash=?`,await sha(secret));
-    if(d&&this.now()-d.seen>3600_000)this.sql.exec(`UPDATE devices SET seen=? WHERE id=?`,this.now(),d.id);
+    if(d&&this.now()-d.seen>3600_000){d.seen=this.now();this.sql.exec(`UPDATE devices SET seen=? WHERE id=?`,d.seen,d.id)}
     return d;
   }
 
@@ -148,18 +153,20 @@ export class Relay {
   }
 
   reviews(){return this.all(`SELECT r.id,r.title,r.expires,i.item FROM reviews r LEFT JOIN review_item i ON i.review=r.id WHERE r.state='ready' ORDER BY r.created DESC`)}
-  items(){return this.all(`SELECT u.id,u.item,u.about,u.size,u.cover,u.created,s.grp FROM shelf s JOIN ups u ON u.id=s.up ORDER BY u.created DESC`)
+  items(){return this.all(`SELECT u.id,u.item,u.about,u.size,u.cover,u.seq,u.created,s.grp FROM shelf s JOIN ups u ON u.id=s.up ORDER BY u.created DESC`)
     .map(({about,grp,cover,...u})=>({...u,cover:cover>0,group:grp,about:JSON.parse(about)}))}
 
   // ---- 棚 (iPhone) ----
   async shelf(q,m,id,tail){
     const u=this.one(`SELECT u.* FROM shelf s JOIN ups u ON u.id=s.up WHERE s.up=?`,id);
-    if(m==='POST'&&tail==='reply')return u?this.reply(q,id):no(410,'gone','棚から外されたか、新しい決定版に替わりました');
+    if(m==='POST'&&tail==='reply')return u?this.reply(q,id):no(410,'gone','棚から外されたか、新しいものに替わりました');
     if(m!=='GET'||(tail!==undefined&&tail!=='cover'))return no(404,'not_found','ありません');
     const get=n=>this.env.SHELF.get(`${id}/${n}`);
     if(tail==='cover'){
       const o=u?.cover&&this.env.SHELF?await get('cover'):null;
-      return o?new Response(await o.arrayBuffer(),{headers:{...HEAD,'content-type':'image/png'}}):no(404,'not_found','ありません')}
+      if(!o)return no(404,'not_found','ありません');
+      const b=await o.arrayBuffer();
+      return new Response(b,{headers:{...HEAD,'content-type':new Uint8Array(b)[0]===0xff?'image/jpeg':'image/png'}})}
     if(!u)return html(page('gone'),404);
     // 最初の部分は先に読み、無ければ途中で切れた画面ではなく理由を返す
     let next=this.env.SHELF?await get(0):null,n=0;const all=this.names(u).length;
@@ -170,7 +177,7 @@ export class Relay {
       if(++n<all)next=await get(n);else c.close()}}));
   }
   async arrange(q,m,id,tail){
-    const has=()=>this.one(`SELECT item FROM shelf WHERE up=?`,id),gone=no(410,'gone','棚から外されたか、新しい決定版に替わりました。読み直してください');
+    const has=()=>this.one(`SELECT item FROM shelf WHERE up=?`,id),gone=no(410,'gone','棚から外されたか、新しいものに替わりました。読み直してください');
     if(m==='DELETE'&&tail===undefined)return this.remove(id);
     if(m!=='PUT'||tail!=='group')return no(404,'not_found','ありません');
     const v=await this.read(q),g=typeof v?.group==='string'?v.group.trim():null;
@@ -227,7 +234,7 @@ export class Relay {
     const key=[m,what,id===undefined?'':'id',n===undefined?'':/^\d+$/.test(n)?'n':n].filter(Boolean).join(' ');
     if(what==='reviews'&&id!==undefined&&!ID.test(id))return no(400,'invalid_argument','ID の形が正しくありません');
     switch(key){
-      case 'GET state':return json({shelf:this.items(),shelf_ready:!!this.env.SHELF,reviews:this.all(`SELECT id,title,size,created,expires,state FROM reviews WHERE state!='revoked' ORDER BY created DESC`),devices:this.all(`SELECT id,name,created,seen FROM devices ORDER BY created`),replies:this.one(`SELECT COUNT(*) n FROM replies`).n});
+      case 'GET state':return json({shelf:this.items(),shelf_ready:!!this.env.SHELF,window:true,reviews:this.all(`SELECT id,title,size,created,expires,state FROM reviews WHERE state!='revoked' ORDER BY created DESC`),devices:this.all(`SELECT id,name,created,seen FROM devices ORDER BY created`),replies:this.one(`SELECT COUNT(*) n FROM replies`).n});
       case 'PUT reviews id':return this.open(await this.read(q),id);
       case 'PUT reviews id n':return this.chunk(q,id,Number(n));
       case 'POST reviews id ready':return this.ready(id);
@@ -286,21 +293,22 @@ export class Relay {
     return no(404,'not_found','ありません');
   }
   // 前に置いたものより古い決定では、棚を戻さない。外した後も同じ
-  stale(item,seq){const c=this.one(`SELECT seq FROM seen WHERE item=?`,item);return c&&c.seq>seq?no(409,'conflict','これより新しい決定版を、前に棚へ置いています。いまの決定版を送ってください'):null}
+  stale(item,seq){const c=this.one(`SELECT seq FROM seen WHERE item=?`,item);return c&&c.seq>seq?no(409,'conflict','これより新しいものを、前に棚へ置いています。いまのものを送ってください'):null}
+  model(a){return whole(a.number,1,1e9)&&typeof a.note==='string'&&a.note.length<=1000&&Array.isArray(a.size)&&a.size.length===3&&a.size.every(Number.isFinite)&&whole(a.triangles,0,1e9)&&text(a.status,20)}
+  world(a){return Array.isArray(a.places)&&whole(a.places.length,1,LIMITS.places)&&a.places.every(p=>text(p,200))}
   shelfOpen(v,id){
     const a=v?.about;
     if(!v||!HASH.test(v.digest)||!HASH.test(v.item)||!whole(v.size,1,LIMITS.html)||!whole(v.cover,0,LIMITS.cover)||!whole(v.seq,1,1e9)
-      ||!a||!text(a.project,200)||!text(a.model,200)||!whole(a.number,1,1e9)||typeof a.note!=='string'||a.note.length>1000
-      ||!Array.isArray(a.size)||a.size.length!==3||!a.size.every(Number.isFinite)||!whole(a.triangles,0,1e9)||!text(a.status,20))return no(400,'invalid_argument','送る内容の説明が正しくありません');
+      ||!a||!text(a.project,200)||!text(a.model,200)||!(a.kind==='world'?this.world(a):a.kind===undefined&&this.model(a)))return no(400,'invalid_argument','送る内容の説明が正しくありません');
     const old=this.one(`SELECT * FROM ups WHERE id=?`,id);
     if(old){
       if(old.state==='gone')return no(410,'gone','棚から外したか、期限までに届かなかった送信です。送り直すときは、新しい依頼にしてください');
       return old.digest===v.digest&&old.size===v.size&&old.cover===v.cover&&old.item===v.item?json({state:old.state}):no(409,'conflict','同じ ID で違う内容が送られています')}
     const late=this.stale(v.item,v.seq);if(late)return late;
-    if(!this.one(`SELECT 1 x FROM shelf WHERE item=?`,v.item)&&this.one(`SELECT COUNT(*) n FROM shelf`).n>=LIMITS.shelf)return no(409,'limit_exceeded','棚に置けるのは 200 モデルまでです。使わないモデルを外してください');
+    if(!this.one(`SELECT 1 x FROM shelf WHERE item=?`,v.item)&&this.one(`SELECT COUNT(*) n FROM shelf`).n>=LIMITS.shelf)return no(409,'limit_exceeded','棚に置けるのは 200 個までです。使わないものを外してください');
     // 消し終わっていないものも、置いてある量に数える
-    if(this.one(`SELECT COALESCE(SUM(size+cover),0) n FROM ups WHERE dirty>0`).n+v.size+v.cover>LIMITS.shelfTotal)return no(409,'limit_exceeded','棚の合計が上限の 2 GB を超えます。使わないモデルを外してください');
-    const about={project:a.project,model:a.model,number:a.number,note:a.note,size:a.size,triangles:a.triangles,status:a.status};
+    if(this.one(`SELECT COALESCE(SUM(size+cover),0) n FROM ups WHERE dirty>0`).n+v.size+v.cover>LIMITS.shelfTotal)return no(409,'limit_exceeded','棚の合計が上限の 2 GB を超えます。使わないものを外してください');
+    const about={project:a.project,model:a.model,...(a.kind==='world'?{kind:'world',places:a.places}:{number:a.number,note:a.note,size:a.size,triangles:a.triangles,status:a.status})};
     this.sql.exec(`INSERT INTO ups VALUES(?,?,?,?,?,?,?,?,'open',1)`,id,v.item,v.digest,v.size,v.cover,v.seq,JSON.stringify(about),this.now());
     return json({state:'open'});
   }
@@ -323,7 +331,7 @@ export class Relay {
     if(this.one(`SELECT COUNT(*) n FROM parts WHERE up=?`,id).n!==this.names(u).length+(u.cover?1:0))return no(409,'conflict','まだ全部届いていません');
     const late=this.stale(u.item,u.seq);if(late)return late;
     const old=this.one(`SELECT up,grp FROM shelf WHERE item=?`,u.item);
-    if(!old&&this.one(`SELECT COUNT(*) n FROM shelf`).n>=LIMITS.shelf)return no(409,'limit_exceeded','棚に置けるのは 200 モデルまでです。使わないモデルを外してください');
+    if(!old&&this.one(`SELECT COUNT(*) n FROM shelf`).n>=LIMITS.shelf)return no(409,'limit_exceeded','棚に置けるのは 200 個までです。使わないものを外してください');
     this.ctx.storage.transactionSync(()=>{
       if(old)this.drop(old.up);
       this.sql.exec(`UPDATE ups SET state='ready' WHERE id=?`,id);

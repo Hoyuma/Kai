@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#141b2b">
+<title>界 窓</title>
+<style>
+:root{color-scheme:dark;--bg:#141b2b;--line:#ffffff40;--ink:#f1efec;--dim:#b3bbcb;--red:#d9322f;--snow:#e9e6e1;--l:max(env(safe-area-inset-left),16px);--r:max(env(safe-area-inset-right),16px)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif;overscroll-behavior:none;-webkit-text-size-adjust:100%}
+h1{font:700 28px/1.2 "Hiragino Mincho ProN","Yu Mincho",serif;margin:0;overflow-wrap:anywhere}p{margin:2px 0 0}
+#view{position:fixed;inset:0;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;outline-offset:-3px}
+#flat,#gl{position:absolute;inset:0;width:100%;height:100%;display:block}#flat{object-fit:cover}#gl{opacity:0;transition:opacity .4s}#gl.on{opacity:1}
+/* 平らな画像しか出せないときは、端まで見えるように収める */
+.plain #flat{object-fit:contain}
+.top,.low{position:fixed;left:0;right:0;padding-left:var(--l);padding-right:var(--r);pointer-events:none;transition:opacity .25s}
+.top{top:0;padding-top:calc(env(safe-area-inset-top) + 8px);padding-bottom:56px;background:linear-gradient(#141b2be0,#141b2b00)}
+.low{bottom:0;padding-top:64px;padding-bottom:calc(env(safe-area-inset-bottom) + 12px);background:linear-gradient(#141b2b00,#141b2be8 60%)}
+.top a,.low button{pointer-events:auto}.quiet .top,.quiet .low{opacity:0}.quiet .top a,.quiet .low button{pointer-events:none}
+a{display:inline-flex;align-items:center;min-height:44px;color:inherit;text-decoration:none;font-size:15px}
+button{font:inherit;color:inherit;min-height:44px;border:1px solid var(--line);background:#141b2bb8;border-radius:22px;padding:0 16px}
+button[aria-pressed=true]{background:var(--snow);color:#182036;border-color:var(--snow)}
+.row{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 calc(var(--r)*-1) 0 calc(var(--l)*-1);padding:3px var(--r) 3px var(--l)}.row::-webkit-scrollbar{display:none}.row button{flex:none;max-width:80vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:auto}
+#acts{margin-top:6px}#say{min-height:24px;color:var(--ink);font-size:14px;margin-bottom:8px;text-shadow:0 1px 3px #000}
+:focus-visible{outline:2px solid var(--snow);outline-offset:2px}[hidden]{display:none!important}
+@media (orientation:landscape) and (max-height:520px){h1{font-size:21px}.low{padding-top:40px}.top{padding-bottom:36px}#bar{display:flex;gap:16px;align-items:center;justify-content:space-between}#acts{margin-top:0;flex:none}}
+@media (prefers-reduced-motion:reduce){#gl,.top,.low{transition:none}}
+</style>
+</head>
+<body>
+<div id="view" tabindex="0" role="application" aria-label="世界を見回す。矢印キーで向き、プラスとマイナスで拡大"><img id="flat" alt="" draggable="false" hidden><canvas id="gl"></canvas></div>
+<div class="top"><a href="/">‹ 界へ戻る</a><h1 id="name">世界を読み込んでいます…</h1><p id="where"></p></div>
+<div class="low"><p id="say" role="status"></p><div id="bar"><div class="row" id="places"></div><div class="row" id="acts"><button id="tilt" aria-pressed="false" hidden>傾きで見回す</button><button id="home">最初の向き</button></div></div></div>
+<script type="application/json" id="data">/*KAI_DATA*/</script>
+<script>
+"use strict";
+const $=i=>document.getElementById(i),D=JSON.parse($("data").textContent),view=$("view"),cv=$("gl"),RAD=Math.PI/180;
+const calm=matchMedia("(prefers-reduced-motion:reduce)").matches;
+let place=0,yaw=0,pitch=0,fov=80,G=null,ready=false,tilt=null,turn=0,go=0,speed=[0,0],frame=0,timer=0;
+const say=(t,stay)=>{$("say").textContent=t;clearTimeout(timer);if(t&&!stay)timer=setTimeout(()=>$("say").textContent="",4500)};
+
+// ---- 描く ----
+// 画面の 1 点ごとに、見ている向きの色を 6 面の画像から取るだけ。z を反転するのは、GPU の立方体が左手系のため
+const VS="#version 300 es\nout vec2 p;void main(){p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(p,0,1);}";
+const FS="#version 300 es\nprecision highp float;in vec2 p;uniform vec2 t;uniform mat3 m;uniform samplerCube c;out vec4 o;void main(){vec3 d=m*vec3(p*t,-1);o=vec4(texture(c,d*vec3(1,1,-1)).rgb,1);}";
+function start(){
+  const g=cv.getContext("webgl2",{alpha:false,antialias:false,powerPreference:"low-power"});if(!g)return null;
+  const p=g.createProgram();
+  for(const [k,s] of [[g.VERTEX_SHADER,VS],[g.FRAGMENT_SHADER,FS]]){const x=g.createShader(k);g.shaderSource(x,s);g.compileShader(x);g.attachShader(p,x)}
+  g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))return null;
+  g.useProgram(p);
+  return {g,t:g.getUniformLocation(p,"t"),m:g.getUniformLocation(p,"m"),tex:null}}
+const open=async src=>{const i=new Image();i.src=src;await i.decode();return i};
+async function load(n){
+  const {g}=G,all=await Promise.all(D.places[n].faces.map(open));
+  if(n!==place)return false;
+  if(all[0].width>g.getParameter(g.MAX_CUBE_MAP_TEXTURE_SIZE))throw Error("size");
+  // 前の場所の画像を先に放す。2 か所分を同時に持つと、端末によってはメモリーが足りない
+  if(G.tex)g.deleteTexture(G.tex);
+  while(g.getError());
+  G.tex=g.createTexture();g.bindTexture(g.TEXTURE_CUBE_MAP,G.tex);
+  all.forEach((i,k)=>g.texImage2D(g.TEXTURE_CUBE_MAP_POSITIVE_X+k,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,i));
+  g.generateMipmap(g.TEXTURE_CUBE_MAP);
+  g.texParameteri(g.TEXTURE_CUBE_MAP,g.TEXTURE_MIN_FILTER,g.LINEAR_MIPMAP_LINEAR);
+  if(g.getError()||g.isContextLost())throw Error("gpu");
+  return true}
+
+// ---- 向き ----
+const mul=(a,b)=>[a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1],a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3],a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]];
+const about=(k,deg)=>{const q=[0,0,0,Math.cos(deg*RAD/2)];q[k]=Math.sin(deg*RAD/2);return q};
+// 端末の向き (W3C の Z-X'-Y'')。画面の回転を打ち消し、端末の背中の向こうを見る
+const held=e=>mul(mul(mul(mul(about(1,e.alpha||0),about(0,e.beta||0)),about(2,-(e.gamma||0))),about(0,-90)),about(2,-(screen.orientation?.angle??window.orientation??0)));
+const matrix=([x,y,z,w])=>[1-2*(y*y+z*z),2*(x*y+z*w),2*(x*z-y*w),2*(x*y-z*w),1-2*(x*x+z*z),2*(y*z+x*w),2*(x*z+y*w),2*(y*z-x*w),1-2*(x*x+y*y)];
+const heading=q=>{const m=matrix(q);return Math.atan2(m[6],m[8])/RAD};
+const now=()=>tilt?mul(about(1,turn),tilt):mul(about(1,yaw),about(0,pitch));
+function paint(){
+  frame=0;if(!ready)return;
+  const {g}=G,s=Math.min(devicePixelRatio||1,2.5),w=Math.round(view.clientWidth*s),h=Math.round(view.clientHeight*s);
+  if(!w||!h)return;
+  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
+  // 長い辺の画角を決める。縦でも横でも、見える広さが変わりすぎない
+  const k=Math.tan(fov*RAD/2)/Math.max(w,h);
+  g.viewport(0,0,w,h);g.uniform2f(G.t,w*k,h*k);g.uniformMatrix3fv(G.m,false,matrix(now()));g.drawArrays(g.TRIANGLES,0,3)}
+const draw=()=>{frame||=requestAnimationFrame(paint)};
+const look=(dx,dy)=>{if(tilt)turn+=dx;else{yaw=(yaw+dx)%360;pitch=Math.max(-89,Math.min(89,pitch+dy))}draw()};
+const zoom=v=>{fov=Math.max(25,Math.min(105,v));draw()};
+const per=()=>fov/Math.max(view.clientWidth,view.clientHeight);
+
+// ---- 場所 ----
+const chips=D.places.map((p,i)=>{const b=document.createElement("button");b.textContent=p.name;b.onclick=()=>stand(i);return b});
+// 描けないときは、平らな画像のまま、理由を言う
+function plain(why){ready=false;document.body.className="plain";cv.classList.remove("on");$("acts").hidden=true;say(why+"。平らな画像で見ています",true)}
+async function stand(n){
+  place=n;ready=false;const p=D.places[n];cancelAnimationFrame(go);
+  chips.forEach((b,i)=>b.setAttribute("aria-pressed",i===n));chips[n].scrollIntoView({inline:"center",block:"nearest"});
+  $("where").textContent=p.name;$("flat").src=p.flat;$("flat").alt=D.world+"、"+p.name;$("flat").hidden=false;cv.classList.remove("on");
+  if(!G)return plain("この端末では全周を描けません");
+  say("見回す用意をしています…",true);
+  try{if(!await load(n))return}
+  catch(e){if(n===place)plain(e.message==="size"?"この端末には画像が大きすぎます":"全周の画像を開けませんでした");return}
+  document.body.className="";$("acts").hidden=false;yaw=0;pitch=p.pitch;fov=80;if(tilt)turn=-heading(tilt);
+  ready=true;paint();cv.classList.add("on");say(tilt?"端末を動かすと、見回せます":"指で見回す・2 本の指で拡大・軽く触ると文字を隠す")}
+
+// ---- 指 ----
+const at=new Map;let moved=0,since=0,apart=0;
+const gap=()=>{const [a,b]=[...at.values()];return Math.hypot(a.x-b.x,a.y-b.y)};
+view.onpointerdown=e=>{view.setPointerCapture(e.pointerId);cancelAnimationFrame(go);if(!at.size){moved=0;since=e.timeStamp}at.set(e.pointerId,{x:e.clientX,y:e.clientY});speed=[0,0];if(at.size===2){apart=gap();moved=99}};
+view.onpointermove=e=>{
+  const p=at.get(e.pointerId);if(!p)return;
+  const dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;moved+=Math.abs(dx)+Math.abs(dy);
+  if(at.size===2){const d=gap();if(d>0&&apart>0)zoom(fov*apart/d);apart=d;return}
+  if(at.size===1){const k=per();speed=[dx*k,dy*k,e.timeStamp];look(dx*k,dy*k)}};
+const up=e=>{
+  if(!at.delete(e.pointerId)||at.size)return;
+  if(e.type==="pointerup"&&moved<8&&e.timeStamp-since<400){document.body.classList.toggle("quiet");return}
+  if(calm||e.timeStamp-speed[2]>60)return;
+  // 速く払っても、目が回るほどは流さない
+  const n=Math.max(1,Math.hypot(speed[0],speed[1])/2.5);speed[0]/=n;speed[1]/=n;
+  const coast=()=>{speed[0]*=.93;speed[1]*=.93;look(speed[0],speed[1]);if(Math.hypot(speed[0],speed[1])>.02)go=requestAnimationFrame(coast)};go=requestAnimationFrame(coast)};
+view.onpointerup=view.onpointercancel=up;
+view.addEventListener("wheel",e=>{e.preventDefault();zoom(fov*Math.exp(e.deltaY*.001))},{passive:false});
+view.onkeydown=e=>{const k={ArrowLeft:[5,0],ArrowRight:[-5,0],ArrowUp:[0,5],ArrowDown:[0,-5]}[e.key];if(k)look(...k);else if(e.key==="+"||e.key===";")zoom(fov*.9);else if(e.key==="-")zoom(fov/.9);else return;e.preventDefault()};
+// 隠した文字は、キーボードで触れたら戻す
+document.addEventListener("focusin",e=>{if(e.target!==view)document.body.classList.remove("quiet")});
+$("home").onclick=()=>{cancelAnimationFrame(go);yaw=0;pitch=D.places[place].pitch;fov=80;if(tilt)turn=-heading(tilt);draw()};
+
+// ---- 傾き ---- 値はこの画面の中だけで使う
+const T=window.DeviceOrientationEvent;let heard=0;
+function feel(e){if(e.alpha==null&&e.beta==null)return;clearTimeout(heard);const first=!tilt;tilt=held(e);if(first){turn=yaw-heading(tilt);say("端末を動かすと、見回せます")}draw()}
+function still(why){clearTimeout(heard);removeEventListener("deviceorientation",feel);if(tilt){yaw=heading(now());pitch=Math.asin(Math.max(-1,Math.min(1,-matrix(now())[7])))/RAD;tilt=null}$("tilt").setAttribute("aria-pressed",false);if(why)say(why);draw()}
+$("tilt").hidden=!T||!matchMedia("(pointer:coarse)").matches;
+$("tilt").onclick=async()=>{
+  if($("tilt").getAttribute("aria-pressed")==="true")return still("指で見回します");
+  try{if(T.requestPermission&&await T.requestPermission()!=="granted")return say("傾きが許可されていません。界を開き直して「傾きで見回す」を押すと、もう一度選べます")}
+  catch{return say("この端末では、傾きを使えませんでした。指で見回せます")}
+  $("tilt").setAttribute("aria-pressed",true);addEventListener("deviceorientation",feel);
+  heard=setTimeout(()=>still("傾きを読み取れませんでした。指で見回せます"),1500)};
+
+addEventListener("resize",draw);
+cv.addEventListener("webglcontextlost",e=>{e.preventDefault();plain("画面の描画が止まりました");});
+cv.addEventListener("webglcontextrestored",()=>{G=start();stand(place)});
+$("name").textContent=D.world;document.title="界 "+D.world;$("places").append(...chips);
+G=start();stand(0);
+</script>
+</body>
+</html>

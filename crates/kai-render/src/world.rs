@@ -1189,14 +1189,17 @@ impl Renderer {
             for (k, owner) in b.owners.iter().enumerate() {
                 let instance = start + k as u32;
                 let s = w.spheres[instance as usize];
-                let d = (s.truncate() - eye.at).dot(eye.forward);
-                if s.w <= near::LARGE && in_view(eye.at, &planes, s) && d > -s.w {
-                    let pixels = s.w / (d.max(eye.near) * eye.pixel());
-                    found.push(near::Candidate { who: format!("{owner}/{k}"), instance, center: s.truncate(), pixels });
+                if s.w <= near::LARGE {
+                    let to = s.truncate() - eye.at;
+                    let seen = in_view(eye.at, &planes, s) && to.dot(eye.forward) > -s.w;
+                    let pixels = s.w / (to.length().max(eye.near) * eye.pixel());
+                    found.push(near::Candidate { who: format!("{owner}/{k}"), instance, center: s.truncate(), seen, pixels });
                 }
             }
         }
-        let chosen = near::choose(found);
+        // 選ぶときは向きを見ない。向きで入れ替わると、窓の 6 面の境目がずれる
+        let mut chosen = near::choose(found);
+        chosen.retain(|c| c.0.seen);
         let mut slots = HashMap::new();
         let mut probes = [[0f32; 4]; near::SLOTS];
         if !chosen.is_empty() {

@@ -86,6 +86,102 @@ fn e2e_world_light_has_the_stated_strength() {
     assert!((0.93..1.10).contains(&(got / want)), "{got} / {want}");
 }
 
+// Integrity: INV-018
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_the_window_shows_each_side_where_it_is() {
+    use kai_core::window::{Panorama, PanoramaRequest};
+    let s = Set::new();
+    // カメラは斜めを向く。正面・右・後ろ・左・上・下に、違う色の球を置く
+    let eye = glam::Vec3::new(3.0, 20.0, -2.0);
+    let front = glam::Vec3::new(1.0, 0.0, 2.0).normalize();
+    let right = front.cross(glam::Vec3::Y);
+    let up = glam::Vec3::Y;
+    // 面の並びは +X, -X, +Y, -Y, +Z, -Z = 右・左・上・下・正面・後ろ
+    let sides = [
+        (right, [1., 0., 0.]),
+        (-right, [0., 1., 0.]),
+        (up, [0., 0., 1.]),
+        (-up, [1., 1., 0.]),
+        (front, [0., 1., 1.]),
+        (-front, [1., 0., 1.]),
+    ];
+    let mut ops =
+        vec![json!({"op": "set_camera", "name": "c", "location": eye.to_array(), "look_at": (eye + front * 5.0 - up).to_array()})];
+    for (i, (d, c)) in sides.iter().enumerate() {
+        let ball = s.make(
+            &format!("球 {i}"),
+            json!({"shape": "sphere", "radius": 1}),
+            json!({"name": format!("色 {i}"), "base_color": [0, 0, 0, 1], "emissive": c, "roughness": 1}),
+        );
+        ops.push(json!({"op": "place", "asset_id": ball, "location": (eye + *d * 5.0).to_array()}));
+    }
+    s.edit(json!(ops));
+    let store = s.kai.open_project("p").unwrap();
+    let (_, w, _) = s.kai.world(&store, &s.world).unwrap();
+    let frame = s.kai.frame(&store, &w, None).unwrap();
+    let view = w.camera(None).unwrap().view(None, w.environment.exposure_ev);
+    let made: Vec<Panorama> = s.gpu.panorama(&PanoramaRequest { frame: &frame, views: &[view], size: 256 }).unwrap();
+    let open = |b: &[u8]| image::load_from_memory(b).unwrap().to_rgb8();
+    assert_eq!(open(&made[0].flat).dimensions(), (1280, 960));
+    let faces: Vec<_> = made[0].faces.iter().map(|f| open(f)).collect();
+    for (f, (_, c)) in faces.iter().zip(sides) {
+        assert_eq!(f.dimensions(), (256, 256));
+        let p = f.get_pixel(128, 128).0.map(f32::from);
+        for k in 0..3 {
+            assert!(if c[k] > 0.5 { p[k] > 120.0 } else { p[k] < 110.0 }, "{p:?} は {c:?} のはず");
+        }
+    }
+    // 正面の右の縁と、右の面の左の縁は、同じ景色につながる
+    let gap: f32 = (0..256)
+        .map(|y| {
+            let (a, b) = (faces[4].get_pixel(255, y).0, faces[0].get_pixel(0, y).0);
+            (0..3).map(|k| (f32::from(a[k]) - f32::from(b[k])).abs()).sum::<f32>() / 3.0
+        })
+        .sum::<f32>()
+        / 256.0;
+    assert!(gap < 6.0, "境目の差 {gap}");
+}
+
+// Integrity: INV-019
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_the_window_shows_the_same_reflection_on_both_sides_of_an_edge() {
+    use kai_core::window::PanoramaRequest;
+    let s = Set::new();
+    let ball = s.make("鏡", json!({"shape": "sphere", "radius": 1, "segments": 96}), json!({"metallic": 1, "roughness": 0.1}));
+    let lamp =
+        s.make("灯", json!({"shape": "sphere", "radius": 4}), json!({"base_color": [0, 0, 0, 1], "emissive": [0, 1, 0], "roughness": 1}));
+    // 正面と右の境目の球は、大きさの順で 8 番目。右と後ろに、もっと近い球が 7 つと、少し遠い球が 1 つある
+    let at = |deg: f32, d: f32| [d * deg.to_radians().sin(), 0.0, -d * deg.to_radians().cos()];
+    let mut ops = vec![
+        json!({"op": "place", "asset_id": ball, "location": at(45.0, 6.0)}),
+        json!({"op": "place", "asset_id": ball, "location": at(270.0, 6.6)}),
+        json!({"op": "place", "asset_id": lamp, "location": at(225.0, 12.0)}),
+        json!({"op": "set_camera", "name": "c", "location": [0, 0, 0], "look_at": [0, 0, -1]}),
+        json!({"op": "set_environment", "environment": {"sun_intensity": 0, "sky_intensity": 0.02}}),
+    ];
+    ops.extend((0..7).map(|i| json!({"op": "place", "asset_id": ball, "location": at(85.0 + 28.0 * i as f32, 4.5)})));
+    s.edit(json!(ops));
+    let store = s.kai.open_project("p").unwrap();
+    let (_, w, _) = s.kai.world(&store, &s.world).unwrap();
+    let frame = s.kai.frame(&store, &w, None).unwrap();
+    let view = w.camera(None).unwrap().view(None, 0.0);
+    let made = s.gpu.panorama(&PanoramaRequest { frame: &frame, views: &[view], size: 256 }).unwrap();
+    let open = |b: &[u8]| image::load_from_memory(b).unwrap().to_rgb8();
+    let (right, front) = (open(&made[0].faces[0]), open(&made[0].faces[4]));
+    let (mut lit, mut worst) = (0, 0.0f32);
+    // 1 行の雑音で決まらないよう、4 行ずつならす
+    for y in (100..156).step_by(4) {
+        let mean = |f: &image::RgbImage, x: u32| (y..y + 4).map(|y| f32::from(f.get_pixel(x, y).0[1])).sum::<f32>() / 4.0;
+        let (a, b) = (mean(&front, 255), mean(&right, 0));
+        lit += u32::from(a > 60.0);
+        worst = worst.max((a - b).abs());
+    }
+    assert!(lit > 2, "境目の球に灯が映っている: {lit}");
+    assert!(worst < 14.0, "境目の差 {worst}");
+}
+
 // Integrity: INV-005
 #[test]
 #[ignore = "e2e: GPU が要る"]
