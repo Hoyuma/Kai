@@ -274,3 +274,22 @@ fn job_files_that_are_links_are_neither_read_nor_written() {
     link("job.json");
     assert_eq!(b.store.job(&j.id).unwrap_err().code, "path_denied");
 }
+
+/// 閉じる前に聞き返すための印。ほかの作品を開いていても、始めた処理が残っていれば分かる。
+#[test]
+fn unfinished_work_is_known_whichever_work_is_open() {
+    let b = bench();
+    assert!(!b.kai.working());
+    let j = b.kai.generate(&b.store, params("slow", None), JobOptions::default()).unwrap();
+    b.kai.create_project("ほか").unwrap();
+    assert!(b.kai.working());
+    assert!(!kai_core::Kai::new(b.dir.path().join("ws"), "ui").working(), "ほかの界の処理は、閉じても止まらない");
+    done(&b, &j);
+    for _ in 0..100 {
+        if !b.kai.working() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("終わった処理が残っています");
+}

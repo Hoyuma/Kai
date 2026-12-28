@@ -1012,3 +1012,27 @@ fn e2e_ui_home_shows_covers_and_failures_say_what_to_do() {
         shoot(&mut h, file);
     }
 }
+
+/// 複製した作品は ID が同じ。選んだ方のフォルダを開き、開いていた方を直さない。
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_ui_opens_the_chosen_one_of_two_copies() {
+    let d = tempfile::tempdir().unwrap();
+    let (old, new) = (d.path().join("元"), d.path().join("今"));
+    let source = Kai::new(old.clone(), "cli").create_project("画面").unwrap();
+    let kai = Kai::new(new.clone(), "ui");
+    kai.take_over(&old, true, &|_, _| Ok(())).unwrap();
+    let copy = kai.open_project("画面").unwrap();
+    assert_eq!(source.load().unwrap().project.id, copy.load().unwrap().project.id);
+    let mut s = kai.settings().0;
+    kai.remember(&mut s, &source);
+    kai.save_settings(&s).unwrap();
+
+    let mut h = open(&new);
+    click(&mut h, "ホーム");
+    assert_eq!(h.get_all_by_role_and_label(Role::Button, "画面").count(), 2);
+    // 置き場の外の方が後ろに並ぶ
+    click(&mut h, "画面");
+    click(&mut h, "箱");
+    assert_eq!((source.load().unwrap().state.nodes.len(), copy.load().unwrap().state.nodes.len()), (1, 0));
+}

@@ -40,7 +40,7 @@ impl App {
                 // 表紙が描けなくても、作品は開ける
                 let png = store.and_then(|s| kai.work_cover(&s)).ok().flatten();
                 let picture = png.and_then(|b| eframe::icon_data::from_png_bytes(&b).ok());
-                if tx.send(Msg::Cover(w["id"].as_str().unwrap_or("").into(), picture)).is_err() {
+                if tx.send(Msg::Cover(kai.work_path(w), picture)).is_err() {
                     break;
                 }
                 again.request_repaint();
@@ -132,18 +132,18 @@ impl App {
             ui.label(RichText::new("初めてなら「見本から始める」で、できあがった作品を触ってみるのが早道です。").color(MUTED));
             return;
         }
-        let here = self.open.as_ref().map(|o| o.snap.project.id.clone());
+        let here = |w: &Value| self.open.as_ref().is_some_and(|o| self.kai.is_open(w, &o.store));
         let mut pick = None;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(16.0, 16.0);
             for w in &list {
-                if self.card(ui, w, here.is_some() && w["id"].as_str() == here.as_deref()) {
+                if self.card(ui, w, here(w)) {
                     pick = Some(w.clone());
                 }
             }
         });
         let Some(w) = pick else { return };
-        if w["id"].as_str() == here.as_deref() {
+        if here(&w) {
             // 開いたままなので、選んだものや視点もそのまま続けられる
             self.home = false;
         } else if let Some(p) = w["path"].as_str() {
@@ -166,7 +166,7 @@ impl App {
         p.rect_filled(rect, 8.0, Color32::from_rgb(40, 44, 50));
         let top = egui::Rect::from_min_size(rect.min, COVER);
         let round = egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 };
-        match w["id"].as_str().and_then(|id| self.covers.get(id)) {
+        match self.covers.get(&self.kai.work_path(w)) {
             Some(Some(t)) => {
                 let all = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
                 p.add(egui::epaint::RectShape::filled(top, round, Color32::WHITE).with_texture(t.id(), all));

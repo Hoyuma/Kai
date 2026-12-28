@@ -30,8 +30,8 @@ pub enum Msg {
     Opened(Result<Store, KaiError>),
     /// 何回目に読んだ一覧か
     Works(u64, Result<Vec<Value>, KaiError>),
-    /// 作品の ID と表紙
-    Cover(String, Option<egui::IconData>),
+    /// 作品の場所と表紙
+    Cover(PathBuf, Option<egui::IconData>),
     Done(Result<String, KaiError>),
     Phone(crate::phone::News),
     World(crate::world::News),
@@ -90,7 +90,7 @@ pub struct App {
     /// ホームに並べる作品。読み終わるまで None
     pub works: Option<Result<Vec<Value>, KaiError>>,
     pub round: u64,
-    pub covers: HashMap<String, Option<egui::TextureHandle>>,
+    pub covers: HashMap<PathBuf, Option<egui::TextureHandle>>,
     /// 開いている設定のページ
     pub page: Option<crate::settings::Page>,
     pub palette: Option<crate::commands::Palette>,
@@ -275,12 +275,12 @@ impl App {
                 }
                 Msg::Works(round, r) if round == self.round => self.works = Some(r),
                 Msg::Works(..) => {}
-                Msg::Cover(id, picture) => {
+                Msg::Cover(at, picture) => {
                     let texture = picture.map(|p| {
                         let image = egui::ColorImage::from_rgba_unmultiplied([p.width as usize, p.height as usize], &p.rgba);
-                        ctx.load_texture(format!("cover {id}"), image, egui::TextureOptions::LINEAR)
+                        ctx.load_texture(format!("cover {}", at.display()), image, egui::TextureOptions::LINEAR)
                     });
-                    self.covers.insert(id, texture);
+                    self.covers.insert(at, texture);
                 }
                 Msg::Done(Ok(s)) => self.say(s, GOOD),
                 Msg::Done(Err(e)) => self.say(e.message, BAD),
@@ -419,8 +419,7 @@ impl App {
 
     /// 自分が始めた処理は、閉じると止まる。黙って止めない。
     fn before_closing(&mut self, ctx: &egui::Context) {
-        let mine = self.open.as_ref().is_some_and(|o| o.jobs.iter().any(|j| j.origin == "ui" && !j.status.is_done()));
-        if ctx.input(|i| i.viewport().close_requested()) && mine && !self.leave {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.leave && self.kai.working() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.closing = true;
         }

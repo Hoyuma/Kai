@@ -1433,6 +1433,11 @@ impl Kai {
     }
 
     /// 終了時に、自分が始めたジョブだけを止めて片付ける。
+    /// この界が始めて、まだ終わっていない処理があるか。どの作品のものでも、閉じると止まる。
+    pub fn working(&self) -> bool {
+        self.threads.lock().unwrap().iter().any(|t| !t.is_finished())
+    }
+
     pub fn shutdown(&self) {
         self.stopping.store(true, Ordering::Relaxed);
         for t in std::mem::take(&mut *self.threads.lock().unwrap()) {

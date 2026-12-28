@@ -223,6 +223,16 @@ impl Kai {
         process::explore(dir)
     }
 
+    /// 一覧の 1 行が指すフォルダ。複製した作品は ID が同じなので、作品はこれで見分ける。
+    pub fn work_path(&self, w: &Value) -> PathBuf {
+        w["path"].as_str().map_or_else(|| self.workspace.join(w["project"].as_str().unwrap_or("")), PathBuf::from)
+    }
+
+    /// 一覧の 1 行が、開いている作品か。
+    pub fn is_open(&self, w: &Value, store: &Store) -> bool {
+        self.work_path(w).canonicalize().is_ok_and(|p| store.root().canonicalize().is_ok_and(|r| r == p))
+    }
+
     /// 重ならない作品の名前。
     pub fn free_name(&self, base: &str) -> String {
         let base: String = base.trim().chars().take(70).collect();
