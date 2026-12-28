@@ -493,3 +493,62 @@ fn e2e_airflow_and_previews_share_one_gpu_without_stalling() {
         rx.recv_timeout(std::time::Duration::from_secs(90)).expect("止まったか、途中で失敗した");
     }
 }
+
+// Integrity: INV-001, INV-005
+#[test]
+#[ignore = "e2e: GPU と MCP"]
+fn e2e_four_views_use_one_revision_and_one_scale() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Client::start(d.path());
+    c.ok("project_create", json!({"project":"p"}));
+    let created = c.ok("mesh_create_primitive", json!({"project":"p","name":"板","primitive":{"shape":"box","size":[3,2,1]}}));
+    let id = &created["revision_id"];
+    let args = json!({"project":"p","revision_id":id,"side":256});
+    let before = c.ok("scene_inspect", json!({"project":"p"}));
+    for side in [127, 1025] {
+        assert!(c.tool("preview_views", json!({"project":"p","revision_id":id,"side":side})).0);
+    }
+    let response = c.ask("tools/call", json!({"name":"preview_views","arguments":args}));
+    let result = &response["result"];
+    assert_eq!(result["content"][1]["mimeType"], "image/png", "{}", result["content"][0]);
+    let sheet = &result["structuredContent"];
+    assert_eq!(&sheet["revision_id"], id);
+    assert!(near(&sheet["size_m"], [3.0, 2.0, 1.0]));
+    let file = d.path().join("p").join(sheet["path"].as_str().unwrap());
+    let bytes = std::fs::read(&file).unwrap();
+    let img = kai_core::geom::Image::decode(&bytes, 512 * 512 * 4).unwrap();
+    assert_eq!((img.width, img.height), (512, 512));
+    // 同じ辺の画素数を正面・右・上で比べる。背景と異なる画素の外接矩形。
+    let extent = |col: usize, row: usize| {
+        let mut lo = [256i32; 2];
+        let mut hi = [-1i32; 2];
+        for y in 0..256 {
+            for x in 0..256 {
+                let start = ((y + row * 256) * 512 + x + col * 256) * 4;
+                if img.rgba[start..start + 3] != img.rgba[0..3] {
+                    for (k, v) in [x as i32, y as i32].into_iter().enumerate() {
+                        lo[k] = lo[k].min(v);
+                        hi[k] = hi[k].max(v);
+                    }
+                }
+            }
+        }
+        [hi[0] - lo[0] + 1, hi[1] - lo[1] + 1]
+    };
+    let [x, y] = extent(0, 0);
+    let [z, y2] = extent(1, 0);
+    let [x2, z2] = extent(0, 1);
+    assert!(z > 20 && (x - 3 * z).abs() <= 4 && (y - 2 * z).abs() <= 3, "{x} {y} {z}");
+    assert!((x - x2).abs() <= 1 && (y - y2).abs() <= 1 && (z - z2).abs() <= 1, "正面 {x}×{y} 右 {z}×{y2} 上 {x2}×{z2}");
+    assert!(extent(1, 1)[0] > z);
+    let next = c.ok("preview_views", args);
+    assert_ne!(next["path"], sheet["path"]);
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    assert_eq!(c.ok("scene_inspect", json!({"project":"p"})), before);
+    let manifest = d.path().join("p/revisions").join(id.as_str().unwrap()).join("revision.json");
+    let mut rev: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    rev["id"] = json!("rev_00000000000000000000000000000000");
+    std::fs::write(manifest, serde_json::to_vec(&rev).unwrap()).unwrap();
+    assert!(c.tool("preview_views", json!({"project":"p","revision_id":id})).0);
+    assert_eq!(std::fs::read_dir(file.parent().unwrap()).unwrap().count(), 2);
+}

@@ -27,10 +27,13 @@ pub enum Cmd {
     OpenFolder,
     Import,
     Export,
+    Views,
     Home,
     ShowWork,
     Settings,
     Quit,
+    History,
+    Measure,
     Undo,
     Redo,
     Remove,
@@ -90,24 +93,27 @@ pub const LIST: &[Entry] = &[
     e(Cmd::OpenFolder, Menu::File, "ほかのフォルダを開く…", Some((C, Key::O)), "open 開く", false),
     e(Cmd::Home, Menu::File, "ホームに戻る", Some((C, Key::H)), "home 閉じる 一覧 最近の作品", false),
     e(Cmd::Import, Menu::File, "取り込む…", Some((C, Key::I)), "import glb blend 読み込む", true),
+    e(Cmd::Views, Menu::File, "選んだ版を4方向から書き出す", None, "正面 右 上 斜め 画像 PNG 四方向 正投影", false),
     e(Cmd::Export, Menu::File, "シーンを GLB に書き出す", Some((C, Key::E)), "export 保存 出力", false),
     e(Cmd::ShowWork, Menu::File, "作品のフォルダを開く", None, "folder explorer エクスプローラー", false),
     e(Cmd::Settings, Menu::File, "設定", Some((C, Key::Comma)), "settings preferences オプション", true),
     e(Cmd::Quit, Menu::File, "界を終了", Some((C, Key::Q)), "quit exit 閉じる", true),
     e(Cmd::Undo, Menu::Edit, "元に戻す", Some((C, Key::Z)), "undo 取り消す もどす", false),
     e(Cmd::Redo, Menu::Edit, "やり直す", Some((C, Key::Y)), "redo", false),
+    e(Cmd::History, Menu::Edit, "操作履歴を見る", None, "history 履歴 変更 AI いつ 誰", false),
     e(Cmd::Remove, Menu::Edit, "選んだものを外す", Some((N, Key::Delete)), "delete remove 削除 消す", true),
     e(Cmd::Palette, Menu::Edit, "操作を探す…", Some((C, Key::K)), "command palette コマンド 検索", true),
     e(Cmd::Modeling, Menu::View, "造形", Some((C, Key::Num1)), "modeling モード モデル", false),
     e(Cmd::World, Menu::View, "世界", Some((C, Key::Num2)), "world モード 地形 空", false),
     e(Cmd::Cinema, Menu::View, "撮影", Some((C, Key::Num3)), "camera モード カメラ", false),
-    e(Cmd::Fit, Menu::View, "全体を画面に収める", Some((N, Key::F)), "fit zoom 寄せる", true),
+    e(Cmd::Fit, Menu::View, "画面に収める", Some((N, Key::F)), "fit zoom 全体 寄せる", true),
     e(Cmd::Front, Menu::View, "正面から見る", Some((N, Key::Num1)), "front", false),
     e(Cmd::Right, Menu::View, "右から見る", Some((N, Key::Num3)), "right 横", false),
     e(Cmd::Top, Menu::View, "上から見る", Some((N, Key::Num7)), "top", false),
     e(Cmd::Ortho, Menu::View, "正投影", Some((N, Key::Num5)), "orthographic 透視 平行", true),
     e(Cmd::Wire, Menu::View, "ワイヤー", Some((N, Key::W)), "wireframe ソリッド 線", false),
     e(Cmd::Grid, Menu::View, "グリッド", None, "grid 格子 床", false),
+    e(Cmd::Measure, Menu::View, "計測と検証を見る", None, "measure 研究 面積 体積 寸法 サイズ メッシュ", true),
     e(Cmd::Bottom, Menu::View, "処理と動きの欄を広げる", Some((C, Key::J)), "jobs timeline 進み具合 下の欄", true),
     e(Cmd::MoveTool, Menu::Act, "移動の道具", Some((N, Key::G)), "move grab 動かす 選択", false),
     e(Cmd::AddBox, Menu::Act, "箱を追加", None, "box cube 立方体", true),
@@ -179,6 +185,8 @@ impl App {
                     if modeling { (o.snap.state.parent.is_some(), !o.snap.project.redo.is_empty()) } else { self.world_can_step() };
                 if c == Undo { no(!undo, "これより前はありません") } else { no(!redo, "やり直すものはありません") }
             }
+            History => no(!modeling && self.studio.loaded.is_none(), "世界を開くと使えます"),
+            Measure => no(self.measured().is_none(), "3D ビューでモデルを選んでください"),
             Remove if modeling => no(o.selected.is_none(), "先に、外すものを選んでください"),
             Remove => no(self.picked().is_none(), "先に、外すものを選んでください"),
             Ortho | Wire | Grid => no(!modeling, "「造形」で使えます"),
@@ -186,6 +194,7 @@ impl App {
             Movie => self.movie_blocked(),
             Play => no(if modeling { o.duration() } else { self.world_duration() } <= 0.0, "動きを記録すると使えます"),
             Window => self.window_blocked(),
+            Views => no(!modeling || self.measured().is_none(), "「造形」でモデルを選ぶと使えます"),
             Final => no(!modeling || o.node().and_then(|n| o.current(n)).is_none(), "「造形」でモデルを選ぶと使えます"),
             _ => None,
         }
@@ -224,6 +233,19 @@ impl App {
             Cmd::Import => {
                 self.pick(ctx, || rfd::FileDialog::new().add_filter("3D モデル", &["glb", "blend"]).pick_file().map(Msg::Import))
             }
+            Cmd::Views => {
+                let Some(o) = self.open.as_ref() else { return };
+                let Some((_, rev)) = self.measured() else { return };
+                let (store, id, number, wire) = (o.store.clone(), rev.id.clone(), rev.number, self.view.wireframe);
+                self.say(format!("r{number} を正面・右・上・斜めから描いています"), ACCENT);
+                self.background(ctx, move |k| {
+                    Msg::Done(k.preview_views(&store, &id, 512, wire).map(|(v, _)| {
+                        let file = v["path"].as_str().expect("保存した場所");
+                        let opened = k.show_file(&store, file).is_ok();
+                        format!("r{number} の4方向を {file} に保存しました{}", if opened { "" } else { " (フォルダを開けませんでした)" })
+                    }))
+                });
+            }
             Cmd::Export => {
                 let file = format!("scene-{}.glb", kai_core::time::now().replace(':', ""));
                 if let Some(v) = self.act("書き出し", |k, s, _| k.export_scene(s, &file)) {
@@ -241,6 +263,11 @@ impl App {
             Cmd::Undo => self.world_undo(),
             Cmd::Redo if self.stage == Stage::Modeling => drop(self.act("やり直す", |k, s, e| k.redo(s, e.base_generation))),
             Cmd::Redo => self.world_redo(),
+            Cmd::History | Cmd::Measure => {
+                use crate::panels::Tab;
+                self.tab = if c == Cmd::History { Tab::History } else { Tab::Measure };
+                self.bottom = true;
+            }
             Cmd::Remove => self.remove_selected(),
             Cmd::Palette => self.palette = Some(Palette::default()),
             Cmd::Modeling => self.stage = Stage::Modeling,
@@ -342,7 +369,10 @@ impl App {
     /// 一覧の 1 つを、名前・キー・使えない理由の付いたボタンで出す。
     pub fn entry_button(&mut self, ui: &mut egui::Ui, e: &Entry) {
         let why = self.blocked(e.cmd);
-        let b = egui::Button::new(e.name).selected(self.on(e.cmd)).shortcut_text(e.key_text());
+        let mut b = egui::Button::new(e.name).selected(self.on(e.cmd));
+        if e.keys.is_some() {
+            b = b.shortcut_text(e.key_text());
+        }
         if ui.add_enabled(why.is_none(), b).on_disabled_hover_text(why.unwrap_or("")).clicked() {
             ui.close();
             self.run(&ui.ctx().clone(), e.cmd);

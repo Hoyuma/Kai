@@ -69,7 +69,7 @@ mod tests {
     // Integrity: INV-016
     #[test]
     fn the_script_never_deletes_works_or_stops_programs() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+        let root = crate::workspace();
         let s = std::fs::read_to_string(root.join("installer/kai.iss")).unwrap();
         let works: Vec<&str> = s.lines().filter(|l| l.contains("Kai\\Works") && !l.contains("MsgBox")).collect();
         assert_eq!(works, ["Name: \"{localappdata}\\Kai\\Works\"; Flags: uninsneveruninstall"]);

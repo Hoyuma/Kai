@@ -3,6 +3,7 @@
 
 mod app;
 mod commands;
+mod history;
 mod home;
 mod movie;
 mod panels;

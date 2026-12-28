@@ -214,7 +214,11 @@ mod tests {
     fn a_grandchild_stays_in_the_group_after_its_parent_is_gone() {
         let _one = RUNS.lock().unwrap();
         // 親はすぐ終わり、孫だけが残る。起動の後で組に入れる作りだと、孫は組の外になる
-        let (ok, _) = run(Command::new("cmd").args(["/c", "start /b ping -n 60 127.0.0.1 >nul"]), Duration::from_secs(20), false).unwrap();
+        // 孫の所属を調べる試験。出力を収集せず、生きている孫が握るパイプを 5 秒待つのを避ける。
+        // 出力を開いたままの子を止める動きは a_run_past_its_limit_is_stopped_with_its_children で確かめる。
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/c", "start /b ping -n 60 127.0.0.1 >nul 2>&1"]);
+        let (ok, _) = run(&mut cmd, Duration::from_secs(20), true).unwrap();
         assert!(ok && !group::others().is_empty());
         group::stop();
         assert!(group::others().is_empty());

@@ -37,7 +37,7 @@ cargo xtask installer
 ### 入れずに動かす (開発)
 
 ```powershell
-cargo build --release
+cargo xtask cargo build --release
 ```
 ```powershell
 .\target\release\kai.exe --workspace <作品を置くフォルダ>

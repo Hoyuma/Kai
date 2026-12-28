@@ -135,6 +135,9 @@ pub struct Stats {
     pub open_made: u32,
     pub open_waiting: u32,
     pub open_bytes: u64,
+    /// 灯の影を撮り直した灯数と、深度画像の容量 (バイト)
+    pub lamp_updates: u32,
+    pub lamp_bytes: u64,
 }
 
 pub struct Renderer {
@@ -464,6 +467,11 @@ impl Renderer {
 
     /// 描けなかったものがあれば理由を返す。
     pub fn render(&mut self, scene: &Scene) -> Vec<String> {
+        self.draw_model(scene, true)
+    }
+
+    // 寸法を見比べる四方向の絵では、形の外側に床の影を付けない。
+    fn draw_model(&mut self, scene: &Scene, floor: bool) -> Vec<String> {
         self.frame += 1;
         let mut problems = Vec::new();
         let mut items = Vec::new();
@@ -623,7 +631,7 @@ impl Renderer {
             }
             pass.set_bind_group(1, &self.objects.1, &[0]);
             pass.set_vertex_buffer(0, self.lines.0.slice(..));
-            if !scene.wireframe && cam.eye().y > 0.0 && bounds.is_some_and(|b| b.max[1] > 0.0) {
+            if floor && !scene.wireframe && cam.eye().y > 0.0 && bounds.is_some_and(|b| b.max[1] > 0.0) {
                 pass.set_pipeline(&self.floor);
                 pass.draw(line_count..line_count + 6, 0..1);
             }

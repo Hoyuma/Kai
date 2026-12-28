@@ -42,10 +42,13 @@ pub fn http(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body:
     headers.iter().for_each(|(k, v)| head += &format!("{k}: {v}\r\n"));
     s.write_all(format!("{head}\r\n").as_bytes()).unwrap();
     // 途中で断られたら、残りは送れなくてよい
-    let _ = s.write_all(body);
+    let sent = s.write_all(body);
     let mut all = Vec::new();
-    let _ = s.read_to_end(&mut all);
-    let at = all.windows(4).position(|w| w == b"\r\n\r\n").expect("応答");
+    let received = s.read_to_end(&mut all);
+    let at = all
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .unwrap_or_else(|| panic!("{method}: 応答ヘッダーなし (送信 {sent:?}、受信 {received:?})"));
     let head = String::from_utf8_lossy(&all[..at]).into_owned();
     Answer { status: head.split(' ').nth(1).unwrap().parse().unwrap(), head, body: all[at + 4..].to_vec() }
 }
@@ -444,4 +447,17 @@ fn a_reply_reaches_a_work_that_was_taken_over() {
     let got = new.receive_replies(&[]).unwrap();
     assert_eq!((got["received"].as_array().unwrap().len(), got["waiting"].as_array().unwrap().len()), (1, 0), "{got}");
     assert_eq!(new.open_project("試作").unwrap().reviews().unwrap().len(), 1);
+}
+
+#[test]
+fn early_rejection_survives_the_request_body_arriving_later() {
+    let r = rig();
+    let mut s = TcpStream::connect(("127.0.0.1", r.port)).unwrap();
+    s.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+    s.write_all(b"POST /api/asks/example/cancel HTTP/1.0\r\nHost: kai.test\r\nContent-Length: 2\r\n\r\n").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    s.write_all(b"{}").unwrap();
+    let mut response = String::new();
+    s.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 403 ") && response.contains("\r\n\r\n"), "{response}");
 }

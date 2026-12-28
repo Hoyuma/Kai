@@ -427,6 +427,11 @@ fn e2e_ui_shows_requests_from_the_phone_and_a_person_can_turn_them_off() {
 /// 書き出しと表紙のための、絵を描かない描画
 struct Blank;
 impl kai_core::PreviewRenderer for Blank {
+    fn four_views(&self, model: &kai_core::geom::Model, _: u32, _: [[f32; 2]; 4], _: bool) -> kai_core::Result<Vec<u8>> {
+        // ファイルやエクスプローラーを開かずに、実際に描画に渡った版の幅を確認する。
+        let width = kai_core::geom::measure::measure(model).size[0];
+        Err(kai_core::KaiError::new("interrupted", format!("四方向の描画を試験で中断　幅 {width}")))
+    }
     fn render_world(&self, _: &kai_core::world::WorldRequest) -> kai_core::Result<kai_core::world::WorldImage> {
         unreachable!()
     }
@@ -1210,4 +1215,124 @@ fn e2e_ui_opens_the_chosen_one_of_two_copies() {
     click(&mut h, "画面");
     click(&mut h, "箱");
     assert_eq!((source.load().unwrap().state.nodes.len(), copy.load().unwrap().state.nodes.len()), (1, 0));
+}
+
+fn secondary(h: &mut Ui, from: Pos2, to: Pos2) {
+    use eframe::egui::{Event, PointerButton};
+    h.hover_at(from);
+    h.run_steps(2);
+    // kittest の 1 コマは 0.25 秒。押して離すのは 1 コマで行う。
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE };
+    h.event(button(from, true));
+    h.run_steps(1);
+    if from != to {
+        h.hover_at(to);
+        h.run_steps(2);
+    }
+    h.event(button(to, false));
+    settle(h);
+}
+
+// Integrity: INV-009, INV-013
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_ui_context_menu_shows_the_pinned_model_and_each_edit_history() {
+    use crate::world::Pick;
+    use serde_json::json;
+    let d = tempfile::tempdir().unwrap();
+    let kai = Kai::new(d.path().into(), "mcp");
+    let store = kai.create_project("画面").unwrap();
+    let call = |name: &str, args| kai_core::tools::call(&kai, name, args).unwrap().value;
+    let made = call("mesh_create_primitive", json!({"project":"画面","name":"石の台座","primitive":{"shape":"box","size":[2,1,3]}}));
+    let w = call("world_create", json!({"project":"画面","name":"城の中庭"}));
+    call(
+        "world_edit",
+        json!({"project":"画面","world_id":w["world_id"],"base_generation":1,
+        "operations":[{"op":"place","asset_id":made["asset_id"],"snap":"ground"}]}),
+    );
+    let mut h = open(d.path());
+    let p = h.state().view.rect.center();
+    secondary(&mut h, p, p);
+    shoot(&mut h, "model-context.png");
+    assert!(h.query_by_label("選んだ版を4方向から書き出す").is_some());
+    assert!(h.state().open.as_ref().unwrap().node().is_some());
+    assert!(h.query_by_label("選んだものを外す Delete").is_some());
+    click(&mut h, "計測と検証を見る");
+    assert!(h.query_by_label("石の台座　r1（造形）").is_some());
+    assert_eq!(generation(&h), 2);
+    // 造形を r2 にしても世界には以前の r1 を表示する。
+    type_value(&mut h, 9, "3.5");
+    click(&mut h, "この寸法で新しい版を作る");
+    assert_eq!(h.state().measured().unwrap().1.measurement.size[0], 3.5);
+    click(&mut h, "履歴");
+    click(&mut h, "元に戻す");
+    assert!(h.query_by_label("やり直し 1").is_some());
+    assert!(h.query_by_label("AI の操作").is_some());
+    shoot(&mut h, "edit-history.png");
+    click(&mut h, "やり直す");
+    assert!(h.query_by_label("やり直し 1").is_none());
+    click(&mut h, "世界");
+    wait_world(&mut h);
+    settle(&mut h);
+    assert!(h.query_by_label("世界　城の中庭 の操作履歴").is_some());
+    let id = h.state().studio.state().unwrap().nodes[0].id.clone();
+    h.state_mut().studio.pick = Pick::Node(id.clone());
+    click(&mut h, "寄せる");
+    h.state_mut().studio.pick = Pick::Sky;
+    let p = h.state().view.rect.center();
+    secondary(&mut h, p, p);
+    assert!(matches!(&h.state().studio.pick, Pick::Node(v) if *v == id));
+    shoot(&mut h, "world-context.png");
+    click(&mut h, "計測と検証を見る");
+    let r = h.state().measured().unwrap().1;
+    assert_eq!((r.number, r.measurement.size[0]), (1, 2.0));
+    assert!(h.query_by_label("石の台座　r1（世界に固定）").is_some());
+    shoot(&mut h, "world-measure.png");
+    let before = store.load().unwrap().project;
+    let target = h.state().view.camera.target;
+    secondary(&mut h, p, p + vec2(80.0, 40.0));
+    assert_ne!(target, h.state().view.camera.target);
+    assert!(h.query_by_label("計測と検証を見る").is_none());
+    click(&mut h, "造形");
+    let p = h.state().view.rect.left_bottom() + vec2(16.0, -65.0);
+    secondary(&mut h, p, p);
+    assert!(h.state().open.as_ref().unwrap().selected.is_none());
+    assert!(h.query_by_label("選んだものを外す Delete").is_none());
+    assert!(h.query_by_label("操作履歴を見る").is_some());
+    assert_eq!(before, store.load().unwrap().project);
+
+    // 比較を開いたまま、別のプロセスが現在版を r1 に戻しても、計測と書き出しは基準の r2。
+    h.key_press(Key::Escape);
+    settle(&mut h);
+    click(&mut h, "石の台座");
+    reach(&mut h, "比べる");
+    let asset = made["asset_id"].as_str().unwrap();
+    let base = h.state().measured().unwrap().1.id.clone();
+    let first = made["revision_id"].as_str().unwrap();
+    assert_ne!(base, first);
+    kai.set_current(&store, &kai_core::Edit { base_generation: Some(generation(&h)), ..Default::default() }, asset, first).unwrap();
+    settle(&mut h);
+    let o = h.state().open.as_ref().unwrap();
+    assert_eq!(o.current(o.node().unwrap()).unwrap().id, first);
+    assert_eq!(h.state().measured().unwrap().1.id, base);
+    h.state_mut().kai = h.state().kai.clone().with_renderer(std::sync::Arc::new(Blank));
+    let ctx = h.ctx.clone();
+    h.state_mut().run(&ctx, crate::commands::Cmd::Views);
+    settle(&mut h);
+    assert!(h.state().notes.iter().any(|n| n.text == "四方向の描画を試験で中断　幅 3.5"));
+
+    // 作成前まで戻して開き直す。造形の一覧に無い版も、世界の配置から計測できる。
+    drop(h);
+    for _ in 0..3 {
+        kai.undo(&store, Some(store.generation().unwrap())).unwrap();
+    }
+    assert!(store.load().unwrap().state.assets.is_empty());
+    let mut h = open(d.path());
+    click(&mut h, "世界");
+    wait_world(&mut h);
+    click(&mut h, "石の台座");
+    click(&mut h, "計測");
+    assert!(h.state().open.as_ref().unwrap().revisions.is_empty());
+    assert_eq!(h.state().measured().unwrap().1.id, first);
+    assert!(h.query_by_label("石の台座　r1（世界に固定）").is_some());
 }

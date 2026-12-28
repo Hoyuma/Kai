@@ -7,7 +7,7 @@ use eframe::egui::{self, Color32, DragValue, PointerButton, RichText};
 use glam::{Mat4, Vec3};
 use kai_core::geom::terrain::{Relief, Road, Surface, Terrain};
 use kai_core::geom::{Bounds, Ease, Keyframe, Primitive, Transform, pick, scatter::Rules};
-use kai_core::model::{Node, Recipe, WorldRef};
+use kai_core::model::{Node, Recipe, Revision, WorldRef};
 use kai_core::service::{About, JobOptions, world_matrices};
 use kai_core::world::*;
 use kai_core::{Edit, Kai, KaiError, Result, Store};
@@ -36,6 +36,8 @@ pub enum Pick {
 
 pub struct Loaded {
     pub at: WorldRef,
+    /// 造形で作成前まで戻しても、世界が参照している版は残る。
+    pub pinned: HashMap<String, Revision>,
     pub state: WorldState,
     pub land: Arc<Land>,
     pub frame: Frame,
@@ -150,7 +152,18 @@ fn load(kai: &Kai, store: &Store, id: &str) -> Result<Loaded> {
     let (at, state, _) = kai.world(store, id)?;
     let land = kai.land(store, &state)?;
     let frame = kai.frame(store, &state, None)?;
-    Ok(Loaded { at, state, land, frame })
+    let mut pinned = HashMap::new();
+    for n in &state.nodes {
+        if let Some(id) = &n.revision
+            && !pinned.contains_key(id)
+            && let Ok(r) = store.revision(id)
+            && r.id == *id
+            && n.asset.as_ref() == Some(&r.asset_id)
+        {
+            pinned.insert(id.clone(), r);
+        }
+    }
+    Ok(Loaded { at, state, land, frame, pinned })
 }
 
 impl App {
@@ -401,10 +414,14 @@ impl App {
                 if ui.checkbox(&mut v, "").on_hover_text("表示").changed() {
                     show = Some((n.id.clone(), v));
                 }
-                if ui.selectable_label(self.studio.pick == Pick::Node(n.id.clone()), &n.name).clicked() {
-                    go = Some(Pick::Node(n.id.clone()));
+                let row = ui.selectable_label(self.studio.pick == Pick::Node(n.id.clone()), &n.name);
+                if row.clicked() || row.secondary_clicked() {
+                    self.studio.pick = Pick::Node(n.id.clone());
                 }
-                if let Some(r) = n.revision.as_ref().and_then(|r| self.open.as_ref()?.revision(r)) {
+                if self.studio.pick == Pick::Node(n.id.clone()) {
+                    self.selection_menu(&row);
+                }
+                if let Some(r) = n.revision.as_ref().and_then(|r| self.studio.loaded.as_ref()?.pinned.get(r)) {
                     ui.label(RichText::new(format!("r{} 固定", r.number)).color(MUTED).size(11.5));
                 }
             });
@@ -868,7 +885,12 @@ impl App {
         }
         if let (Some(asset), Some(rev)) = (&n.asset, &n.revision) {
             section(ui, "使っている版 (固定)");
-            let revs = self.open.as_ref().and_then(|o| o.revisions.get(asset).cloned()).unwrap_or_default();
+            let mut revs = self.open.as_ref().and_then(|o| o.revisions.get(asset).cloned()).unwrap_or_default();
+            if !revs.iter().any(|r| r.id == *rev)
+                && let Some(r) = self.studio.loaded.as_ref().and_then(|l| l.pinned.get(rev))
+            {
+                revs.push(r.clone());
+            }
             let here = revs.iter().find(|r| r.id == *rev);
             let mut to = None;
             egui::ComboBox::from_id_salt("pin")
@@ -1072,7 +1094,7 @@ impl App {
             c.of(&ui.color_edit_button_rgb(&mut l.color));
             ui.label("色");
         });
-        ui.label(RichText::new("このライトは影を落としません (未実装)。").color(MUTED).size(12.0));
+        ui.label(RichText::new("表示中で光を出す先頭 8 灯に影が付きます。").color(MUTED).size(12.0));
         let settled =
             self.studio.draft.is_some() && !c.0 && !ui.input(|i| i.pointer.any_down()) && !self.studio.busy && self.studio.queue.is_empty();
         let key = id.to_string();
@@ -1281,7 +1303,7 @@ impl App {
             (view.pose.w_axis.truncate(), view.pose.transform_vector3(Vec3::new(x * ty * aspect, y * ty, -1.0)).normalize())
         };
         // 見えている所で選ぶ。要るときだけ作る
-        let shown = if r.clicked() || r.drag_started() { self.studio.shown() } else { None };
+        let shown = if r.clicked() || r.secondary_clicked() || r.drag_started() { self.studio.shown() } else { None };
         let hit = |p: egui::Pos2| -> Option<(String, Vec3)> {
             let (from, dir) = ray(p);
             let mut best: Option<(f32, &str)> = None;
@@ -1303,7 +1325,7 @@ impl App {
             }
             best.map(|(t, o)| (o.to_string(), from + dir * t))
         };
-        if r.clicked()
+        if (r.clicked() || r.secondary_clicked())
             && let Some(p) = r.interact_pointer_pos()
         {
             self.studio.pick = match hit(p) {

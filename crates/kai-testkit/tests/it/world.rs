@@ -577,3 +577,63 @@ fn the_cycles_comparison_draws_the_same_shapes_on_both_sides() {
     // ふだんの絵は遠くの木を粗くしてよいが、比べるときは Cycles に渡したのと同じ形で描く
     assert_eq!(*seen.0.lock().unwrap(), [true, false]);
 }
+
+// Integrity: INV-001, INV-009, INV-013
+#[test]
+fn history_follows_the_current_branch_without_changing_the_scene_or_world() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let car = cube(k, "車");
+    edit(k, &w, 1, json!([{"op":"place","asset_id":car["asset_id"]}])).unwrap();
+    edit(k, &w, 2, json!([{"op":"rename","name":"坂道"}])).unwrap();
+    k.step_world(&b.store, &w, Some(3), false).unwrap();
+    k.step_world(&b.store, &w, Some(4), false).unwrap();
+    let before = b.store.load().unwrap().project;
+    let h = call(k, "edit_history", json!({"project":"試作","world_id":w})).unwrap();
+    assert_eq!(h, json!(k.edit_history(&b.store, Some(&w)).unwrap()));
+    assert_eq!(h["generation"], 5);
+    assert_eq!(h["current"]["seq"], 0);
+    assert_eq!(h["past"], json!([]));
+    assert_eq!(h["redo"][0]["seq"], 1);
+    assert_eq!(h["redo"][1]["seq"], 2);
+    let scene = call(k, "edit_history", json!({"project":"試作"})).unwrap();
+    assert_eq!(scene, json!(k.edit_history(&b.store, None).unwrap()));
+    assert_eq!(scene["current"]["seq"], 1);
+    assert_eq!(scene["past"][0]["seq"], 0);
+    assert_eq!(scene["redo"], json!([]));
+    assert!(call(k, "edit_history", json!({"project":"試作","world_id":"../試作"})).is_err());
+    assert!(call(k, "edit_history", json!({"project":"試作","path":"other"})).is_err());
+    assert_eq!(before, b.store.load().unwrap().project);
+    // やり直しを 1 回した先から分岐。捨てた操作を版番号だけで混ぜない。
+    k.step_world(&b.store, &w, Some(5), true).unwrap();
+    edit(k, &w, 6, json!([{"op":"rename","name":"見晴台"}])).unwrap();
+    let h = k.edit_history(&b.store, Some(&w)).unwrap();
+    assert!(h.redo.is_empty());
+    assert_eq!(h.current.seq, 3);
+    assert_eq!(h.past.iter().map(|r| r.seq).collect::<Vec<_>>(), [1, 0]);
+}
+
+// Integrity: INV-001, INV-009
+#[test]
+fn history_bounds_and_checks_the_records_it_reads() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    for g in 1..=18 {
+        edit(k, &w, g, json!([{"op":"rename","name":format!("広場 {g}")}])).unwrap();
+    }
+    let h = k.edit_history(&b.store, Some(&w)).unwrap();
+    assert_eq!((h.past.len(), h.more_past, h.more_redo), (15, true, false));
+    assert_eq!(h.past[14].seq, 3);
+    for g in 19..=36 {
+        k.step_world(&b.store, &w, Some(g), false).unwrap();
+    }
+    let h = k.edit_history(&b.store, Some(&w)).unwrap();
+    assert_eq!((h.redo.len(), h.more_past, h.more_redo), (16, false, true));
+    assert_eq!(h.redo[15].seq, 16);
+    let before = b.store.load().unwrap().project;
+    std::fs::write(b.store.root().join(format!("worlds/{w}/000004.json")), b"{}").unwrap();
+    assert_eq!(k.edit_history(&b.store, Some(&w)).unwrap_err().code, "corrupt");
+    assert_eq!(b.store.load().unwrap().project, before);
+}

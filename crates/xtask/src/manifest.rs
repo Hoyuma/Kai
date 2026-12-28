@@ -2,7 +2,7 @@
 
 use crate::guard;
 use serde_json::Value;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 const DOC: &str = "docs/contracts/invariants.md";
@@ -16,7 +16,9 @@ fn load(root: &Path) -> Result<(Value, String), String> {
 
 pub fn check(root: &Path) -> Result<String, String> {
     let (m, doc) = load(root)?;
-    let errors = problems(&m, &doc, |f| std::fs::read_to_string(root.join(f)).ok(), &annotated(root));
+    let mut sources = HashMap::new();
+    let notes = annotated(root, &mut sources);
+    let errors = problems(&m, &doc, |f| sources.get(f).map(String::as_str), &notes);
     if errors.is_empty() {
         let list = m["invariants"].as_array().map_or(0, Vec::len);
         let open: Vec<&str> = m["invariants"]
@@ -37,12 +39,13 @@ pub fn check(root: &Path) -> Result<String, String> {
 }
 
 /// ソースに書かれた `// Integrity:` の注記 (ファイル, ID, テスト名)。
-fn annotated(root: &Path) -> Vec<(String, String, String)> {
+fn annotated(root: &Path, sources: &mut HashMap<String, String>) -> Vec<(String, String, String)> {
     let mut out = Vec::new();
     for f in guard::files(&root.join("crates")).into_iter().filter(|f| f.extension().is_some_and(|e| e == "rs")) {
         let rel = f.strip_prefix(root).expect("inside").to_string_lossy().replace('\\', "/");
-        let text = std::fs::read_to_string(&f).unwrap_or_default();
+        let Ok(text) = std::fs::read_to_string(&f) else { continue };
         out.extend(annotations(&text).into_iter().map(|(id, t)| (rel.clone(), id, t)));
+        sources.insert(rel, text);
     }
     out
 }
@@ -65,7 +68,7 @@ fn tests<'a>(m: &'a Value, layer: Option<&str>) -> BTreeSet<(&'a str, &'a str)> 
         .collect()
 }
 
-fn problems(m: &Value, doc: &str, read: impl Fn(&str) -> Option<String>, notes: &[(String, String, String)]) -> Vec<String> {
+fn problems<'a>(m: &Value, doc: &str, read: impl Fn(&str) -> Option<&'a str>, notes: &[(String, String, String)]) -> Vec<String> {
     let mut bad = Vec::new();
     let in_doc: Vec<&str> = doc
         .lines()
@@ -118,7 +121,8 @@ fn problems(m: &Value, doc: &str, read: impl Fn(&str) -> Option<String>, notes: 
                 continue;
             };
             let lines: Vec<&str> = src.lines().map(str::trim).collect();
-            let Some(at) = lines.iter().position(|l| l.starts_with(&format!("fn {test}("))) else {
+            let prefix = format!("fn {test}(");
+            let Some(at) = lines.iter().position(|l| l.starts_with(&prefix)) else {
                 bad.push(format!("{id}: {file} に {test} がありません"));
                 continue;
             };
@@ -186,7 +190,7 @@ mod tests {
 
     fn run(m: Value, doc: &str) -> String {
         let notes: Vec<_> = annotations(SRC).into_iter().map(|(i, t)| ("a.rs".to_string(), i, t)).collect();
-        problems(&m, doc, |f| (f == "a.rs").then(|| SRC.to_string()), &notes).join("\n")
+        problems(&m, doc, |f| (f == "a.rs").then_some(SRC), &notes).join("\n")
     }
     fn one(by: Value) -> Value {
         json!({"retired": ["INV-009"], "invariants": [{"id": "INV-001", "status": "enforced", "enforcedBy": by}]})

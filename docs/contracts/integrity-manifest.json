@@ -9,6 +9,19 @@
       "status": "enforced",
       "enforcedBy": [
         {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "history_bounds_and_checks_the_records_it_reads"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "history_follows_the_current_branch_without_changing_the_scene_or_world"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/e2e.rs",
+          "test": "e2e_four_views_use_one_revision_and_one_scale",
+          "layer": "e2e"
+        },
+        {
           "file": "crates/kai-cli/tests/it/e2e.rs",
           "test": "e2e_generate_revise_restart_render_export",
           "layer": "e2e"
@@ -280,6 +293,11 @@
       "enforcedBy": [
         {
           "file": "crates/kai-cli/tests/it/e2e.rs",
+          "test": "e2e_four_views_use_one_revision_and_one_scale",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/e2e.rs",
           "test": "e2e_generate_revise_restart_render_export",
           "layer": "e2e"
         },
@@ -389,6 +407,10 @@
           "test": "paths_outside_the_project_are_refused"
         },
         {
+          "file": "crates/kai-core/src/paths.rs",
+          "test": "pinned_record_cannot_move_until_its_location_is_checked"
+        },
+        {
           "file": "crates/kai-testkit/tests/it/storage.rs",
           "test": "junctions_out_of_the_project_are_refused"
         },
@@ -489,6 +511,10 @@
           "test": "zero_or_missing_runs_are_failures"
         },
         {
+          "file": "crates/xtask/src/guard.rs",
+          "test": "the_gate_checks_the_nearest_worktree_even_when_it_is_broken"
+        },
+        {
           "file": "crates/kai-testkit/tests/it/storage.rs",
           "test": "cad_originals_and_solids_are_kept_beside_the_mesh"
         },
@@ -564,6 +590,19 @@
       "title": "UI・MCP・CLI は同じ Application Service とデータを使う",
       "status": "enforced",
       "enforcedBy": [
+        {
+          "file": "crates/kai-app/src/ui_test.rs",
+          "test": "e2e_ui_context_menu_shows_the_pinned_model_and_each_edit_history",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "history_bounds_and_checks_the_records_it_reads"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "history_follows_the_current_branch_without_changing_the_scene_or_world"
+        },
         {
           "guard": "AG-UI-01"
         },
@@ -760,6 +799,15 @@
       "title": "世界は、置いたモデルの版を固定し、頼まれずに変えない",
       "status": "enforced",
       "enforcedBy": [
+        {
+          "file": "crates/kai-app/src/ui_test.rs",
+          "test": "e2e_ui_context_menu_shows_the_pinned_model_and_each_edit_history",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "history_follows_the_current_branch_without_changing_the_scene_or_world"
+        },
         {
           "file": "crates/kai-app/src/ui_test.rs",
           "test": "e2e_ui_builds_a_world_and_brings_it_back",
@@ -1111,6 +1159,23 @@
         {
           "file": "crates/kai-testkit/tests/it/movie.rs",
           "test": "stopping_during_the_last_picture_leaves_nothing"
+        }
+      ]
+    },
+    {
+      "id": "INV-023",
+      "title": "点光源・スポット光の影は遮る物の先にだけ出る",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_lamp_shadows_cache_only_the_first_eight_active_lights",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_lamp_shadows_follow_the_light_and_stop_at_the_projected_tip",
+          "layer": "e2e"
         }
       ]
     }

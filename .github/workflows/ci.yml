@@ -35,7 +35,12 @@ jobs:
         with:
           key: ${{ matrix.mode }}
           cache-on-failure: true
+      - name: Fetch test dependencies
+        if: matrix.mode == 'test'
+        run: cargo fetch --locked --target host-tuple
       - run: cargo xtask ${{ matrix.mode }}
+        env:
+          KAI_TEST_TIMINGS: "1"
 
   security:
     runs-on: ubuntu-latest

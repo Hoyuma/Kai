@@ -176,6 +176,22 @@ fn modeling() -> Vec<Tool> {
         ),
         t("project_list", true, "作品の一覧", obj(&[], json!({})), |k, _| Ok(json!({"projects": k.list_projects()?}).into())),
         t(
+            "edit_history",
+            true,
+            "造形または指定した世界の世代・現在の操作・直前からの履歴 (15 件まで) とやり直せる操作 (16 件まで)。保存時刻・編集元・操作名を返す",
+            obj(&["project"], with(project(), json!({"world_id": s("世界の ID。省くと造形の履歴")}))),
+            |k, v| {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct A {
+                    project: String,
+                    world_id: Option<String>,
+                }
+                let a: A = args(v)?;
+                Ok(json!(k.edit_history(&k.open_project(&a.project)?, a.world_id.as_deref())?).into())
+            },
+        ),
+        t(
             "scene_inspect",
             true,
             "シーンの階層・位置・寸法・使っている版と、編集に必要な generation を返す",
@@ -550,6 +566,23 @@ fn modeling() -> Vec<Tool> {
             },
         ),
         t(
+            "preview_views",
+            false,
+            "保存した版を同じ縮尺で正投影し、左上から正面・右、上・斜めの 2 × 2 に並べた PNG と、寸法・検査状態を返す。作品内の derived に 1 枚保存",
+            obj(
+                &["project", "revision_id"],
+                with(
+                    project(),
+                    json!({"revision_id":s("保存した版の ID"),"side":int("1 枠の辺 (px)。既定 512",128,1024),"wireframe":{"type":"boolean"}}),
+                ),
+            ),
+            |k, v| {
+                let a: ViewsArg = args(v)?;
+                let (value, png) = k.preview_views(&k.open_project(&a.project)?, &a.revision_id, a.side.unwrap_or(512), a.wireframe)?;
+                Ok(Output { value, png: Some(png) })
+            },
+        ),
+        t(
             "preview_capture",
             true,
             "界のエンジンでシーン、または 1 つの版を描いた画像を返す。path は作品のフォルダからの相対パス",
@@ -678,7 +711,7 @@ pub fn call(kai: &Kai, name: &str, arguments: Value) -> Result<Output> {
 
 pub fn markdown() -> String {
     let mut o = String::from(
-        "# MCP ツール\n\n`cargo run -p kai-cli -- tools --markdown` が生成する。手で直さない。\n\n`kai-cli call <ツール> '<JSON>'` でも同じものを呼べる。\n",
+        "# MCP ツール\n\n`cargo xtask cargo run -p kai-cli -- tools --markdown` が生成する。手で直さない。\n\n`kai-cli call <ツール> '<JSON>'` でも同じものを呼べる。\n",
     );
     for t in all() {
         o += &format!(
@@ -854,6 +887,15 @@ struct JobArg {
     wait_seconds: u64,
     #[serde(default)]
     include_log: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ViewsArg {
+    project: String,
+    revision_id: String,
+    side: Option<u32>,
+    #[serde(default)]
+    wireframe: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

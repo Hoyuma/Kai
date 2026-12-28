@@ -1,5 +1,7 @@
 //! 世界を描くパス (ADR 0013)。形状は造形の描画と同じものを使う。
 
+mod lamps;
+
 use crate::{DEPTH, Renderer, Stats, Uv, Vertex, near, open, texture};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3, Vec4};
@@ -118,6 +120,9 @@ pub(crate) struct World {
     ao_layout: wgpu::BindGroupLayout,
     frame: wgpu::Buffer,
     lights: wgpu::Buffer,
+    lamps: lamps::Maps,
+    lamp: Set,
+    lamp_mask: Set,
     ao_params: wgpu::Buffer,
     cascade_bind: wgpu::BindGroup,
     none_bind: wgpu::BindGroup,
@@ -248,6 +253,8 @@ struct Shot<'a> {
 enum What {
     /// 見えるもの全部
     View,
+    /// 灯の影。画面外の物も含め、元の形で描く。
+    Lamp,
     /// 影の地図だけ。向きでは省かない
     Maps { coarse: bool },
     /// 地形と道路と、置いた床だけ。影はすべての物が落とす
@@ -344,6 +351,7 @@ impl World {
             uniform(9, false, size_of::<[[f32; 4]; near::SLOTS]>()),
             image(10, smooth, wgpu::TextureViewDimension::CubeArray, false),
             image(11, exact, d2, false),
+            image(12, wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::CubeArray, false),
         ]);
         let cascade_layout = layout(&[uniform(0, true, 16)]);
         let material_layout = layout(&[uniform(0, true, size_of::<MaterialData>())]);
@@ -579,6 +587,9 @@ impl World {
             mask: set(main(None, true, true)),
             blend: set(main(premultiplied, false, false)),
             depth: set(depth_kind),
+            lamps: lamps::Maps::new(device, 1, 0),
+            lamp: set(Kind { vs: "vs_lamp", ..shadow(None) }),
+            lamp_mask: set(Kind { vs: "vs_lamp", ..shadow(Some("fs_shadow_mask")) }),
             shadow: set(shadow(None)),
             shadow_mask: set(shadow(Some("fs_shadow_mask"))),
             open_shadow: set(Kind { stored: open::FORMAT, ..shadow(None) }),
@@ -1158,6 +1169,7 @@ impl Renderer {
         }
         let shadows = sun_dir.y > -0.02 && frame.atmosphere.sun.irradiance.iter().any(|v| *v > 1.0e-6);
         self.stats = Stats { geometry_bytes: self.bytes(), instances: frame.instances as u32, ..Default::default() };
+        self.update_lamps(w, frame, &ready, side / 8);
         self.send_lights(w, frame);
 
         // ---- 空の見え方 ----
@@ -1660,6 +1672,9 @@ impl Renderer {
                         (from, to)
                     };
                     let seen = |i: u32| {
+                        if *what == What::Lamp {
+                            return level == 0 && in_view(eye.at, &planes, w.spheres[i as usize]);
+                        }
                         if matches!(what, What::Ground | What::Objects) {
                             let s = w.spheres[i as usize];
                             let d = s.truncate() - eye.at;
@@ -1695,7 +1710,7 @@ impl Renderer {
                             });
                         }
                     }
-                    if resolved.iter().any(|m| m.alpha_mode == AlphaMode::Blend) {
+                    if *what != What::Lamp && resolved.iter().any(|m| m.alpha_mode == AlphaMode::Blend) {
                         // 半透明は 1 つずつ、奥から描く
                         for i in range.clone().filter(|i| mine(i) && seen(*i)) {
                             let d = (w.spheres[i as usize].truncate() - eye.at).length();
@@ -1747,12 +1762,12 @@ impl Renderer {
 
     fn send_lights(&self, w: &World, frame: &Frame) {
         let mut lights = [LightData::zeroed(); 64];
-        for (o, l) in lights.iter_mut().zip(&frame.lights) {
+        for ((o, l), slot) in lights.iter_mut().zip(&frame.lights).zip(lamps::slots(frame)) {
             // 全方向へ一様に出したときの放射強度。kW に直す
             let k = l.power_w / 1000.0 / (4.0 * std::f32::consts::PI);
             let dir = Vec3::from(l.direction).normalize_or(Vec3::NEG_Y);
             *o = LightData {
-                place: [l.location[0], l.location[1], l.location[2], 0.0],
+                place: [l.location[0], l.location[1], l.location[2], slot.map_or(0.0, |i| (i + 1) as f32)],
                 color: [l.color[0] * k, l.color[1] * k, l.color[2] * k, if l.kind == LightKind::Spot { 1.0 } else { 0.0 }],
                 dir: dir.extend((l.cone_deg.to_radians() * 0.5).cos()).to_array(),
             };
@@ -1787,6 +1802,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 9, resource: w.probes.as_entire_binding() },
                 tex(10, near),
                 tex(11, open),
+                tex(12, &w.lamps.cubes),
             ],
         })
     }

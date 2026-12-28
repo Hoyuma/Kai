@@ -31,7 +31,14 @@ const server=createServer(async(q,s)=>{
     skip+=Number(url.searchParams.get('ms'));if(alarm!==null&&alarm<=relay.now()){alarm=null;await relay.alarm()}
     return s.end(JSON.stringify({chunks:db.prepare('SELECT COUNT(*) n FROM chunks').get().n,objects:objects.size}))}
   const body=['GET','HEAD'].includes(q.method)?undefined:ReadableStream.from(q);
-  const r=await worker.fetch(new Request(url,{method:q.method,headers:q.headers,body,duplex:'half'}),env);
+  const request=new Request(url,{method:q.method,headers:q.headers,body,duplex:'half'});
+  const r=await worker.fetch(request,env);
+  // 取り消しなど、本文を使わずに答える操作もある。HTTP/1.0 で先に切ると、
+  // 遅れて届く本文で Windows が接続をリセットし、応答が届かなくなる。
+  if(request.body&&!request.bodyUsed&&!q.complete){
+    try{for await(const _ of request.body){ /* 保存せずに読み捨てる */ }}
+    catch(e){if(q.aborted)return;throw e}
+  }
   s.writeHead(r.status,Object.fromEntries(r.headers));
   if(r.body)for await(const b of r.body)s.write(b);
   s.end();
