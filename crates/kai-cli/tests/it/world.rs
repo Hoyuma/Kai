@@ -300,7 +300,7 @@ fn e2e_world_agrees_with_cycles_under_the_same_light() {
         {"op": "set_light", "light": {"name": "点", "kind": "point", "location": [-3, 2, 1], "power_w": 2000, "color": [1, 0.6, 0.3]}},
         {"op": "set_light", "light": {"name": "スポット", "kind": "spot", "location": [3, 4, 1], "direction": [0, -1, 0], "power_w": 3000, "cone_deg": 50}},
         {"op": "set_camera", "name": "c", "location": [0, 3, 9], "look_at": [0, 0.6, 0], "focal_length_mm": 35},
-        {"op": "set_environment", "environment": {"sun_elevation_deg": 40, "sun_azimuth_deg": 50, "sun_intensity": 0.2, "sky_intensity": 0.5, "haze": {"visibility_km": 4}}}]));
+        {"op": "set_environment", "environment": {"sun_elevation_deg": 40, "sun_azimuth_deg": 50, "sun_intensity": 0.2, "sky_intensity": 0.5, "haze": {"visibility_km": 1}}}]));
     let store = s.kai.open_project("p").unwrap();
     let p: WorldRenderParams = serde_json::from_value(json!({"world_id": s.world, "width": 480, "height": 270, "samples": 64})).unwrap();
     let j = s.kai.render_world(&store, p, JobOptions::default()).unwrap();
