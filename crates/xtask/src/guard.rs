@@ -9,7 +9,7 @@ pub struct Rule {
 
 pub const RULES: [Rule; 8] = [
     Rule { id: "AG-DEP-01", title: "クレートの依存は ADR 0002 の向きだけ" },
-    Rule { id: "AG-NET-01", title: "通信するコードと依存を置かない" },
+    Rule { id: "AG-NET-01", title: "通信は crates/kai-net の WinHTTP だけ。HTTP のクレートとソケットは置かない" },
     Rule { id: "AG-PROC-01", title: "外部プロセスの起動は kai-core/src/process.rs だけ" },
     Rule { id: "AG-UI-01", title: "UI・CLI・描画は保存を直接書き換えず Application Service を通す" },
     Rule { id: "AG-GEOM-01", title: "形状エンジンはファイル・プロセス・GPU を知らない" },
@@ -18,12 +18,13 @@ pub const RULES: [Rule; 8] = [
     Rule { id: "AG-TEST-01", title: "ignore できるのは理由が e2e で始まるテストだけ" },
 ];
 
-const ALLOWED: [(&str, &[&str]); 7] = [
+const ALLOWED: [(&str, &[&str]); 8] = [
     ("kai-geom", &[]),
     ("kai-core", &["kai-geom"]),
     ("kai-render", &["kai-core", "kai-geom"]),
-    ("kai-app", &["kai-core", "kai-geom", "kai-render"]),
-    ("kai-cli", &["kai-core", "kai-geom", "kai-render"]),
+    ("kai-net", &["kai-core"]),
+    ("kai-app", &["kai-core", "kai-geom", "kai-render", "kai-net"]),
+    ("kai-cli", &["kai-core", "kai-geom", "kai-render", "kai-net"]),
     ("kai-testkit", &["kai-core"]),
     ("xtask", &[]),
 ];
@@ -150,7 +151,10 @@ pub fn check(rel: &str, text: &str) -> Vec<String> {
             hit(rule, w);
         }
     };
-    ban("AG-NET-01", &["std::net", "TcpStream", "TcpListener", "UdpSocket", "WinHttp", "WinSock"]);
+    ban("AG-NET-01", &["std::net", "TcpStream", "TcpListener", "UdpSocket", "WinSock", "WinInet"]);
+    if krate != "kai-net" {
+        ban("AG-NET-01", &["WinHttp"]);
+    }
     if rel != "crates/kai-core/src/process.rs" {
         ban("AG-PROC-01", &["process::Command", "Command::new", "ShellExecute", "CreateProcess"]);
     }
@@ -173,7 +177,7 @@ pub fn check(rel: &str, text: &str) -> Vec<String> {
     if krate == "kai-geom" {
         ban("AG-GEOM-01", &["std::fs", "std::process", "std::env::var", "wgpu", "File::"]);
     }
-    if ["kai-core", "kai-geom", "kai-render"].contains(&krate) {
+    if ["kai-core", "kai-geom", "kai-render", "kai-net"].contains(&krate) {
         ban("AG-LOG-01", &["println!", "eprintln!", "print!(", "dbg!"]);
     }
     bad
@@ -197,6 +201,12 @@ mod tests {
             ("AG-DEP-01", "crates/kai-new/Cargo.toml", ""),
             ("AG-NET-01", "crates/kai-core/Cargo.toml", "[dependencies]\nreqwest = \"1\""),
             ("AG-NET-01", "crates/kai-app/src/x.rs", "use std::net::TcpStream;"),
+            ("AG-NET-01", "crates/kai-core/src/x.rs", "WinHttpOpen(a)"),
+            ("AG-NET-01", "crates/kai-app/src/x.rs", "WinHttpOpen(a)"),
+            ("AG-NET-01", "crates/kai-net/src/lib.rs", "use std::net::TcpStream;"),
+            ("AG-NET-01", "crates/kai-net/Cargo.toml", "[dependencies]\nureq = \"3\""),
+            ("AG-DEP-01", "crates/kai-core/Cargo.toml", "[dependencies]\nkai-net.workspace = true"),
+            ("AG-LOG-01", "crates/kai-net/src/lib.rs", "println!(\"{key}\")"),
             ("AG-PROC-01", "crates/kai-app/src/x.rs", "std::process::Command::new(\"x\")"),
             ("AG-UI-01", "crates/kai-app/src/x.rs", "std::fs::write(p, b)"),
             ("AG-UI-01", "crates/kai-cli/src/x.rs", "store.begin()?"),
@@ -217,6 +227,7 @@ mod tests {
         for (file, text) in [
             ("crates/kai-app/Cargo.toml", "[dependencies]\nkai-core.workspace = true\nkai-render.workspace = true"),
             ("crates/kai-core/src/process.rs", "Command::new(exe)"),
+            ("crates/kai-net/src/lib.rs", "WinHttpOpen(a)"),
             ("crates/kai-core/src/store.rs", "fs::rename(a, b)"),
             ("crates/kai-app/src/x.rs", "// std::fs::write は使わない\nstd::fs::read(font)"),
             ("crates/kai-cli/tests/it/x.rs", "#[ignore = \"e2e: Blender\"]\nCommand::new(x)"),
