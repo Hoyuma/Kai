@@ -114,6 +114,10 @@
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "a_damaged_world_opens_from_the_version_before_it"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "editing_something_else_does_not_lose_the_way_back_to_a_damaged_world"
         }
       ]
     },

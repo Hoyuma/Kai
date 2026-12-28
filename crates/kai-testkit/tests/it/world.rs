@@ -352,3 +352,69 @@ fn a_cycles_render_uses_the_version_it_was_asked_for() {
     let path = j.result.unwrap()["path"].as_str().unwrap().to_string();
     assert!(Path::new(b.store.root()).join(path).is_file());
 }
+
+// Integrity: INV-002
+#[test]
+fn editing_something_else_does_not_lose_the_way_back_to_a_damaged_world() {
+    let b = bench();
+    let (w, other) = (new_world(&b.kai), new_world(&b.kai));
+    edit(&b.kai, &w, 1, json!([{"op": "rename", "name": "二"}])).unwrap();
+    let last = std::fs::read_dir(b.store.root().join("worlds").join(&w)).unwrap().flatten().map(|e| e.path()).max().unwrap();
+    std::fs::write(&last, b"{}").unwrap();
+    // 壊れたことに気づかないまま、造形と別の世界を何度も直す
+    cube(&b.kai, "車");
+    edit(&b.kai, &other, 1, json!([{"op": "group", "name": "x"}])).unwrap();
+    call(&b.kai, "world_undo", json!({"project": "試作", "world_id": other, "base_generation": 2})).unwrap();
+    cube(&b.kai, "別の車");
+    let v = look(&b.kai, &w);
+    assert_eq!(v["name"], "峠");
+    assert_eq!(v["warnings"].as_array().unwrap().len(), 1, "黙って戻さず、壊れていたことを伝える");
+    // 直した後も、1 つ前の保存は開ける版を指す
+    edit(&b.kai, &w, 2, json!([{"op": "rename", "name": "三"}])).unwrap();
+    let bak: Value = serde_json::from_slice(&std::fs::read(b.store.root().join("project.json.bak")).unwrap()).unwrap();
+    assert_eq!(bak["worlds"].as_array().unwrap().iter().find(|x| x["id"] == w.as_str()).unwrap()["head"]["seq"], 0);
+}
+
+#[test]
+fn regrouping_and_ungrouping_keep_places_and_motion() {
+    let b = bench();
+    let car = cube(&b.kai, "車");
+    let w = new_world(&b.kai);
+    let place = |x: f64| json!({"op": "place", "asset_id": car["asset_id"], "location": [x, 0, 0]});
+    let ids = edit(&b.kai, &w, 1, json!([place(2.0), {"op": "group", "name": "古い組"}])).unwrap()["ids"].clone();
+    let (n, old) = (&ids[0], &ids[1]);
+    edit(&b.kai, &w, 2, json!([{"op": "update", "node_id": n, "parent": old, "keyframes": [{"time": 0, "location": [2, 0, 0]}, {"time": 1, "location": [4, 0, 0]}]},
+        {"op": "update", "node_id": old, "location": [10, 0, 0], "rotation_deg": [0, 90, 0], "scale": [2, 2, 2]}]))
+    .unwrap();
+    let at = |t: Option<f32>| {
+        let s = b.kai.world(&b.store, &w).unwrap().1;
+        kai_core::service::world_matrix(&s.nodes, n.as_str().unwrap(), t)
+    };
+    let before = [at(None), at(Some(0.0)), at(Some(1.0))];
+    let same = |what: &str| {
+        for (a, b) in before.iter().zip([at(None), at(Some(0.0)), at(Some(1.0))]) {
+            assert!(a.abs_diff_eq(b, 1.0e-4), "{what}: {a} {b}");
+        }
+    };
+    // 古い組から新しい組へ
+    let g = edit(&b.kai, &w, 3, json!([{"op": "group", "name": "新しい組", "location": [1, 2, 3], "children": [n]}])).unwrap()["ids"][0]
+        .clone();
+    same("まとめ直す");
+    edit(&b.kai, &w, 4, json!([{"op": "update", "node_id": g, "rotation_deg": [0, 0, 0]}, {"op": "remove", "id": g}])).unwrap();
+    same("外す");
+    // 位置・回転・拡大では表せないゆがみは、近い値に直さずに断る
+    let e = edit(
+        &b.kai,
+        &w,
+        5,
+        json!([{"op": "update", "node_id": n, "parent": old, "rotation_deg": [0, 30, 0]},
+        {"op": "update", "node_id": old, "scale": [1, 1, 5]}, {"op": "group", "name": "x", "children": [n]}]),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "unsupported");
+    // 動いている組から抜くと、動きを保てない
+    let e = edit(&b.kai, &w, 5, json!([{"op": "update", "node_id": n, "parent": old},
+        {"op": "update", "node_id": old, "keyframes": [{"time": 0, "location": [0, 0, 0]}, {"time": 1, "location": [9, 0, 0]}]}, {"op": "group", "name": "x", "children": [n]}]))
+    .unwrap_err();
+    assert_eq!(e.code, "unsupported");
+}

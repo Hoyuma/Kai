@@ -77,6 +77,33 @@ pub struct Studio {
 }
 
 impl Studio {
+    /// 「静止画を撮る」の依頼。
+    fn still(&self, world_id: &str, camera: &str) -> CaptureParams {
+        CaptureParams {
+            world_id: world_id.into(),
+            camera_id: Some(camera.into()),
+            eye: None,
+            look_at: None,
+            width: 1920,
+            height: 1080,
+            quality: Quality::High,
+            time: (self.time > 0.0).then_some(self.time),
+        }
+    }
+
+    /// 「Cycles で描いて比べる」の依頼。
+    fn compared(&self, world_id: &str, camera: &str) -> WorldRenderParams {
+        WorldRenderParams {
+            world_id: world_id.into(),
+            camera_id: Some(camera.into()),
+            width: 1280,
+            height: 720,
+            samples: 128,
+            time: (self.time > 0.0).then_some(self.time),
+            head: None,
+        }
+    }
+
     fn state(&self) -> Option<&WorldState> {
         self.draft.as_ref().or(self.loaded.as_ref().map(|l| &l.state))
     }
@@ -468,16 +495,7 @@ impl App {
             let world_id = self.studio.id.clone().unwrap_or_default();
             if ui.button("静止画を撮る").on_hover_text("界のレンダラーで 1920 × 1080 を derived/ に保存する").clicked()
             {
-                let p = CaptureParams {
-                    world_id: world_id.clone(),
-                    camera_id: Some(id.clone()),
-                    eye: None,
-                    look_at: None,
-                    width: 1920,
-                    height: 1080,
-                    quality: Quality::High,
-                    time: (self.studio.time > 0.0).then_some(self.studio.time),
-                };
+                let p = self.studio.still(&world_id, &id);
                 let store = self.open.as_ref().expect("open").store.clone();
                 self.background(ui.ctx(), move |k| {
                     Msg::Done(k.capture_world(&store, &p).map(|(v, _)| format!("{} に保存しました", v["path"].as_str().unwrap_or(""))))
@@ -485,15 +503,7 @@ impl App {
             }
             if ui.button("Cycles で描いて比べる").on_hover_text("同じ空・太陽・カメラ・露出で Blender にも描かせ、差を数値にする").clicked()
             {
-                let p = WorldRenderParams {
-                    world_id,
-                    camera_id: Some(id.clone()),
-                    width: 1280,
-                    height: 720,
-                    samples: 128,
-                    time: None,
-                    head: None,
-                };
+                let p = self.studio.compared(&world_id, &id);
                 if self.act("Cycles で描く", |k, s, _| k.render_world(s, p, JobOptions::default())).is_some() {
                     self.tab = crate::panels::Tab::Jobs;
                 }
@@ -1525,5 +1535,20 @@ fn orbit_from(v: &View, distance: f32) -> Camera {
         distance,
         fov: v.yfov,
         ortho: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_still_and_the_comparison_show_the_same_moment() {
+        for time in [0.0, 1.5] {
+            let s = Studio { time, ..Default::default() };
+            let (a, b) = (s.still("w", "c"), s.compared("w", "c"));
+            assert_eq!((a.time, a.camera_id), (b.time, b.camera_id));
+            assert_eq!(a.time, (time > 0.0).then_some(time));
+        }
     }
 }

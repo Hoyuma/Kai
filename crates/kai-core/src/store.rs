@@ -574,7 +574,14 @@ impl Tx<'_> {
         }
         next.generation += 1;
         if self.snap.warnings.is_empty() {
-            write_atomic(&self.store.path("project.json.bak")?, &to_json(&self.snap.project)?)?;
+            // 壊れた世界があっても、読める版への道を残す。`project.json` の側は直さず、壊れていることを伝え続ける
+            let mut keep = self.snap.project.clone();
+            for w in &mut keep.worlds {
+                if let Ok((usable, _, _)) = self.store.load_world(&self.snap.project, &w.id) {
+                    *w = usable;
+                }
+            }
+            write_atomic(&self.store.path("project.json.bak")?, &to_json(&keep)?)?;
         }
         self.store.fault("commit.head")?;
         self.store.write_project(&next)?;

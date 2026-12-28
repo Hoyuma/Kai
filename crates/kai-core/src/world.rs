@@ -831,13 +831,22 @@ impl Kai {
                     visible: true,
                     keyframes: vec![],
                 });
-                for c in children {
-                    // 見えている位置は変えない
-                    let n = s.node(&c)?;
-                    for k in 0..3 {
-                        n.transform.translation[k] -= location[k];
+                // 先に全部の動かし方を決める。まとめる物どうしが親子でも、互いの付け替えに左右されない
+                let moves = children
+                    .iter()
+                    .map(|c| {
+                        Ok((
+                            c,
+                            Mat4::from_translation(-Vec3::from(location)) * still_parent(&s.nodes, s.nodes.iter().find(|n| n.id == *c))?,
+                        ))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                for (c, m) in moves {
+                    let n = s.node(c)?;
+                    if n.parent.as_ref() != Some(&id) {
+                        reframe(n, m)?;
+                        n.parent = Some(id.clone());
                     }
-                    n.parent = Some(id.clone());
                 }
                 Some(id)
             }
@@ -935,9 +944,7 @@ impl Kai {
                     for n in s.nodes.iter_mut().filter(|n| n.parent.as_deref() == Some(&id)) {
                         n.parent = parent.clone();
                         // まとまりを外しても、中身の見えている位置を変えない
-                        let (scale, rotation, translation) = (at.matrix() * n.transform.matrix()).to_scale_rotation_translation();
-                        n.transform =
-                            Transform { translation: translation.to_array(), rotation: rotation.to_array(), scale: scale.to_array() };
+                        reframe(n, at.matrix())?;
                     }
                 }
                 s.roads.retain(|n| n.id != id);
@@ -1446,6 +1453,9 @@ impl Kai {
         if !(1..=4096).contains(&p.samples) {
             return Err(KaiError::invalid("サンプルは 1〜4096 で指定してください"));
         }
+        if p.time.is_some_and(|t| !(0.0..=86_400.0).contains(&t)) {
+            return Err(KaiError::invalid("時刻が不正です"));
+        }
         let (r, s, _) = self.world(store, &p.world_id)?;
         p.camera_id = Some(s.camera(p.camera_id.as_deref())?.id.clone());
         p.head = Some(r.head);
@@ -1588,6 +1598,54 @@ fn key_pose(base: Transform, k: &KeyArg) -> Transform {
         t.scale = s;
     }
     t
+}
+
+/// 親までの変換。親が動いていると、付け替えた後に同じ動きを保てないので断る。
+fn still_parent(nodes: &[Node], n: Option<&Node>) -> Result<Mat4> {
+    let Some(parent) = n.and_then(|n| n.parent.as_deref()) else { return Ok(Mat4::IDENTITY) };
+    let (mut cur, mut left) = (Some(parent), nodes.len());
+    while let Some(p) = cur.and_then(|p| nodes.iter().find(|n| n.id == p)) {
+        if !p.keyframes.is_empty() {
+            return Err(KaiError::new(
+                "unsupported",
+                format!("動きの付いた「{}」の中の物は、動きを保ったまままとめ直せません。先に動きを消してください", p.name),
+            ));
+        }
+        if left == 0 {
+            break;
+        }
+        left -= 1;
+        cur = p.parent.as_deref();
+    }
+    Ok(world_matrix(nodes, parent, None))
+}
+
+/// 親を付け替えても見えている位置と動きが変わらないよう、`m` を先に掛けた変換に直す。
+fn reframe(n: &mut Node, m: Mat4) -> Result<()> {
+    let name = n.name.clone();
+    let turn = |t: &mut Transform| -> Result<()> {
+        // ただの移動なら、回転と拡大に丸めの誤差を入れない
+        if m.abs_diff_eq(Mat4::from_translation(m.w_axis.truncate()), 0.0) {
+            t.translation = (Vec3::from(t.translation) + m.w_axis.truncate()).to_array();
+            return Ok(());
+        }
+        let want = m * t.matrix();
+        let (scale, rotation, translation) = want.to_scale_rotation_translation();
+        let made = Transform { translation: translation.to_array(), rotation: rotation.to_array(), scale: scale.to_array() };
+        let size = want.to_cols_array().iter().fold(1.0f32, |a, v| a.max(v.abs()));
+        if !made.matrix().abs_diff_eq(want, 1.0e-4 * size) {
+            return Err(KaiError::new(
+                "unsupported",
+                format!(
+                    "「{name}」は、親の縦横の拡大率が違うためゆがんでいます。位置を保って付け替えられないので、先に親の拡大率を揃えてください"
+                ),
+            ));
+        }
+        *t = made;
+        Ok(())
+    };
+    turn(&mut n.transform)?;
+    n.keyframes.iter_mut().try_for_each(|k| turn(&mut k.transform))
 }
 
 fn upsert<T>(
