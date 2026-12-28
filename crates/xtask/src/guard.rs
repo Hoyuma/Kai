@@ -18,13 +18,14 @@ pub const RULES: [Rule; 8] = [
     Rule { id: "AG-TEST-01", title: "ignore できるのは理由が e2e で始まるテストだけ" },
 ];
 
-const ALLOWED: [(&str, &[&str]); 8] = [
+const ALLOWED: [(&str, &[&str]); 9] = [
     ("kai-geom", &[]),
     ("kai-core", &["kai-geom"]),
     ("kai-render", &["kai-core", "kai-geom"]),
+    ("kai-flow", &["kai-core", "kai-geom"]),
     ("kai-net", &["kai-core"]),
-    ("kai-app", &["kai-core", "kai-geom", "kai-render", "kai-net"]),
-    ("kai-cli", &["kai-core", "kai-geom", "kai-render", "kai-net"]),
+    ("kai-app", &["kai-core", "kai-geom", "kai-render", "kai-flow", "kai-net"]),
+    ("kai-cli", &["kai-core", "kai-geom", "kai-render", "kai-flow", "kai-net"]),
     ("kai-testkit", &["kai-core"]),
     ("xtask", &[]),
 ];
@@ -158,7 +159,7 @@ pub fn check(rel: &str, text: &str) -> Vec<String> {
     if rel != "crates/kai-core/src/process.rs" {
         ban("AG-PROC-01", &["process::Command", "Command::new", "ShellExecute", "CreateProcess"]);
     }
-    if ["kai-app", "kai-cli", "kai-render"].contains(&krate) {
+    if ["kai-app", "kai-cli", "kai-render", "kai-flow"].contains(&krate) {
         ban(
             "AG-UI-01",
             &[
@@ -177,7 +178,7 @@ pub fn check(rel: &str, text: &str) -> Vec<String> {
     if krate == "kai-geom" {
         ban("AG-GEOM-01", &["std::fs", "std::process", "std::env::var", "wgpu", "File::"]);
     }
-    if ["kai-core", "kai-geom", "kai-render", "kai-net"].contains(&krate) {
+    if ["kai-core", "kai-geom", "kai-render", "kai-flow", "kai-net"].contains(&krate) {
         ban("AG-LOG-01", &["println!", "eprintln!", "print!(", "dbg!"]);
     }
     bad
@@ -206,6 +207,8 @@ mod tests {
             ("AG-NET-01", "crates/kai-net/src/lib.rs", "use std::net::TcpStream;"),
             ("AG-NET-01", "crates/kai-net/Cargo.toml", "[dependencies]\nureq = \"3\""),
             ("AG-DEP-01", "crates/kai-core/Cargo.toml", "[dependencies]\nkai-net.workspace = true"),
+            ("AG-LOG-01", "crates/kai-flow/src/lib.rs", "println!(\"{x}\")"),
+            ("AG-UI-01", "crates/kai-flow/src/lib.rs", "std::fs::write(p, b)"),
             ("AG-LOG-01", "crates/kai-net/src/lib.rs", "println!(\"{key}\")"),
             ("AG-PROC-01", "crates/kai-app/src/x.rs", "std::process::Command::new(\"x\")"),
             ("AG-UI-01", "crates/kai-app/src/x.rs", "std::fs::write(p, b)"),

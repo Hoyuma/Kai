@@ -1,5 +1,6 @@
 //! AI と CLI に見せるツールの一覧。名前・スキーマ・処理をここ 1 か所に置く (ADR 0005)。
 
+use crate::aero::AeroParams;
 use crate::blender::outline;
 use crate::job::Job;
 use crate::model::{FileRole, Recipe};
@@ -404,6 +405,29 @@ pub fn all() -> Vec<Tool> {
             |k, v| {
                 let a: RevArg = args(v)?;
                 Ok(k.open_in_blender(&k.open_project(&a.project)?, &a.revision_id)?.into())
+            },
+        ),
+        t(
+            "aero_analyze",
+            false,
+            "1 つのリビジョンのまわりの気流を GPU で解き、抵抗と上下の力、空気の速さの断面図を返すジョブ。形どうしを比べるための値で、実物の値ではない (流線形では抵抗が大きめに出る)。比べるときは front・ground・cells をそろえる。作品は変えない。車 1 台で 1〜3 分かかるので、job_status で待つ",
+            obj(
+                &["project", "revision_id", "front"],
+                with(
+                    with(project(), with(request(), wait())),
+                    json!({"revision_id": s("調べる版"), "front": {"enum": ["+x", "-x", "+z", "-z"], "description": "形の前の向き。空気は前から後ろへ流れる"},
+                        "wheels": {"type": "array", "maxItems": 8, "description": "転がる車輪。前輪と後輪は別の組にし、左右は同じ組にする。省くと回さない",
+                            "items": obj(&["parts"], json!({"parts": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "一緒に回る部品の名前の始まり (例: タイヤ前, リム前)"}}))},
+                        "ground": {"type": "boolean", "description": "走る床の上に置く。既定 true。false なら宙に浮かせる"},
+                        "cells": int("形の長さを割る数。既定 180。大きいほど細かく遅い", 16, 240)}),
+                ),
+            ),
+            |k, mut v| {
+                let (wait, request_id) = take_job(&mut v)?;
+                let store = take_project(k, &mut v)?;
+                let p: AeroParams = args(v)?;
+                let j = k.analyze_aero(&store, p, JobOptions { request_id, retry_of: None })?;
+                Ok(job_view(k.wait_job(&store, &j.id, wait)?).into())
             },
         ),
         t(

@@ -398,3 +398,53 @@ fn e2e_review_page_has_a_turntable_and_accepts_the_reply() {
     c.ok("review_import", json!({"project": "e2e", "reply": reply.to_string()}));
     assert_eq!(c.ok("review_list", json!({"project": "e2e"}))["reviews"][0]["reply"]["verdict"], "accept");
 }
+
+// Integrity: INV-008
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_airflow_matches_known_shapes_and_feels_the_wheels_turn() {
+    use kai_core::aero::{self, FlowSolver};
+    use kai_core::geom::flow::{Front, Wheel, domain};
+    use kai_core::geom::{Material, Model, Part, Primitive, Transform};
+    let part = |name: &str, p: Primitive, at: [f32; 3], turn: [f32; 3]| {
+        let mut t = Transform { translation: at, ..Default::default() };
+        t.set_euler_deg(turn);
+        let mesh = p.build().unwrap().transformed(t.matrix());
+        Part { name: name.into(), parent: None, object: None, mesh, material: Material::default() }
+    };
+    let solve = |parts: Vec<Part>, ground: bool, cells: u32, wheels: &[Wheel]| {
+        let d = domain(&Model { parts, warnings: vec![] }, Front::PlusX, ground, cells, wheels).unwrap();
+        let r = kai_flow::GpuFlow.solve(&d, 4.0, &mut |_| {}, &|| false).unwrap();
+        let (v, _) = aero::report(&d, &r);
+        // 2 つの測り方の一致と、空気の出入り。落ち着きと実測との一致は別に見る
+        for c in v["checks"].as_array().unwrap().iter().filter(|c| c["id"] == "aero.two_ways" || c["id"] == "aero.mass") {
+            assert_eq!(c["status"], "pass", "{v}");
+        }
+        v
+    };
+    let cd = |v: &Value| v["drag_coefficient"].as_f64().unwrap();
+    let cube = solve(vec![part("箱", Primitive::Box { size: [1.0; 3] }, [0.0; 3], [0.0; 3])], false, 20, &[]);
+    // 文献値は約 1.05
+    assert!((0.95..1.2).contains(&cd(&cube)), "{cube}");
+    let ball = solve(vec![part("球", Primitive::Sphere { radius: 0.5, segments: 128 }, [0.0; 3], [0.0; 3])], false, 24, &[]);
+    assert!((0.08..0.25).contains(&cd(&ball)), "{ball}");
+    // 上下対称の形に、上下の力は出ない
+    assert!(cube["lift_area_m2"].as_f64().unwrap().abs() < 0.06, "{cube}");
+
+    let car = || {
+        let tyre = |n: &str, x: f32, z: f32| {
+            part(n, Primitive::Cylinder { radius: 0.4, height: 0.3, segments: 64 }, [x, 0.4, z], [90.0, 0.0, 0.0])
+        };
+        let mut p = vec![part("車体", Primitive::Box { size: [4.0, 0.7, 1.2] }, [0.0, 0.85, 0.0], [0.0; 3])];
+        for (n, x) in [("前輪", 1.2), ("後輪", -1.2)] {
+            p.extend([tyre(n, x, 0.85), tyre(n, x, -0.85)]);
+        }
+        p
+    };
+    let wheels = ["前輪", "後輪"].map(|n| Wheel { parts: vec![n.into()] });
+    let (turning, still) = (solve(car(), true, 80, &wheels), solve(car(), true, 80, &[]));
+    assert_eq!((&turning["rolling_wheels"], &still["rolling_wheels"]), (&json!(2), &json!(0)));
+    assert!(turning["front_lift_area_m2"].is_number() && still.get("front_lift_area_m2").is_none());
+    println!("立方体 {:.3} / 球 {:.3} / 車輪 回る {:.3} 止まる {:.3}", cd(&cube), cd(&ball), cd(&turning), cd(&still));
+    assert!((cd(&turning) - cd(&still)).abs() > 0.01, "回しても変わらない: {turning} {still}");
+}

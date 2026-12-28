@@ -1,5 +1,6 @@
 //! 界の Application Service。UI・CLI・MCP はここだけを通して作品を読み書きする (INV-009)。
 
+pub mod aero;
 pub mod blender;
 pub mod error;
 pub mod job;
