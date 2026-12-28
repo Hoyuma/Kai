@@ -166,19 +166,25 @@ impl Move {
                     .collect()
             }
         };
+        // 遅い時刻ほど f32 の刻みは粗い。キーの間隔が足りなければ、違う動きにせず断る
+        let grain = f64::from(end.next_up() - end);
+        if made.windows(2).any(|k| f64::from(k[1].time) - f64::from(k[0].time) < 16.0 * grain) {
+            return Err(KaiError::invalid("この時刻では、動きが短すぎて正しく記録できません。長くするか、始まりを早くしてください"));
+        }
         // 前後に滑らかな動きがあっても、その勢いをひな型の中へ持ち込まない
         let stop = |e: Ease| if e == Ease::Linear { e } else { Ease::SmoothStop };
         let ends = [0, made.len() - 1];
         ends.iter().for_each(|i| made[*i].ease = stop(made[*i].ease));
         // 重なる区間のキーだけを置き換える。前後の動きは残る
-        let near = |t: f32| t > self.start - 1.0e-4 && t < end + 1.0e-4;
+        let after = |t: f32| f64::from(t) >= f64::from(end) + 1.0e-4;
+        let near = |t: f32| f64::from(t) > f64::from(self.start) - 1.0e-4 && !after(t);
         let mut keys: Vec<_> = camera.keyframes.iter().filter(|k| !near(k.time)).copied().collect();
         // 後に続く動きがあれば、終わりのキーがつないでいた進み方を残す
-        let more = camera.keyframes.iter().any(|k| k.time >= end + 1.0e-4);
-        let last = camera.keyframes.iter().rfind(|k| more && k.time < end + 1.0e-4).map(|k| k.ease);
+        let more = camera.keyframes.iter().any(|k| after(k.time));
+        let last = camera.keyframes.iter().rfind(|k| more && !after(k.time)).map(|k| k.ease);
         keys.extend(made);
         keys.sort_by(|a, b| a.time.total_cmp(&b.time));
-        if let (Some(e), Some(k)) = (last, keys.iter_mut().rfind(|k| k.time < end + 1.0e-4)) {
+        if let (Some(e), Some(k)) = (last, keys.iter_mut().rfind(|k| !after(k.time))) {
             k.ease = stop(e);
         }
         Ok(keys)

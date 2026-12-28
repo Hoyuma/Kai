@@ -323,3 +323,37 @@ fn an_orbit_keeps_its_distance_between_other_smooth_moves() {
         assert!(off <= 0.002, "{k}: {:.3}%", off * 100.0);
     }
 }
+
+#[test]
+fn moves_late_in_the_timeline_keep_their_shape_or_are_refused() {
+    let (b, _, w, cam) = film(0);
+    let orbit = |start: f32, seconds: f32, deg: f32| json!([{"op": "move_camera", "camera_id": cam, "kind": "orbit", "amount": deg, "start": start, "seconds": seconds, "look_at": [10, 2, 0]}]);
+    // 時刻の細かさが足りず、隣のキーと重なる動きは、形を変えて受け付けずに断る
+    for (start, seconds, deg) in [(80_000.0, 0.1, 720.0), (80_000.0, 1.0, 90.0), (5_000.0, 0.1, 360.0)] {
+        assert_eq!(edit(&b.kai, &w, 2, orbit(start, seconds, deg)).unwrap_err().code, "invalid_argument", "{start} {seconds} {deg}");
+    }
+    // 受け付けたものは、全部のキーが残り、距離も保つ
+    let mut g = 2;
+    for (start, seconds, deg) in [(1.0, 0.1, 720.0), (2_000.0, 5.0, 90.0), (80_000.0, 20.0, 90.0)] {
+        edit(&b.kai, &w, g, orbit(start, seconds, deg)).unwrap();
+        let c = b.kai.world(&b.store, &w).unwrap().1.cameras[0].clone();
+        let made: Vec<_> = c.keyframes.iter().filter(|k| k.time >= start && k.time <= start + seconds).collect();
+        assert_eq!(made.len(), (deg / 10.0) as usize + 1, "{start}");
+        for k in 0..=400 {
+            let [x, _, z] = c.pose(Some(start + seconds * k as f32 / 400.0)).translation;
+            let off = ((x - 10.0).hypot(z) / 8.0 - 1.0).abs();
+            assert!(off <= 0.002, "{start} の {k}: {:.3}%", off * 100.0);
+        }
+        call(&b.kai, "world_undo", json!({"world_id": w, "base_generation": g + 1})).unwrap();
+        g += 2;
+    }
+    // 遅い時刻でも、終わりのキーを見分けて、そこで止まる
+    let key = |time: f32| json!({"time": time, "location": [10, 2, 8], "ease": "smooth"});
+    let keys = json!([{"op": "set_camera", "id": cam, "name": "横", "location": [10, 2, 8], "keyframes": [key(2_000.0), key(2_005.0), key(2_010.0)]}]);
+    edit(&b.kai, &w, g, keys).unwrap();
+    edit(&b.kai, &w, g + 1, orbit(2_000.0, 5.0, 90.0)).unwrap();
+    let c = b.kai.world(&b.store, &w).unwrap().1.cameras[0].clone();
+    let ease: Vec<_> = c.keyframes.iter().map(|k| k.ease).collect();
+    use geom::Ease::{Smooth, SmoothStop};
+    assert_eq!((c.keyframes.len(), ease[0], ease[8], ease[9]), (11, SmoothStop, Smooth, SmoothStop));
+}
