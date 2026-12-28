@@ -1,7 +1,7 @@
 # 画面
 
 - モック (構成の正本): [mock.html](mock.html)
-- 実装の画面: [試作車](screens/main.png)・[2 つの版の比較](screens/compare.png)・[部品を作る窓](screens/part-dialog.png)・[スマホの窓](screens/phone-window.png)・[決定版と棚](screens/phone-shelf-window.png)・スマホの[棚](screens/phone-shelf.png) (402 × 874。中身は仮)・スマホの [3D](screens/phone-3d.jpg) と [レンダリング](screens/phone-turn.jpg) (402 × 780 で撮影)
+- 実装の画面: [試作車](screens/main.png)・[2 つの版の比較](screens/compare.png)・[部品を作る窓](screens/part-dialog.png)・[スマホの窓](screens/phone-window.png)・[決定版と棚](screens/phone-shelf-window.png)・スマホの[棚](screens/phone-shelf.jpg)・[窓](screens/phone-world.jpg) (402 × 874。中身は `fixtures/` の見本)・スマホの [3D](screens/phone-3d.jpg) と [レンダリング](screens/phone-turn.jpg) (402 × 780 で撮影)
 - 置き場と接続: [前の置き場からの引き継ぎ](screens/takeover.png)・[AI の設定](screens/ai-connect.png)
 - 世界と撮影: [世界](screens/world.png)・[空と太陽](screens/world-sky.png)・[撮影](screens/cinema.png)、モックは [mock-world.html](mock-world.html)
 - 画面は E2E テストが試作車 (`fixtures/screens/car.json`) を作って撮る。画面を変えたら撮り直す:
@@ -32,6 +32,10 @@ $env:KAI_UI_SHOTS="$PWD\docs\design\screens"; cargo test -p kai-app -- --ignored
 
 - 主役は 3D とレンダリング。操作は親指が届く下側にまとめ、押す所は 44 pt 以上にする。
 - 正本は `crates/kai-core/assets/review.html`。モックは別に作らない (この 1 ファイルがそのまま動く画面のため)。
+- 窓・棚・依頼・設定の正本は `cloud/app.mjs`、世界を見回す画面は `crates/kai-core/assets/window.html`。考え方の見本は [phone-app](phone-app/index.html)。
+- 窓は絵が主役。文字は上下の端だけに置き、軽く触ると消える。
+- 横向きでは、下の 3 つの切り替えを左端に移す。詳細は、左に絵、右に操作を並べる。
+- 空・圏外・失敗・登録切れの画面には、理由と、次にすることを必ず書く。未実装のものは、押せる見本を置かずに「未実装」と出す。
 
 ## モックとの差
 

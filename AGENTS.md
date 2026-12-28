@@ -19,6 +19,7 @@ Claude Code・Codex・その他の自動化に同じ強さで適用する。**AI
 | `crates/kai-core/src/solidcraft.rs` | SolidCraft のスクリプトを組み立てる唯一の場所。使うコマンドは `COMMANDS` だけ |
 | `crates/kai-core/assets/review.html` | スマホのレビュー画面。書き出したものは通信しない (預かり先から配るときだけ `review-send.js` を足す)。描画は `kai-render` の WGSL をそのまま使うので、uniform の並びを変えたら両方直す |
 | `crates/kai-core/src/relay.rs` | スマホへ何を送ってよいかの判断 |
+| `crates/kai-core/src/window.rs`・`assets/window.html` | 世界を全周の画像にした「窓」と、その画面 |
 | `crates/kai-net` | 界が通信する唯一の場所 (WinHTTP) と、鍵の保管 |
 | `cloud/` | スマホへの預かり先 (Cloudflare Worker)。配置は人の了承を得てから |
 | `crates/kai-render` | 独自レンダラー (wgpu・WGSL) |

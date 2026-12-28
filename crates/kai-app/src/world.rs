@@ -505,7 +505,10 @@ impl App {
             Pick::Camera(id) if s.cameras.iter().any(|c| c.id == *id) => Some(id.clone()),
             _ => s.active_camera.clone(),
         };
-        let Some(id) = id else { return };
+        let Some(id) = id else {
+            self.window_ui(ui, &s);
+            return;
+        };
         section(ui, "撮る");
         let mut look = self.studio.through.is_some();
         if ui.checkbox(&mut look, "カメラから見る").changed() {

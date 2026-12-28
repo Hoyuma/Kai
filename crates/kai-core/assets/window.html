@@ -116,6 +116,8 @@ const up=e=>{
   if(!at.delete(e.pointerId)||at.size)return;
   if(e.type==="pointerup"&&moved<8&&e.timeStamp-since<400){document.body.classList.toggle("quiet");return}
   if(calm||e.timeStamp-speed[2]>60)return;
+  // 速く払っても、目が回るほどは流さない
+  const n=Math.max(1,Math.hypot(speed[0],speed[1])/2.5);speed[0]/=n;speed[1]/=n;
   const coast=()=>{speed[0]*=.93;speed[1]*=.93;look(speed[0],speed[1]);if(Math.hypot(speed[0],speed[1])>.02)go=requestAnimationFrame(coast)};go=requestAnimationFrame(coast)};
 view.onpointerup=view.onpointercancel=up;
 view.addEventListener("wheel",e=>{e.preventDefault();zoom(fov*Math.exp(e.deltaY*.001))},{passive:false});

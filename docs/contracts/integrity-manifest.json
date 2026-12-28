@@ -254,6 +254,10 @@
         {
           "file": "crates/kai-testkit/tests/it/shelf.rs",
           "test": "a_late_upload_does_not_bring_back_what_a_person_removed"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/window.rs",
+          "test": "a_world_taken_off_does_not_come_back_from_an_older_upload"
         }
       ]
     },

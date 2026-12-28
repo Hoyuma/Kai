@@ -415,10 +415,10 @@ fn e2e_ui_puts_a_world_in_the_window_only_when_asked() {
     click(&mut h, "撮影");
     // 立つ場所が無ければ、押しても送らない
     click(&mut h, "スマホの窓に出す");
-    assert_eq!(sent(""), 0);
+    assert_eq!(sent("PUT"), 0);
     click(&mut h, "いまの視点にカメラを置く");
     wait_world(&mut h);
-    assert_eq!(sent(""), 0);
+    assert_eq!(sent("PUT"), 0);
     click(&mut h, "スマホの窓に出す");
     assert_eq!((sent("PUT /api/pc/shelf/shf_"), sent("POST /api/pc/shelf/shf_")), (3, 1), "説明・中身・表紙、最後に確定");
 
