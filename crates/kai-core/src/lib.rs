@@ -4,6 +4,7 @@ pub mod aero;
 pub mod asks;
 pub mod blender;
 pub mod connect;
+pub mod detail;
 pub mod error;
 pub mod finals;
 pub mod history;

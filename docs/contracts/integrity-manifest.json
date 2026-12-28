@@ -9,6 +9,10 @@
       "status": "enforced",
       "enforcedBy": [
         {
+          "file": "crates/kai-testkit/tests/it/tools.rs",
+          "test": "mesh_detail_is_an_undoable_replayable_layer_with_a_saved_rule"
+        },
+        {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "history_bounds_and_checks_the_records_it_reads"
         },
@@ -216,6 +220,10 @@
       "title": "同じ依頼の再送で、同じ変更を二重に適用しない",
       "status": "enforced",
       "enforcedBy": [
+        {
+          "file": "crates/kai-testkit/tests/it/tools.rs",
+          "test": "mesh_detail_is_an_undoable_replayable_layer_with_a_saved_rule"
+        },
         {
           "file": "crates/kai-testkit/tests/it/jobs.rs",
           "test": "resending_a_job_does_not_run_it_twice"
@@ -590,6 +598,10 @@
       "title": "UI・MCP・CLI は同じ Application Service とデータを使う",
       "status": "enforced",
       "enforcedBy": [
+        {
+          "file": "crates/kai-testkit/tests/it/tools.rs",
+          "test": "mesh_detail_is_an_undoable_replayable_layer_with_a_saved_rule"
+        },
         {
           "file": "crates/kai-app/src/ui_test.rs",
           "test": "e2e_ui_context_menu_shows_the_pinned_model_and_each_edit_history",
