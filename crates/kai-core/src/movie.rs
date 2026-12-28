@@ -479,6 +479,7 @@ impl Kai {
         std::fs::create_dir_all(&parts)?;
         let (cancel, stop) = (dir.join("cancel"), self.stopping.clone());
         let halted = || cancel.exists() || stop.load(Ordering::Relaxed);
+        let go_on = || if halted() { Err(KaiError::new("cancelled", "中止しました")) } else { Ok(()) };
 
         let begun = Instant::now();
         let (mut notes, mut hashes, mut bytes) = (Vec::<String>::new(), String::new(), 0u64);
@@ -490,9 +491,7 @@ impl Kai {
             size: [p.width, p.height],
             quality: p.quality,
             next: &mut |i| {
-                if halted() {
-                    return Err(KaiError::new("cancelled", "中止しました"));
-                }
+                go_on()?;
                 let time = Some(time_of(p.start, p.fps, i));
                 let mut frame = self.frame(store, &s, time)?;
                 found.append(&mut frame.warnings);
@@ -517,6 +516,8 @@ impl Kai {
                 Ok(())
             },
         })?;
+        // 最後の 1 枚を描いている間の中止
+        go_on()?;
         notes.splice(0..0, found);
         let render_ms = begun.elapsed().as_millis() as u64;
         let short = &job.id[4..];
@@ -586,6 +587,7 @@ impl Kai {
             ));
         }
         let path = format!("exports/movie-{short}.mp4");
+        go_on()?;
         publish(&dir.join(PART_MOVIE), &store.path(&path)?)?;
         movie = Movie {
             format: "mp4".into(),

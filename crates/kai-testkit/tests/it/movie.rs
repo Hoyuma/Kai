@@ -357,3 +357,20 @@ fn moves_late_in_the_timeline_keep_their_shape_or_are_refused() {
     use geom::Ease::{Smooth, SmoothStop};
     assert_eq!((c.keyframes.len(), ease[0], ease[8], ease[9]), (11, SmoothStop, Smooth, SmoothStop));
 }
+
+// Integrity: INV-022
+#[test]
+fn stopping_during_the_last_picture_leaves_nothing() {
+    let (mut b, film, w, _) = film(700);
+    b.kai = b.kai.clone().with_blender(Err(KaiError::new("disabled", "Blender がありません")));
+    // 1 枚だけの動画。描き始めたら、次の 1 枚を取りに行く所はもう無い
+    let j = ask(&b.kai, &w, json!({"end": 0.04})).unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    while film.seen.lock().unwrap().is_empty() {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    b.store.request_cancel(j["id"].as_str().unwrap()).unwrap();
+    let j = done(&b, &j);
+    assert!(j.status == JobStatus::Cancelled && exports(&b).is_empty() && tidy(&b, &j), "{j:?}");
+}

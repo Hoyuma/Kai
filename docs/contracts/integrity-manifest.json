@@ -1107,6 +1107,10 @@
         {
           "file": "crates/kai-testkit/tests/it/asks.rs",
           "test": "a_movie_and_a_request_from_the_phone_wait_for_each_other_and_stop_alone"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/movie.rs",
+          "test": "stopping_during_the_last_picture_leaves_nothing"
         }
       ]
     }
