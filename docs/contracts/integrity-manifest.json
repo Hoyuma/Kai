@@ -316,6 +316,15 @@
       "status": "enforced",
       "enforcedBy": [
         {
+          "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_glass_preview_reveals_the_iris",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-core/src/review.rs",
+          "test": "review_glass_keeps_the_v1_fingerprint"
+        },
+        {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "unreal_transfer_pins_the_pose_and_measures_without_changing_the_world"
         },
