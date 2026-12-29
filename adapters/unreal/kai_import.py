@@ -196,9 +196,45 @@ def preserve_terrain(m, actors, folder, ue, *, verify=False):
         require(not editor.get_nanite_settings(mesh).enabled, "Terrain simplification is still active")
 
 
-def measure_effects(m, actors, rows, ue):
+def measure_effects(m, actors, rows, ue, *, saved=None):
+    """A wind-only sample with no preview must reject a displaced saved tree.
+
+    >>> tree = dict(index=0, label="KaiMesh000000", origin_cm=[1,2,3], size_cm=[4,5,6])
+    >>> m = dict(actors=[dict(tree, owner="tree")], effects=dict(probe=None))
+    >>> measure_effects(m, [], [dict(tree, origin_cm=[1,2,103])], None, saved=[tree])
+    Traceback (most recent call last):
+    ...
+    RuntimeError: Saved placement changed: KaiMesh000000
+    >>> measure_effects(m, [], [dict(tree, size_cm=[4,8,6])], None, saved=[tree])
+    Traceback (most recent call last):
+    ...
+    RuntimeError: Saved placement changed: KaiMesh000000
+    >>> measure_effects(m, [], [tree], None, saved=[])
+    Traceback (most recent call last):
+    ...
+    RuntimeError: Missing original placement
+    >>> from types import SimpleNamespace
+    >>> measure_effects(m, [], [tree], SimpleNamespace(log=print), saved=[tree])
+    Kai saved placements: max axis delta from manifest 0.0 cm
+    """
     targets = m["actors"]
     require(len(rows) == len(targets), "Unmatched actors in timed sample")
+    if saved is not None:
+        require(len(saved) == len(rows), "Missing original placement")
+        worst = 0.0
+        for i, (row, original, target) in enumerate(zip(rows, saved, targets)):
+            label = target["label"]
+            require(original["index"] == row["index"] == i and original["label"] == row["label"] == label,
+                    "Saved placement identity changed: " + label)
+            for key in ("origin_cm", "size_cm"):
+                if target[key] is None:
+                    require(original[key] is None and row[key] is None, "Unexpected bounds: " + label)
+                    continue
+                require(len(original[key]) == len(row[key]) == len(target[key]) == 3
+                        and all(abs(x-y) <= .01 for x, y in zip(row[key], original[key])),
+                        "Saved placement changed: " + label)
+                worst = max(worst, *(abs(x-y) for x, y in zip(row[key], target[key])))
+        ue.log(f"Kai saved placements: max axis delta from manifest {worst} cm")
     for row in rows:
         target = targets[row["index"]]
         if target["owner"] == "@grain":
@@ -777,7 +813,8 @@ def run():
             saved = actors.get_all_level_actors()
             preserve_terrain(manifest, saved, destination + "/Content", ue, verify=True)
             rows = measure(manifest["actors"], saved, ue)
-            measure_effects(manifest, saved, rows, ue)
+            require(isinstance(receipt["actors"], list), "Missing original placement")
+            measure_effects(manifest, saved, rows, ue, saved=receipt["actors"])
             ue.log(f"Kai verified {len(rows)} saved actors including sampled effects")
         return
     require(not output.exists(), "An inspection already exists. Export a new copy from Kai.")

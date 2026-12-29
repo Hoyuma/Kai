@@ -50,6 +50,14 @@ cargo xtask full e2e
 
 参照した [ProceduralMeshLibrary](https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/ProceduralMeshLibrary?application_version=5.2) と [SceneComponent](https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/SceneComponent?application_version=5.6) の公開資料は版が異なる。導入済み UE のヘッダーと実行結果で再確認した。Epic のライセンス下でローカル実行し、SDK・本体・第三者のモデルは同梱しない。物理手法の比較は [KAI-CE03](physics-sources.md) を参照。新しいソルバーや依存は導入していない。
 
+## [PR #32](https://github.com/Hoyuma/Kai/pull/32) のレビュー追試
+
+確認カットを作らず、植生だけを風で動かすと、再読込時に粒と跡の検査対象がない。取込時にあった木の原点を 100 cm ずらした模擬行でも再測定値を捨てて成功する不具合を再現した。アダプターの measure_effects に、位置・寸法の変化、取込時の行が欠けた場合、一致した場合の doctest を追加。取込時からの変化と台帳目標からの差を区別する。同じ番号・ラベルで取込時から各軸 0.01 cm を超える変化を拒否する。対称形の回転だけの変化はこの検査では区別できない。
+
+修正後、雪稜の保存済みマップは 207 配置とも取込時の許容差内で、台帳からの最大差は再読込時 0.015626 cm 以下。Rust が読む報告値は f32 なので大きい外接箱では Python の差と丸め方が異なる。代表点の差は 0 cm のまま。
+
+別の空き作品で mesh_create_primitive の conifer（高さ 1.5 m、seed 6、snow 0.73）を (1, 0, 2) m に 1 本だけ置く。用途 foliage、風 (1.6, 0, −0.4) m/s、降雪 0、seed 812、1.25 秒。カメラ・地形・粒を置かず、PREVIEW を指定せずに取り込む。界の world_unreal_inspect は 1/1 配置、preview_cut=false。別の UE プロセスの VERIFY は保存した 1 配置を照合し、台帳目標からの最大差 0.000009375 cm 以下。元ファイルを編集せず、取込時の測定行をメモリ上で複製して原点 X に 0.009 cm 足すと通り、0.011 cm と 100 cm は拒否した。
+
 ## 保管と判定
 
 同じ研究 ID の非公開台帳で旧作の固定 ZIP・ソース・映像と新作の世界 ID、世代、生成コード、画像、動画、UE 転送、失敗ログを区別する。アーカイブ 138 件と 7,476 件を 1 件ずつ実際に復元し SHA-256 を照合。復旧用 Git bundle の検証クローンも fsck に合格。全環境を復元した再描画は未実施。検証用の重複入力 94 件、1,953,783,682 バイトだけを整理。7 作業領域、未引継ぎの履歴と UE の過去の出力は保護。共有資産の扱いは [共通ルール](../../AGENTS.md) に反映した。
