@@ -38,22 +38,18 @@ impl Weather {
         }
         Ok(())
     }
-    // 4 m 角の試写域に入る粒。世界原点を基準に周期境界を置く。
-    fn flakes(&self, t: f32, ground: Vec3) -> Vec<Mat4> {
+    /// 4 m 角の試写域に入る粒。周期境界の前後も発生番号を保つ。境界をまたいで補間しない。
+    pub fn snowfall_at(&self, t: f32, ground: Vec3) -> impl Iterator<Item = (u32, Mat4)> {
         let mut rng = Rng::new(self.seed);
-        let mut out = vec![];
-        for _ in 0..self.snowfall.min(256) {
+        (0..self.snowfall.min(256)).filter_map(move |slot| {
             let offset = Vec3::new(rng.range(-2., 2.), rng.range(0., 4.), rng.range(-2., 2.));
             let fall = rng.range(0.65, 1.25) * (self.gravity_m_s2 / 9.81).sqrt();
             let v = Vec3::from(self.wind_m_s) - Vec3::Y * fall;
             let p = offset + v * t;
             let at = Vec3::new((p.x + 2.).rem_euclid(4.) - 2., p.y.rem_euclid(4.), (p.z + 2.).rem_euclid(4.) - 2.);
             let size = rng.range(0.001, 0.004);
-            if at.dot(ground) > 0. {
-                out.push(Mat4::from_translation(at) * Mat4::from_scale(Vec3::splat(size)));
-            }
-        }
-        out
+            (at.dot(ground) > 0.).then(|| (slot, Mat4::from_translation(at) * Mat4::from_scale(Vec3::splat(size))))
+        })
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -192,11 +188,14 @@ impl Frame {
             b.key = id;
         }
         for preset in [Preset::Snow, Preset::Powder, Preset::Sand, Preset::Soil] {
-            let mut worlds =
-                if preset == Preset::Snow && w.snowfall > 0 { w.flakes(t, s.ground_normal().unwrap_or(Vec3::Y)) } else { vec![] };
+            let mut worlds = if preset == Preset::Snow && w.snowfall > 0 {
+                w.snowfall_at(t, s.ground_normal().unwrap_or(Vec3::Y)).map(|(_, m)| m).collect()
+            } else {
+                vec![]
+            };
             for mut e in active.iter().copied().filter(|e| e.preset == preset) {
                 e.wind_m_s = (wind + Vec3::from(e.wind_m_s)).into();
-                worlds.extend(impact::particles(&e, t, w.gravity_m_s2));
+                worlds.extend(impact::launched(&e, t, w.gravity_m_s2).map(|(_, m)| m));
             }
             if !worlds.is_empty() {
                 self.instances += worlds.len();

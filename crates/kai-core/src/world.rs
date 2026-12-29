@@ -1851,6 +1851,7 @@ impl Kai {
             return Ok(json!({
                 "path": path, "sha256": sha256(&png), "bytes": png.len(), "width": p.width, "height": p.height,
                 "device": report.device, "world_id": p.world_id, "generation": p.base_generation, "head": p.head,
+                "png_bits_per_channel": png[24],
                 "camera_id": camera.id, "camera": request["camera"], "time": p.time, "lens": lens,
                 "exposure_ev": view.exposure_ev, "samples": p.samples, "elapsed_ms": begun.elapsed().as_millis()
             }));

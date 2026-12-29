@@ -85,6 +85,9 @@ impl WorldRenderParams {
         }
         let pixels = 4 * u64::from(self.width) * u64::from(self.height);
         let img = kai_geom::Image::decode(bytes, pixels).map_err(|_| bad())?;
+        if self.lens.is_some() && bytes.get(24) != Some(&16) {
+            return Err(KaiError::new("engine_failed", "レンズ撮影には各色16ビットの PNG が必要です"));
+        }
         if img.width != self.width || img.height != self.height {
             return Err(bad());
         }
@@ -96,6 +99,18 @@ impl WorldRenderParams {
 mod tests {
     use super::WorldRenderParams;
     use serde_json::json;
+
+    // Integrity: INV-008
+    #[test]
+    fn film_rejects_eight_bit_preview_at_the_right_size() {
+        let p: WorldRenderParams = serde_json::from_value(json!({"world_id":"test", "width":64, "height":64,
+            "lens":{"f_stop":8,"focus_distance_m":10}}))
+        .unwrap();
+        let preview = kai_geom::Image::new(64, 64, vec![128; 64 * 64 * 4]).encode().unwrap().1;
+        assert_eq!(p.verify_still(&preview).unwrap_err().code, "engine_failed");
+        let film = kai_geom::Image::rgb16_png(64, 64, &vec![32000; 64 * 64 * 3]).unwrap();
+        p.verify_still(&film).unwrap();
+    }
 
     // Integrity: INV-008
     #[test]

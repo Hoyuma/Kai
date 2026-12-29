@@ -132,10 +132,13 @@ pub fn grain(preset: Preset) -> Model {
 /// 各粒の放出速度と半径は同じ seed から毎回同じ順に生成する。
 /// 速度に比例する抵抗と一定風で近似。元の平面に戻った粒は消える。
 pub fn particles(impact: &Impact, time_s: f32, gravity_m_s2: f32) -> Vec<Mat4> {
+    launched(impact, time_s, gravity_m_s2).map(|(_, m)| m).collect()
+}
+
+/// 生きている粒だけを放出番号とともに返す。番号は一つの固定した接触の中で有効。
+pub fn launched(impact: &Impact, time_s: f32, gravity_m_s2: f32) -> impl Iterator<Item = (u32, Mat4)> {
     let age = time_s - impact.time_s;
-    if !(0.0..2.).contains(&age) || impact.speed_m_s <= 0. || impact.particles == 0 {
-        return vec![];
-    }
+    let count = if (0.0..2.).contains(&age) && impact.speed_m_s > 0. { impact.particles } else { 0 };
     let n = Vec3::from(impact.normal);
     let u = n.cross(Vec3::Z).normalize();
     let v = n.cross(u);
@@ -149,15 +152,14 @@ pub fn particles(impact: &Impact, time_s: f32, gravity_m_s2: f32) -> Vec<Mat4> {
     };
     let launch = (factor * impact.speed_m_s).min(6.);
     // dv/dt = g + (wind − v) / τ を初速から積分。短い時刻の桁落ちを避ける。
-    let flight = |tau: f32| {
+    let flight = move |tau: f32| {
         let terminal = Vec3::from(impact.wind_m_s) - Vec3::Y * (gravity_m_s2 * tau);
         let travel = -tau * (-age / tau).exp_m1();
         (terminal, travel)
     };
     let common = flight(tau);
     let mut rng = Rng::new(impact.seed);
-    let mut out = Vec::new();
-    for _ in 0..impact.particles {
+    (0..count).filter_map(move |slot| {
         let [x, y] = rng.circle();
         let radial = u * x + v * y;
         let (radius, spread, vertical, lateral, (terminal, travel)) = if impact.preset == Preset::Powder {
@@ -172,11 +174,8 @@ pub fn particles(impact: &Impact, time_s: f32, gravity_m_s2: f32) -> Vec<Mat4> {
         let source = origin + radial * (impact.radius_m * spread) + n * radius;
         let initial = (n * vertical + radial * lateral) * launch;
         let delta = initial * travel + terminal * (age - travel);
-        if age == 0. || delta.dot(n) > 0. {
-            out.push(Mat4::from_translation(source + delta) * Mat4::from_scale(Vec3::splat(radius)));
-        }
-    }
-    out
+        (age == 0. || delta.dot(n) > 0.).then(|| (slot, Mat4::from_translation(source + delta) * Mat4::from_scale(Vec3::splat(radius))))
+    })
 }
 
 #[cfg(test)]
@@ -197,6 +196,21 @@ mod tests {
             particles: 32,
             preset: Preset::Snow,
         }
+    }
+
+    // Integrity: INV-025
+    #[test]
+    fn launch_numbers_survive_earlier_grains_landing() {
+        let event = Impact { preset: Preset::Powder, particles: 96, ..strike() };
+        let initial: Vec<_> = launched(&event, 1., 9.81).collect();
+        let mid: Vec<_> = launched(&event, 1.15, 9.81).collect();
+        assert_eq!(initial.len(), 96);
+        assert!(mid.windows(2).any(|w| w[0].0 + 1 < w[1].0));
+        for &(slot, matrix) in &mid {
+            assert_eq!(initial[slot as usize].1.x_axis, matrix.x_axis);
+        }
+        assert_eq!(mid, launched(&event, 1.15, 9.81).collect::<Vec<_>>());
+        assert_eq!(launched(&event, 3., 9.81).count(), 0);
     }
 
     // Integrity: INV-025

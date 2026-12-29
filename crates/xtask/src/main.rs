@@ -45,6 +45,17 @@ fn main() {
         ok
     };
     let modes: Vec<String> = std::env::args().skip(1).collect();
+    if mode == "alpine" {
+        let _turn = turn::take(&root, "KAI-SM03").expect("撮影の順番");
+        let mut cmd = Command::new(std::env::var_os("KAI_LAB_PYTHON").expect("研究用 Python"));
+        cmd.env("KAI_LAB_LOCK", std::env::temp_dir().join("kai-heavy-job.lock"));
+        cmd.args(["-B", "-X", "utf8", "docs/research/alpine.py"]).args(&modes[1..]).current_dir(root);
+        let (ok, _) = turn::run(&mut cmd, turn::limit(20), true).expect("研究用撮影");
+        if !ok {
+            std::process::exit(1);
+        }
+        return;
+    }
     let known = |m: &String| ["fast", "lint", "test", "full", "e2e", "installer"].contains(&m.as_str());
     if modes.is_empty() || (mode != "cargo" && !modes.iter().all(known)) || (mode == "cargo" && modes.len() == 1) {
         eprintln!(
