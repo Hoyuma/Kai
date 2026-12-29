@@ -88,20 +88,22 @@ def setup():
         save(ROOT/"dawn.json",c.call("world_unreal_export",**c.version,time=1.5))
 
 
-def capture():
-    s = read(ROOT/"locked.json")
+def capture(survey=False):
+    s = read(ROOT/("sunrise-state.json" if survey else "locked.json"))
     with session(CLI,ROOT) as c:
         c.project = PROJECT
         c.version = dict(world_id=s["world_id"],base_generation=s["generation"])
         assert c.inspect()==s
-        for i in [13,5,6,7,8,9,10,4,12]:
+        for i in ([3,4,0,1,2,5] if survey else [13,5,6,7,8,9,10,4,12]):
             for quality in ["draft","high"]:
-                p = ROOT/f"kai-{i}-{quality}.png"
+                prefix = "kai-ridge" if survey else "kai"
+                p = ROOT/f"{prefix}-{i}-{quality}.png"
                 if p.exists():
                     continue
                 start = time.monotonic()
                 data = c.call("world_capture",**c.version,camera_id=s["cameras"][i]["id"],time=1.5,
-                              width=588 if i==13 else 1280,height=1188 if i==13 else 720,quality=quality)
+                              width=1024 if survey else 588 if i==13 else 1280,
+                              height=1024 if survey else 1188 if i==13 else 720,quality=quality)
                 with p.open("xb") as f:
                     f.write(data)
                 print(p.name, time.monotonic()-start, sha(p),flush=True)
@@ -140,6 +142,7 @@ def check_frame(record, plan):
 
 
 def check_tracks(meta,tracks):
+    assert tracks.with_suffix(".sha256").read_text("ascii")==sha(tracks), "Run the Rust evaluator first"
     data = read(tracks)
     m = read(meta)
     assert data["transfer"]==sha(meta) and data["fps"]==24 and len(data["frames"])==120
@@ -183,7 +186,9 @@ def invalidate(stage):
 
 def cycles(stage):
     name, light, style, width, height, samples, ids, frames = stage.split(":")
-    if not name.isalnum() or light not in ("day","dawn") or style not in ("raw","master"):
+    terrain = ("ridge","horn","pass","saddle","sunrise")
+    valid = ("clay","surface","master","raw") if light in terrain else ("raw","master")
+    if not name.isalnum() or light not in ("day","dawn",*terrain) or style not in valid:
         raise ValueError(stage)
     rec = read(ROOT/(light+".json"))
     meta = PROJECT/rec["path"]
@@ -192,6 +197,9 @@ def cycles(stage):
                  width=int(width),height=int(height),samples=int(samples),cameras=list(map(int,ids.split(","))),
                  worker=sha(WORKER),blender=sha(Path(os.environ["KAI_BLENDER"])))
     cuts = {11:[0,96],9:[0,96],6:[0,22],8:[22,43],7:[43,64],12:[64,120],5:[0,84],10:[0,108]}
+    if light in terrain:
+        plans["arete"] = True
+        cuts = {0:[0,96],1:[32,116],2:[0,72],3:[33,117],4:[43,116],5:[0,72],6:[0,36],8:[19,43]}
     if not (64<=plans["width"]<=4096 and 64<=plans["height"]<=4096 and 1<=plans["samples"]<=4096):
         raise ValueError("scene limits")
     cams = plans["cameras"]
@@ -200,9 +208,9 @@ def cycles(stage):
     if frames=="still":
         plans["ranges"] = {str(i):[0,1] for i in cams}
     else:
-        if light!="dawn" or style!="master":
+        if light=="day" or style!="master":
             raise ValueError("motion requires master dawn")
-        tracks = ROOT/"tracks.json"
+        tracks = ROOT/(light+"-tracks.json" if plans.get("arete") else "tracks.json")
         check_tracks(meta,tracks)
         plans.update(tracks=str(tracks),strip_sha=sha(tracks))
         plans["ranges"] = {str(i):cuts[i] if frames=="cut" else list(map(int,frames.split("-"))) for i in cams}
@@ -239,14 +247,14 @@ def cycles(stage):
         check_frame(folder/(key+".json"),plans)
 
 
-def patch():
+def patch(target):
     """Only the original terrain is needed to switch contact states in UE."""
     import json
     import struct
     rec = read(ROOT/"day.json")
     meta = PROJECT/rec["path"]
     assert sha(meta)==rec["transfer_id"] and sha(PROJECT/rec["glb"])==read(meta)["glb_sha256"]
-    assert read(meta)["terrain"]==read(PROJECT/read(ROOT/"dawn.json")["path"])["terrain"]
+    assert read(meta)["terrain"]==read(target)["terrain"]
     b = (PROJECT/rec["glb"]).read_bytes()
     length = struct.unpack_from("<I",b,12)[0]
     g = json.loads(b[20:20+length])
@@ -272,6 +280,8 @@ def patch():
 
 
 def unreal(stage):
+    source = "sunrise" if stage.startswith("sun-") else "dawn"
+    stage = stage.removeprefix("sun-")
     folder = ROOT/"Summit"
     project = folder/"Summit.uproject"
     if not folder.exists():
@@ -299,16 +309,16 @@ r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange=True
 [/Script/AndroidFileServerEditor.AndroidFileServerRuntimeSettings]
 bEnablePlugin=False
 """)
-    rec = read(ROOT/"dawn.json")
+    rec = read(ROOT/(source+".json"))
     meta = PROJECT/rec["path"]
     assert sha(meta)==rec["transfer_id"]
     os.environ.update(KAI_UNREAL_MANIFEST=str(meta),KAI_UNREAL_ID=rec["transfer_id"],
                       KAI_UNREAL_PREVIEW="1",KAI_UNREAL_VERIFY=str(int(stage=="ueverify")),
-                      KAI_UNREAL_ALPINE=stage)
+                      KAI_UNREAL_ALPINE=stage,KAI_UNREAL_RELIEF=source)
     if stage in ("uebake","uecheck","ueprobe","uespray"):
-        tracks = ROOT/"tracks.json"
+        tracks = ROOT/("sunrise-tracks.json" if source=="sunrise" else "tracks.json")
         check_tracks(meta,tracks)
-        tile = patch()
+        tile = patch(meta)
         os.environ.update(KAI_UNREAL_TRACKS=str(tracks),KAI_UNREAL_TRACKS_SHA=sha(tracks),
                           KAI_UNREAL_PATCH=str(tile),KAI_UNREAL_PATCH_SHA=sha(tile))
     used = sum(p.stat().st_size for p in ROOT.rglob("*") if p.is_file())
@@ -316,9 +326,10 @@ bEnablePlugin=False
         raise OSError("UE needs headroom")
     key = "Transfer_"+rec["transfer_id"][:24]
     ue = "/Game/Kai/"+key
-    log = ROOT/(stage+str(time.time_ns())+".log")
+    log = ROOT/(source+stage+str(time.time_ns())+".log")
     args = [os.environ["KAI_UE"],project]
     renders = dict(uepath=("Path","KaiScene","KaiSequence",1),uelumen=("Kai","KaiScene","KaiSequence",1),
+                   uestream=("Stream","KaiRidge","KaiSummit",1),
                    uefx=("Motion","KaiAction","KaiFX",40),ueplume=("Spray","KaiPlume","KaiBurst",40),
                    ueplate=("Plate","KaiRidge","KaiSummit",1),uelight=("Light","KaiRidge","KaiSummit",1))
     if stage in renders:
@@ -328,7 +339,9 @@ bEnablePlugin=False
             raise FileExistsError(stage)
         args += [ue+"/"+scene,"-game",f"-LevelSequence={ue}/{seq}.{seq}",
                  f"-MoviePipelineConfig={ue}/{preset}.{preset}","-windowed","-resx=1280","-resy=720"]
-    elif stage in ("ueimport","ueverify","ueconfig","uebake","uecheck","uegrade","uechaos","ueprobe","uespray"):
+        if stage=="uestream":
+            args += ["-ExecCmds=r.RayTracing.Nanite.Mode 1,r.RayTracing.Nanite.Mode"]
+    elif stage in ("ueimport","ueverify","ueconfig","uebake","uecheck","uegrade","uechaos","ueprobe","uespray","uefine"):
         args += ["-ExecutePythonScript="+str(Path("adapters/unreal/kai_import.py").resolve()),"-NoAssetRegistryCache"]
     else:
         raise ValueError(stage)
@@ -340,6 +353,8 @@ bEnablePlugin=False
         if error in report:
             raise RuntimeError(log)
     if stage in renders:
+        if stage=="uestream" and 'r.RayTracing.Nanite.Mode = "1"' not in report:
+            raise RuntimeError("No log confirmation for streamed ray geometry")
         outputs = sorted((folder/"Saved/MovieRenders"/label/key).glob("*.png"))
         assert [p.name for p in outputs]==["kai_%04d.png"%i for i in range(count)]
         for path in outputs:
@@ -347,7 +362,7 @@ bEnablePlugin=False
                 assert im.size==(1280,720)
                 im.verify()
     else:
-        marker = dict(uegrade="Kai ridge +2.5 EV",uechaos="Kai collision surfaces verified",
+        marker = dict(uegrade="Kai ridge +2.5 EV",uechaos="Kai collision surfaces verified",uefine="Kai KaiStream render",
                       ueprobe="Kai Niagara burst frame",uespray="Kai Niagara burst frame",
                       ueconfig="Kai KaiPath render",ueverify="Kai verified ",uebake="Kai motion ",
                       uecheck="Kai sampled 40 frames",ueimport="Kai map ")[stage]
@@ -358,10 +373,45 @@ if __name__=="__main__":
     if not os.environ.get("KAI_TURN_HELD") or not __debug__:
         raise RuntimeError("cargo xtask alpine を使ってください")
     for stage in sys.argv[1:]:
-        if stage in ("film","gallery","proof","mrq"):
+        if stage=="edit":
+            capture(True)
+        elif stage=="vault":
+            from alpine_vault import archive
+            archive(ROOT,PROJECT)
+        elif stage=="readback":
+            from alpine_vault import verify_works
+            verify_works(ROOT,PROJECT,CLI,WORKS)
+        elif stage=="lineage":
+            from arete import lineage
+            lineage(ROOT,PROJECT)
+        elif stage=="sunrise":
+            from arete import survey
+            survey(ROOT,PROJECT,CLI)
+        elif stage=="saddle":
+            from arete import add_spurs
+            add_spurs(ROOT,PROJECT,CLI)
+        elif stage=="pass":
+            from arete import revise
+            revise(ROOT,PROJECT,CLI,"horn","pass")
+        elif stage=="horn":
+            from arete import revise
+            revise(ROOT,PROJECT,CLI,"ridge","horn")
+        elif stage=="ridge":
+            from arete import build
+            build(ROOT,PROJECT,CLI)
+        elif stage=="massif":
+            from arete import mountain
+            target = PROJECT/"imports/arete.glb"
+            if target.exists() or shutil.disk_usage(ROOT).free < 12*2**30:
+                raise RuntimeError("original exists or disk budget")
+            raw = mountain()
+            with target.open("xb") as f:
+                f.write(raw)
+            print(sha(target))
+        elif stage in ("film","gallery","proof","mrq","rush","screen","plume","motion"):
             from alpine_finish import finish
             finish(stage)
-        elif stage.startswith("ue"):
+        elif stage.startswith(("ue","sun-ue")):
             unreal(stage)
         elif stage.startswith("repair:"):
             invalidate(stage)

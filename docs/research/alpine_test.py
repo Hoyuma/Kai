@@ -43,8 +43,28 @@ class Safety(unittest.TestCase):
         rows[0][1][2] += .01
         dest = self.folder/"tracks.json"
         a.save(dest,data)
+        dest.with_suffix(".sha256").write_text(a.sha(dest),encoding="ascii")
         with self.assertRaises(AssertionError):
             a.check_tracks(meta,dest)
+
+    def test_unsampled_pose_change(self):
+        meta = a.PROJECT/a.read(self.root/"dawn.json")["path"]
+        data = a.read(self.root/"tracks.json")
+        data["frames"][71]["axe"][0][0] += .12
+        dest = self.folder/"tracks.json"
+        a.save(dest,data)
+        dest.with_suffix(".sha256").write_text(a.sha(self.root/"tracks.json"),encoding="ascii")
+        with self.assertRaisesRegex(AssertionError,"Rust evaluator"):
+            a.check_tracks(meta,dest)
+
+    def test_different_contact_grid(self):
+        a.shutil.copyfile(self.root/"day.json",a.ROOT/"day.json")
+        data = a.read(a.PROJECT/a.read(self.root/"sunrise.json")["path"])
+        data["terrain"]["size_m"] += 1
+        other = self.folder/"manifest.json"
+        a.save(other,data)
+        with self.assertRaises(AssertionError):
+            a.patch(other)
 
     def test_device_and_scene_change(self):
         rec = self.root/"North/13-0000.json"

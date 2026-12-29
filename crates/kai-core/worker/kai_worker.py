@@ -695,6 +695,27 @@ def alpine_relief(scene):
         mod = ridge.modifiers.new("joint", "DISPLACE")
         mod.texture, mod.texture_coords, mod.direction = t, "GLOBAL", "Z"
         mod.vertex_group, mod.strength, mod.mid_level = "erosion%d"%j, strength, .30
+    alpine_drift(scene,scene.objects["KaiMesh000004"])
+    seen = set()
+    for j in range(5,71):
+        rock = scene.objects["KaiMesh%06d"%j].data
+        if rock in seen:
+            continue
+        seen.add(rock)
+        bm = bmesh.new()
+        bm.from_mesh(rock)
+        bmesh.ops.remove_doubles(bm,verts=list(bm.verts),dist=.00001)
+        for f in bm.faces:
+            f.smooth = True
+        bm.to_mesh(rock)
+        bm.free()
+        rock.materials.clear()
+        rock.materials.append(alpine_material("岩",False))
+    return ridge
+
+
+def alpine_drift(scene,axe):
+    import numpy as np
     snow = scene.objects["KaiMesh000000"]
     xyz = np.empty(len(snow.data.vertices)*3,dtype=np.float32)
     snow.data.vertices.foreach_get("co",xyz)
@@ -718,28 +739,11 @@ def alpine_relief(scene):
     for k in range(1,65):
         safe.add(np.flatnonzero(strength==k).tolist(),k/64,"REPLACE")
     mod.vertex_group = safe.name
-    axe = scene.objects["KaiMesh000004"]
     bevel = axe.modifiers.new("forged edge","BEVEL")
     bevel.width, bevel.segments = .00068, 3
-    seen = set()
-    for j in range(5,71):
-        rock = scene.objects["KaiMesh%06d"%j].data
-        if rock in seen:
-            continue
-        seen.add(rock)
-        bm = bmesh.new()
-        bm.from_mesh(rock)
-        bmesh.ops.remove_doubles(bm,verts=list(bm.verts),dist=.00001)
-        for f in bm.faces:
-            f.smooth = True
-        bm.to_mesh(rock)
-        bm.free()
-        rock.materials.clear()
-        rock.materials.append(alpine_material("岩",False))
-    return ridge
 
 
-def alpine_material(name, dawn):
+def alpine_material(name, dawn, *, atmosphere=False):
     mat = bpy.data.materials.new("SM03 "+name)
     mat.use_nodes = True
     nt = mat.node_tree
@@ -797,7 +801,63 @@ def alpine_material(name, dawn):
         return n.outputs[0]
 
     snow = (.78,.86,.96,1)
-    if name == "massif" or name.startswith("岩"):
+    if name in ("Arete","Gneiss"):
+        far = name=="Arete"
+        scale = 1 if far else 56
+        strata = noise(.19*scale,7,(1.,1.8,4.6))
+        fracture = noise(.92*scale,5,(1.8,.77,1.14))
+        coordinates = node("SeparateXYZ",pos)
+        x,y,z = coordinates.outputs[:3]
+        band = calc("ADD",z,calc("ADD",calc("MULTIPLY",x,.7),calc("MULTIPLY",y,-.38)))
+        band = calc("ADD",calc("MULTIPLY",band,.68*scale),calc("MULTIPLY",strata,5.8))
+        line = calc("ABSOLUTE",calc("SINE",band,0),0)
+        v = node("TexVoronoi")
+        v.feature = 'DISTANCE_TO_EDGE'
+        coord = node("VectorMath",pos,(1.4,.62,1))
+        coord.operation = 'MULTIPLY'
+        link(coord.outputs[0],v.inputs[0])
+        v.inputs["Scale"].default_value = .103*scale
+        fault = ramp(v.outputs["Distance"],.005,.037)
+        vein = ramp(calc("ADD",strata,calc("MULTIPLY",fracture,.46)),.51,.91)
+        body = mix(vein,(.016,.016,.021,1),(.195,.14,.108,1))
+        shade = calc("MULTIPLY",fault,ramp(line,.01,.24))
+        rock = mix(shade,(.012,.010,.012,1),body)
+        height = calc("ADD",calc("MULTIPLY",shade,.28),calc("MULTIPLY",strata,.45))
+        height = calc("ADD",height,calc("MULTIPLY",fracture,.34))
+        frost = mix(fracture,(.5,.6,.74,1),(.94,.97,1,1))
+        up = node("SeparateXYZ",geo.outputs["Normal"]).outputs[2]
+        if far:
+            uv = node("SeparateXYZ",node("TexCoord").outputs["UV"]).outputs[0]
+            ledge = noise(.051,6,(1.1,2,.62))
+            t = calc("ADD",calc("MULTIPLY",up,.57),calc("MULTIPLY",uv,.21))
+            facets = noise(.025,6,(2.9,.76,1.45))
+            for factor,amount in ((strata,.53),(fracture,.34),(ledge,.69),(facets,.83)):
+                t = calc("ADD",t,calc("MULTIPLY",calc("SUBTRACT",factor,.5),amount))
+            cover = ramp(t,.484,.53)
+        else:
+            cover = ramp(calc("ADD",up,calc("MULTIPLY",strata,.73)),1-0.02,1.)
+        set_input("Base Color",mix(cover,rock,frost))
+        set_input("Roughness",mix(vein,(.46,)*3+(1,),(.82,)*3+(1,)))
+        bump(mix(cover,height,calc("MULTIPLY",strata,.21)),.87,2.2/scale)
+    elif name in ("Enamel","Grip","Pick"):
+        local = node("TexCoord").outputs["Object"]
+        scratch = noise(319,3,(.08,3,3.4),local)
+        pit = noise(80,5,(1.9,2.8,.77),local)
+        ice = ramp(calc("ADD",pit,calc("MULTIPLY",scratch,.41)),.87,.92)
+        if name=="Enamel":
+            paint = mix(ramp(pit,.25,.64),(.18,.018,.002,1),(.93,.16,.017,1))
+            chipped = ramp(scratch,.64,.71)
+            base = mix(chipped,paint,(.24,.24,.23,1))
+            set_input("Metallic",chipped)
+        elif name=="Grip":
+            base = mix(scratch,(.006,.005,.007,1),(.048,.031,.025,1))
+        else:
+            set_input("Metallic",calc("SUBTRACT",1,ice))
+            base = mix(pit,(.125,.115,.13,1),(.49,.5,.53,1))
+        set_input("Base Color",mix(ice,base,snow))
+        set_input("Roughness",mix(scratch,(.12,)*3+(1,),(.54,)*3+(1,)))
+        bump(calc("ADD",scratch,ice),.69,.00034)
+    elif name == "massif" or name.startswith("岩"):
         far = name=="massif"
         scale = 1 if far else 64
         strata = noise(.39*scale,6,(1,1.7,4))
@@ -897,9 +957,8 @@ def alpine_fibres(sc):
     wool.parent = cap
 
 
-def alpine_motion(sc, meta, strip):
+def alpine_motion(sc, meta, strip, axe):
     # Positions in Kai metres. Particle geometry is a shared unit sphere.
-    axe = sc.objects["KaiMesh000004"]
     land = sc.objects["KaiMesh000000"]
     land.shape_key_add(name="Imprint")
     clean = land.shape_key_add(name="Before impact")
@@ -929,6 +988,11 @@ def alpine_motion(sc, meta, strip):
 
     def apply(i,k):
         frame = strip[k]
+        mound = sc.objects.get("Heave")
+        if mound:
+            mound.hide_render = not frame["marked"]
+        if sc.objects.get("Spindrift"):
+            advect_snow(sc,meta,frame["t"])
         move(sc.camera,frame["cameras"][i],True)
         move(axe,frame["axe"],False)
         value = 0 if frame["marked"] else 1
@@ -946,6 +1010,294 @@ def alpine_motion(sc, meta, strip):
         bpy.context.view_layer.update()
 
     return apply
+
+
+def arete_crag(data):
+    """Split along two families of joints. Retain a closed lip below each snow cap."""
+    import numpy as np
+    bm = bmesh.new()
+    bm.from_mesh(data)
+    cap = bm.copy()
+    bmesh.ops.delete(cap,geom=[f for f in cap.faces if f.material_index!=1],context='FACES')
+    bmesh.ops.delete(bm,geom=[f for f in bm.faces if f.material_index!=0],context='FACES')
+    if not cap.faces or not bm.faces:
+        raise ValueError("Missing rock or snow cap")
+    bmesh.ops.remove_doubles(cap,verts=list(cap.verts),dist=.00001)
+    bmesh.ops.remove_doubles(bm,verts=list(bm.verts),dist=.00001)
+    bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces))
+    while len(bm.faces)<14000:
+        bmesh.ops.subdivide_edges(bm,edges=list(bm.edges),cuts=1,use_grid_fill=True)
+    bm.to_mesh(data)
+    bm.free()
+    data.update()
+    xyz = np.empty(len(data.vertices)*3,dtype=np.float32)
+    nor = np.empty_like(xyz)
+    data.vertices.foreach_get("co",xyz)
+    data.vertices.foreach_get("normal",nor)
+    x,y,z = xyz.reshape(-1,3).T
+    v = x+.45*y-.51*z
+    a = 17*v+1.6*np.sin(8*y+11*z)+.12*np.sin(36*x+37*z)
+    b = 27*(z+.28*x-.19*y)+.56*np.sin(9*x-7*y)
+    knap = .014*np.tanh(6*np.sin(a))+.007*np.tanh(5*np.sin(b))
+    knap -= .015*np.exp(-38*np.sin(a)**2)+.009*np.exp(-18*np.sin(b)**2)
+    knap += .004*np.sin(104*x-54*y)*np.cos(83*z+19*x)
+    xyz.reshape(-1,3)[:] += nor.reshape(-1,3)*knap[:,None]
+    data.vertices.foreach_set("co",xyz)
+    data.update()
+    bm = bmesh.new()
+    bm.from_mesh(data)
+    bm.normal_update()
+    for f in bm.faces:
+        f.smooth = True
+    for _ in range(5):
+        bmesh.ops.smooth_vert(cap,verts=list(cap.verts),factor=.65,use_axis_x=True,use_axis_y=True,use_axis_z=True)
+    for v in cap.verts:
+        x,y,z = v.co
+        v.co.z -= .031+.016*math.sin(13*x+7*y)+.009*math.sin(15*y-4*x)
+        v.co.x += .012
+    bmesh.ops.solidify(cap,geom=list(cap.faces),thickness=-.095)
+    bmesh.ops.recalc_face_normals(cap,faces=list(cap.faces))
+    for _ in range(3):
+        bmesh.ops.smooth_vert(cap,verts=list(cap.verts),factor=.55,use_axis_x=True,use_axis_y=True,use_axis_z=True)
+    for f in cap.faces:
+        f.material_index = 1
+        f.smooth = True
+    # Both surfaces share the same mesh across placements.
+    cap.to_mesh(data)
+    cap.free()
+    bm.from_mesh(data)
+    bm.to_mesh(data)
+    bm.free()
+    data.update()
+
+
+def arete_grit(sc,name,centres,radii,material,rng,parent=None):
+    import numpy as np
+    # Each broken crystal is a separate polyhedron. All grains share one mesh.
+    unit = np.array([[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]])
+    tri = np.array([[0,2,4],[2,1,4],[1,3,4],[3,0,4],[2,0,5],[1,2,5],[3,1,5],[0,3,5]])
+    count = len(centres)
+    cloud = centres[:,None,:]+radii[:,None,None]*(unit+rng.uniform(-.48,.48,(count,6,3)))
+    indices = (tri.ravel()+6*np.arange(count)[:,None]).astype(np.int32)
+    mesh = bpy.data.meshes.new(name)
+    mesh.vertices.add(6*count)
+    mesh.vertices.foreach_set("co",cloud.astype(np.float32).ravel())
+    mesh.loops.add(indices.size)
+    mesh.loops.foreach_set("vertex_index",indices.ravel())
+    mesh.polygons.add(indices.size//3)
+    mesh.polygons.foreach_set("loop_start",np.arange(0,indices.size,3,dtype=np.int32))
+    mesh.update()
+    mesh.materials.append(material)
+    obj = bpy.data.objects.new(name,mesh)
+    sc.collection.objects.link(obj)
+    obj.parent = parent
+    return obj
+
+
+def arete_detail(sc,mountain,axe,snow):
+    import numpy as np
+    rng = np.random.default_rng(7103)
+    mesh = mountain.data
+    xyz = np.empty(len(mesh.vertices)*3,dtype=np.float32)
+    mesh.vertices.foreach_get("co",xyz)
+    x,y,z = xyz.reshape(-1,3).T
+    r = np.hypot(x,y)
+    # Large-scale fluting. Carve long near-vertical couloirs, branched faults, then bedding.
+    lut = rng.uniform(-1.,1.,(317,317)).astype(np.float32)
+    def fissure(p,q):
+        i,j = np.floor(p).astype(np.int32),np.floor(q).astype(np.int32)
+        u,v = p-i,q-j
+        def row(k):
+            return lut[k%317,i%317]*(1-u)+lut[k%317,(i+1)%317]*u
+        return row(j)*(1-v)+row(j+1)*v
+
+    for scale,amp in ((125,76),(67,52),(28,24),(12,8.5),(4,2.6),(1,.47)):
+        weight = np.clip((r-5)/scale*.072,0,1)*np.clip(2.6-r/(scale*72),0,1)
+        u = (x+.23*y+.28*z)/scale
+        v = (y-.38*x-.21*z)/scale
+        shear = fissure(u*.77+5,v*1.26)
+        gully = fissure(u+.64*shear,v*.69+.24*shear)
+        joint = fissure(u*2.12+13.5,v*1.14)
+        gash = np.abs(gully)+.46*np.abs(joint)
+        z += amp*weight*(.42-gash)
+        y += amp*.24*weight*(gully-.6*joint)
+    for scale,amp in ((73,6),(17,2.4),(2.6,.46)):
+        w = np.clip((r-8)/scale*.52,0,1)*np.clip(2.1-r/(scale*68),0,1)
+        u = (x+.22*y+.17*z)/scale+np.sin((x+.67*y)/scale*.7)*.95
+        u += 1.8*np.sin(1.03*y/scale+.86*u)+.39*np.cos(2.25*(x-y)/scale)
+        v = (z-.46*x+.16*y)/scale+.35*np.sin(u*2)+.72*fissure(y/scale,x/scale)
+        z += w*amp*(.45-np.abs(np.sin(u*2.6))+.36*np.tanh(4*np.cos(v*4.5)))
+        x += w*amp*.41*np.sin(v*2.8+u)
+    mesh.vertices.foreach_set("co",xyz)
+    for field in (mesh,sc.objects["KaiMesh000000"].data):
+        # Imported normals refer to the uncut surface.
+        if field.attributes.get("custom_normal"):
+            field.attributes.remove(field.attributes["custom_normal"])
+        field.update()
+    mesh.update()
+    land = sc.objects["KaiMesh000000"].data
+    land.polygons.foreach_set("use_smooth",np.ones(len(land.polygons),dtype=bool))
+    for v in land.vertices:
+        x,y,z = v.co
+        d = math.hypot(x,y)
+        if .009<d<.145:
+            t = math.sin(math.pi*(d-.009)/.136)
+            v.co.z += t*(.019+.006*math.sin(110*x+80*y)+.007*math.sin(56*y-14*x))
+    land.update()
+    # Heave around the true contact. Coarse clasts and fines distributed in clusters.
+    theta = rng.uniform(0,2*math.pi,240)
+    radius = rng.uniform(.017,.129,len(theta))
+    cx,cy = radius*np.cos(theta),radius*np.sin(theta)
+    centres = np.column_stack((cx,cy,.09*cy+.011+.011*np.sin(theta*3+radius*49)))
+    clasts = np.repeat(centres,38,axis=0)+rng.normal(0,.007,(38*len(theta),3))
+    grit = np.concatenate([centres,clasts])
+    sizes = np.r_[rng.uniform(.003,.016,len(centres)),rng.uniform(.00035,.0037,len(clasts))]
+    arete_grit(sc,"Heave",grit,sizes,snow,rng)
+    # Spindrift catches along the upper edge and on worn paint in local coordinates.
+    points = []
+    for face in axe.data.polygons:
+        if face.center.z>.13 and (face.normal.z>.22 or face.center.z>.19):
+            area = face.area
+            verts = np.array([axe.data.vertices[i].co[:] for i in face.vertices])
+            points.extend(rng.dirichlet([1.]*len(verts),rng.poisson(area*(172000 if face.normal.z>.2 else 20000)))@verts)
+    points = np.asarray(points)
+    arete_grit(sc,"Rime",points,rng.uniform(.00028,.0022,len(points)),snow,rng,axe)
+
+
+def arete_world(sc,meta,axe,style):
+    mountain = sc.objects["KaiMesh000001"]
+    if len(mountain.data.vertices)!=1206016:
+        raise ValueError("Unexpected ridge")
+    alpine_drift(sc,axe)
+    stone = alpine_material("Gneiss",True)
+    snow = alpine_material("雪",True)
+    arete_detail(sc,mountain,axe,snow)
+    seen = set()
+    for j in range(2,71):
+        obj = sc.objects["KaiMesh%06d"%j]
+        if obj==axe or obj.data in seen:
+            continue
+        seen.add(obj.data)
+        obj.data.materials[0] = stone
+        obj.data.materials[1] = snow
+        arete_crag(obj.data)
+    if len(seen)!=3:
+        raise ValueError(("unexpected rocks",len(seen)))
+    if style=="clay":
+        clay = bpy.data.materials.new("Kaolin")
+        clay.use_nodes = True
+        shader = clay.node_tree.nodes.get("Principled BSDF")
+        shader.inputs["Base Color"].default_value = (.45,.45,.45,1)
+        shader.inputs["Roughness"].default_value = .84
+        sc.view_layers[0].material_override = clay
+    else:
+        mountain.data.materials[0] = alpine_material("Arete",True,atmosphere=style=="master")
+        if len(meta["nodes"])==72:
+            spur = sc.objects["KaiMesh000072"]
+            if not spur.data.materials[0].name.startswith("Serration"):
+                raise ValueError("unexpected spur")
+            spur.data.materials[0] = mountain.data.materials[0]
+        sc.objects["KaiMesh000000"].data.materials[0] = snow
+        for slot in axe.material_slots:
+            name = slot.material.name
+            slot.material = alpine_material("Pick" if name=="Nickel steel" else name,True)
+        for slot in sc.objects["KaiMesh000071"].material_slots:
+            slot.material = alpine_material(slot.material.name,True)
+        alpine_fibres(sc)
+        if style=="master":
+            import numpy as np
+            rng = np.random.default_rng(3195)
+            x = rng.uniform(-3.4,3.4,27000)
+            y = rng.uniform(.5,3.45,len(x))
+            z = np.abs(rng.normal(0,.093,len(x)))+.058+.09*y+.034*np.sin(x*2+y*6)
+            radii = .00019+.00136*rng.random(len(x))**4
+            keep = rng.random(len(x)) < (.53+.42*np.sin(5*y+np.sin(3*x)+1.7*np.cos(9*z)))
+            arete_grit(sc,"Spindrift",np.column_stack((x,y,z))[keep],radii[keep],snow,rng)
+            advect_snow(sc,meta,meta["time"])
+
+
+def advect_snow(sc,meta,t):
+    x,y,z = meta["effects"]["weather"]["wind_m_s"]
+    # Saltation lags the free wind, over a sloping bed.
+    u = .46*(t-1.5)
+    sc.objects["Spindrift"].location = (x*u,-z*u,(y-.09*z)*u+.026*math.sin(6.3*t))
+
+
+def arete_atmosphere(sc,nt,bg,sky,sun,env):
+    """Sky streaks use directions. Valley mist scatters actual scene illumination."""
+    def make(kind,*args):
+        n = tree.nodes.new("ShaderNode"+kind)
+        for i,x in enumerate(args):
+            if isinstance(x,bpy.types.NodeSocket):
+                tree.links.new(x,n.inputs[i])
+            else:
+                n.inputs[i].default_value = x
+        return n
+
+    def calc(op,a,b):
+        n = make("Math",a,b)
+        n.operation = op
+        return n.outputs[0]
+
+    def fbm(p,k,scale,detail):
+        coord = make("VectorMath",p,k)
+        coord.operation = 'MULTIPLY'
+        n = make("TexNoise",coord.outputs[0])
+        n.inputs["Scale"].default_value = scale
+        n.inputs["Detail"].default_value = detail
+        n.inputs["Roughness"].default_value = .58
+        return n.outputs[0]
+
+    def smooth(v,lo,hi):
+        n = make("MapRange",v,lo,hi,0,1)
+        n.clamp = True
+        n.interpolation_type = 'SMOOTHSTEP'
+        return n.outputs[0]
+
+    tree = nt
+    direction = make("TexCoord").outputs["Generated"]
+    z = make("SeparateXYZ",direction).outputs["Z"]
+    clouds = fbm(direction,(.54,1.2,7.2),9,7)
+    f = smooth(clouds,.49,.79)
+    g = make("ValToRGB",z)
+    grad = g.color_ramp
+    grad.elements[0].color = (2.8,.93,.37,1)
+    grad.elements[1].color = (.067,.16,.38,1)
+    for i,color in [(.107,(1.55,.57,.36,1)),(.224,(.365,.256,.36,1)),(.403,(.076,.101,.194,1))]:
+        grad.elements.new(i).color = color
+    streaks = make("MixRGB",smooth(z,.08,.5),(2.05,.74,.56,1),(.33,.24,.38,1)).outputs[0]
+    color = make("MixRGB",f,g.outputs[0],streaks).outputs[0]
+    # Preserve physical sky radiance for diffuse bounce; mix the cloud dome into reflections.
+    path = make("LightPath")
+    weight = calc("MAXIMUM",path.outputs["Is Camera Ray"],calc("MULTIPLY",path.outputs["Is Glossy Ray"],.65))
+    original = make("MixRGB",.18,sky.outputs[0],color).outputs[0]
+    sky_mix = make("MixRGB",weight,original,color).outputs[0]
+    tree.links.new(sky_mix,bg.inputs[0])
+    tree.links.new(calc("ADD",.17,calc("MULTIPLY",weight,.74)),bg.inputs["Strength"])
+    sun.energy,sun.color = 13.5,(1.,.475,.292)
+    bpy.ops.mesh.primitive_cube_add(size=2,location=(0,0,710))
+    fog = bpy.context.object
+    fog.name = "Katabatic mist"
+    fog.scale = (16000,16000,1340)
+    mat = bpy.data.materials.new("Wind scoured inversion")
+    mat.use_nodes = True
+    tree = mat.node_tree
+    tree.nodes.remove(tree.nodes.get("Principled BSDF"))
+    xyz = make("NewGeometry").outputs["Position"]
+    z = make("SeparateXYZ",xyz).outputs["Z"]
+    wave = fbm(xyz,(.5,1.45,1.6),.0021,4)
+    axis = calc("ADD",z,calc("MULTIPLY",calc("SUBTRACT",wave,.5),385))
+    dist = calc("ABSOLUTE",calc("SUBTRACT",axis,60),0)
+    bank = calc("SUBTRACT",1,smooth(dist,3,31))
+    veil = calc("SUBTRACT",1,smooth(z,-35,env["haze"]["height_m"]))
+    density = calc("MULTIPLY",veil,calc("ADD",.000085,calc("MULTIPLY",bank,.0021)))
+    density = calc("ADD",density,.46/(env["haze"]["visibility_km"]*1000))
+    scatter = make("VolumeScatter")
+    scatter.inputs["Color"].default_value = (.69,.79,.99,1)
+    scatter.inputs["Anisotropy"].default_value = .21
+    tree.links.new(density,scatter.inputs["Density"])
+    tree.links.new(scatter.outputs[0],tree.nodes.get("Material Output").inputs["Volume"])
+    fog.data.materials.append(mat)
 
 
 def alpine(req):
@@ -973,7 +1325,12 @@ def alpine(req):
     sc = bpy.context.scene
     env = meta["environment"]
     dawn = env["sun_elevation_deg"] < 10
-    if req["style"]!="raw":
+    arete = req.get("arete",False)
+    owner = meta["nodes"][3]["id"]
+    axe = sc.objects[next(a["label"] for a in meta["actors"] if a["owner"]==owner)]
+    if arete and req["style"]!="raw":
+        arete_world(sc,meta,axe,req["style"])
+    elif req["style"]!="raw":
         ridge = alpine_relief(sc)
         ridge.data.materials.append(alpine_material("massif",dawn))
         mats = {}
@@ -999,7 +1356,7 @@ def alpine(req):
         strip = json.loads(tracks.read_bytes())
         if strip["transfer"]!=req["transfer"] or strip["fps"]!=24:
             raise ValueError("Different shot")
-        motion = alpine_motion(sc,meta,strip["frames"])
+        motion = alpine_motion(sc,meta,strip["frames"],axe)
     tex = bpy.data.worlds.new("Alpine sky")
     sc.world = tex
     tex.use_nodes = True
@@ -1019,6 +1376,8 @@ def alpine(req):
     sc.collection.objects.link(ob)
     direction = Vector((math.sin(az)*math.cos(el),-math.cos(az)*math.cos(el),math.sin(el)))
     ob.rotation_euler = (-direction).to_track_quat("-Z","Y").to_euler()
+    if arete and req["style"]=="master":
+        arete_atmosphere(sc,nt,bg,sky,sun,env)
     r = sc.render
     r.resolution_x, r.resolution_y, r.resolution_percentage = req["width"],req["height"],100
     r.image_settings.file_format = "PNG"
@@ -1042,6 +1401,8 @@ def alpine(req):
     sc.view_settings.view_transform = "AgX"
     sc.view_settings.look = "AgX - Medium High Contrast"
     focus = {6:.74,7:.49,8:.64,9:1.00,12:.61}
+    if arete:
+        focus.update({4:.86,5:2.62})
     r.fps = 24
     for i in req["cameras"]:
         cam = sc.objects["KaiCamera%06d"%i]
@@ -1049,7 +1410,7 @@ def alpine(req):
         c = meta["cameras"][i]
         cam.data.sensor_fit = "VERTICAL"
         cam.data.sensor_height, cam.data.lens = c["sensor_height_mm"], c["focal_length_mm"]
-        cam.data.clip_start, cam.data.clip_end = c["near_m"], 10000
+        cam.data.clip_start, cam.data.clip_end = c["near_m"], 25000 if arete else 10000
         cam.data.dof.use_dof = i in focus
         cam.data.dof.focus_distance = focus.get(i,150)
         cam.data.dof.aperture_fstop = 14 if i in (7,9) else 8

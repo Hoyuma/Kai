@@ -185,6 +185,15 @@ def preserve_terrain(m, actors, folder, ue, *, verify=False):
                 "Terrain is not a newly imported asset")
         settings = editor.get_nanite_settings(mesh)
         ue.log(f"Kai {label} before verification: Nanite {settings.enabled}")
+        if not labels[label] and os.environ.get("KAI_UNREAL_RELIEF")=="sunrise":
+            require(len(m["nodes"])==72 and label in ("KaiMesh000001","KaiMesh000072"),
+                    "Unexpected static relief")
+            if not verify and not settings.enabled:
+                settings.enabled = True
+                editor.set_nanite_settings(mesh, settings, True)
+            require(editor.get_nanite_settings(mesh).enabled, "Missing Nanite terrain")
+            ue.log(f"Kai static ridge Nanite {label}")
+            continue
         if verify:
             require(not settings.enabled, "Saved terrain simplification is active")
             continue
@@ -814,9 +823,11 @@ def alpine_tracks(m, transfer):
     require(strip["transfer"] == transfer and strip["fps"] == 24 and len(strip["frames"]) == 120,
             "Unexpected transfer or timing")
     rows = strip["frames"][20:60]
-    camera, axe = "KaiCamera000008", "KaiMesh000004"
-    require(m["actors"][4]["owner"] == m["effects"]["impacts"][0]["input"]["node_id"]
-            and m["actors"][0]["owner"] == "" and m["time"] == 1.5, "Not the alpine scene")
+    camera = "KaiCamera000008"
+    label = m["effects"]["impacts"][0]["input"]["node_id"]
+    tools = [a["label"] for a in m["actors"] if a["owner"]==label]
+    require(len(tools)==1 and m["actors"][0]["owner"] == "" and m["time"] == 1.5, "Not the alpine scene")
+    axe = tools[0]
     tracks = {camera:[],axe:[],"KaiMesh000000":[],"KaiMeshBefore":[]}
     points = []
     for k,f in enumerate(rows,20):
@@ -876,7 +887,7 @@ def alpine_sequence(m, transfer, destination, actors, levels, assets, ue):
     editor.set_nanite_settings(mesh,settings,True)
     require(assets.save_directory(patch,only_if_is_dirty=False),"Snow mesh")
     # Reuse the imported particle mesh. Hide the original static sample in the new map only.
-    source = table["KaiMesh000072"].get_component_by_class(ue.StaticMeshComponent).static_mesh
+    source = table[spec["static_grains"][0]].get_component_by_class(ue.StaticMeshComponent).static_mesh
     for a in m["actors"]:
         if a["owner"]=="@grain":
             table[a["label"]].set_actor_hidden_in_game(True)
@@ -937,12 +948,12 @@ def alpine_light(m, destination, actors, levels, assets, ue):
     sample_cut(m)
     spec = m["sequence"]
     label = spec["camera_label"]
-    require(label == "KaiCamera000010", "Wrong shot")
+    require(label == ("KaiCamera000003" if len(m["nodes"])==72 else "KaiCamera000010"), "Wrong shot")
     require(not any(assets.does_asset_exist(destination+"/Kai"+name)
                     for name in ("Ridge","Summit","Plate","Light")), "Light study exists")
     require(levels.new_level_from_template(destination+"/KaiRidge", destination+"/KaiScene"),"Level")
     table = {a.get_actor_label():a for a in actors.get_all_level_actors()}
-    cine = {label:table["KaiCine000010"]}
+    cine = {label:table[label.replace("KaiCamera","KaiCine")]}
     camera = cine[label].get_cine_camera_component()
     post = camera.get_editor_property("post_process_settings")
     require(post.get_editor_property("auto_exposure_method")==ue.AutoExposureMethod.AEM_MANUAL and
@@ -957,24 +968,32 @@ def alpine_light(m, destination, actors, levels, assets, ue):
 
 
 def alpine_collision(m, destination, actors, levels, ue):
-    """Query the two triangle surfaces in Chaos; neither level is saved."""
-    world = ue.get_editor_subsystem(ue.UnrealEditorSubsystem)
-    for stage,level,label in (("before_cm","KaiAction","KaiMeshBefore"),("after_cm","KaiScene","KaiMesh000000")):
-        require(levels.load_level(destination+"/"+level), "Level")
-        table = {a.get_actor_label():a for a in actors.get_all_level_actors()}
-        component = table[label].get_component_by_class(ue.StaticMeshComponent)
-        ue.log(f"Kai collision {label} {component.get_world_location()} {component.get_collision_profile_name()}")
-        table[label].set_actor_enable_collision(True)
+    """Cook and query both collision surfaces in memory. Do not save the experimental bodies."""
+    require(levels.load_level(destination+"/KaiAction"), "Level")
+    table = {a.get_actor_label():a for a in actors.get_all_level_actors()}
+    editor = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
+    for stage,label in (("before_cm","KaiMeshBefore"),("after_cm","KaiMesh000000")):
+        surface = table[label]
+        surface.set_actor_location(ue.Vector(),False,True)
+        component = surface.get_component_by_class(ue.StaticMeshComponent)
+        mesh = component.static_mesh
+        require(mesh.get_path_name().startswith(destination+"/"), "Unowned terrain")
+        for i in range(mesh.get_num_sections(0)):
+            ue.log(f"Kai collision {label} section {i} {editor.is_section_collision_enabled(mesh,0,i)}")
+            editor.enable_section_collision(mesh,True,0,i)
+        flag = ue.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE
+        if editor.get_collision_complexity(mesh)!=flag:
+            require(editor.set_collision_complexity(mesh,flag),"Failed to cook collision")
+        surface.set_actor_enable_collision(True)
+        component.set_collision_enabled(ue.CollisionEnabled.NO_COLLISION)
+        component.set_collision_profile_name("BlockAll")
         component.set_collision_enabled(ue.CollisionEnabled.QUERY_ONLY)
-        component.set_collision_response_to_all_channels(ue.CollisionResponse.ECR_BLOCK)
         x,y,z = m["effects"]["probe"][stage]
-        skip = [a for key,a in table.items() if key.startswith("KaiMesh") and key!=label]
-        hit = ue.SystemLibrary.line_trace_single(world.get_editor_world(),ue.Vector(x,y,z+30),
-            ue.Vector(x,y,z-30),ue.TraceTypeQuery.TRACE_TYPE_QUERY1,True,skip,ue.DrawDebugTrace.NONE,False)
+        hit = component.line_trace_component(ue.Vector(x,y,z+30),ue.Vector(x,y,z-30),True,False,False)
         require(hit is not None,"No collision "+stage)
-        data = ue.GameplayStatics.break_hit_result(hit)
-        ue.log(f"Kai trace {stage} {data[9].get_actor_label()} {data[5]}")
-        require(data[0] and data[9]==table[label] and math.dist(xyz(data[5]),[x,y,z])<.01, "Wrong collision")
+        location,normal,_,_ = hit
+        ue.log(f"Kai trace {stage} {component.get_owner().get_actor_label()} {location} normal {normal}")
+        require(component.get_owner()==table[label] and math.dist(xyz(location),[x,y,z])<.01, "Wrong collision")
     ue.log("Kai collision surfaces verified")
 
 
@@ -1032,11 +1051,14 @@ def run():
     destination = "/Game/Kai/Transfer_" + transfer[:24]
     timed = manifest["format"] == "kai.unreal.v2"
     experiment = os.environ.get("KAI_UNREAL_ALPINE")
-    if experiment in ("ueconfig", "uebake", "uecheck", "uegrade", "uechaos", "ueprobe", "uespray"):
+    if experiment in ("ueconfig", "uebake", "uecheck", "uegrade", "uechaos", "ueprobe", "uespray", "uefine"):
         require(timed and output.is_file() and assets.does_asset_exist(destination + "/KaiScene"),
                 "First import a timed shot")
         if experiment == "ueconfig":
             alpine_preset(destination, assets, ue, path=True)
+        elif experiment == "uefine":
+            require(assets.does_asset_exist(destination+"/KaiRidge"), "Ridge study is missing")
+            alpine_preset(destination,assets,ue,path=True,variant="Stream")
         elif experiment == "uegrade":
             alpine_light(manifest,destination,actors,levels,assets,ue)
         elif experiment == "uechaos":

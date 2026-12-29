@@ -5,6 +5,7 @@ use kai_core::model::Node;
 use kai_core::world::{ShotCamera, Weather};
 use kai_core::{movie, service, store};
 use serde_json::{Value, json};
+use std::io::Write;
 use std::path::PathBuf;
 
 fn pose(m: Mat4) -> Value {
@@ -55,6 +56,21 @@ fn main() {
             .collect();
         frames.push(json!({"t":t, "marked":t>=event.time_s, "cameras":views, "axe":tool, "grains":grains}));
     }
-    let out = std::fs::File::create_new(std::env::args_os().nth(2).expect("output.json")).unwrap();
-    serde_json::to_writer(out, &json!({"transfer":transfer,"fps":24,"frames":frames})).unwrap();
+    // 新規書き出しと、同じ評価器で全コマを再計算する追試の両方で内容を固定する。
+    let path = PathBuf::from(std::env::args_os().nth(2).expect("output.json"));
+    assert_eq!(path.extension().unwrap(), "json");
+    let bytes = serde_json::to_vec(&json!({"transfer":transfer,"fps":24,"frames":frames})).unwrap();
+    if std::env::args_os().nth(3).as_deref() == Some(std::ffi::OsStr::new("--verify")) {
+        assert!(std::fs::read(&path).unwrap() == bytes, "Motion changed");
+    } else {
+        std::fs::File::create_new(&path).unwrap().write_all(&bytes).unwrap();
+    }
+    let proof = path.with_extension("sha256");
+    let digest = store::sha256(&bytes);
+    if proof.exists() {
+        assert_eq!(std::fs::read_to_string(proof).unwrap(), digest);
+    } else {
+        std::fs::File::create_new(proof).unwrap().write_all(digest.as_bytes()).unwrap();
+    }
+    println!("{digest}");
 }

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: 'self' file:; media-src 'self' file:; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>暁の連峰　/　界　KAI-SM03</title>
+<style>
+:root{color-scheme:dark;--paper:#f9f2ed;--sky:#a7b2c8;--ice:#303a4c;--dawn:#fbbf97}
+*{box-sizing:border-box}
+body{margin:auto;background:#101521;color:var(--paper);font:15px/1.8 system-ui,sans-serif}
+main{max-width:1272px;margin:auto;padding:44px 4vw}
+a{color:var(--dawn);text-decoration-thickness:1px;text-underline-offset:5px}
+nav,header,footer,.row{display:flex;flex-wrap:wrap;align-items:center;gap:15px}
+header,.row{justify-content:space-between}
+h1,h2{font-family:"Yu Mincho",serif;font-weight:500;letter-spacing:.13em;margin:.25em 0}
+h1{font-size:clamp(32px,5vw,68px)}
+h2{font-size:clamp(22px,3vw,34px)}
+small{color:var(--sky);letter-spacing:.15em}
+p{max-width:58em;color:#b4bed1}
+button{font:inherit;color:inherit;cursor:pointer;background:transparent;border:1px solid var(--ice);padding:7px 12px;border-radius:3px}
+button:hover,button[aria-pressed=true]{color:var(--dawn);border-color:var(--dawn)}
+img,video{display:block;width:100%;height:auto}
+#cuts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:25px 0}
+#cuts button{padding:0;position:relative;overflow:hidden}
+#cuts span{position:absolute;bottom:0;left:0;text-align:left;width:100%;background:linear-gradient(transparent,#0b1021bf);padding:24px 15px 11px;color:white}
+section{border-top:1px solid var(--ice);margin-top:38px;padding-top:25px}
+#stage{width:min(100%,77vh);position:relative;margin:16px auto;cursor:ew-resize;touch-action:pan-y;--pct:50%}
+#stage img{aspect-ratio:1;user-select:none;pointer-events:none}
+#left{position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--pct)) 0 0)}
+#stem{position:absolute;top:0;bottom:0;left:var(--pct);width:1px;background:white}
+#stem:after{position:absolute;content:"◀　▶";top:50%;left:-28px;text-align:center;width:56px;background:#101521bd;border:1px solid white;border-radius:30px;font-size:12px;line-height:32px}
+#mode,footer{justify-content:center;margin:9px auto;gap:9px}
+input{accent-color:var(--dawn);width:min(52vw,430px)}
+video{max-height:79vh;background:#090d16}
+#ue,#editing{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr));gap:12px}
+@media(max-width:700px){main{padding-top:24px}#cuts{grid-template-columns:1fr 1fr}body,button{font-size:13px}#cuts span{padding:16px 7px 5px}button{padding:6px 8px}}
+</style>
+<main>
+<header><div><small>界　 /　 KAI-SM03　　3,300 M</small><h1>暁の連峰</h1></div>
+<nav><a href="#movie">本編</a><a href="#study">工程比較</a><a href="#engine">Unreal</a><a href="Angles.html">旧版との比較</a></nav></header>
+<div id="cuts"></div>
+<p>ひとつの世界、六つの視点。写真を選ぶと、同じカメラのまま地形、材質、空気の違いを比べられます。界の作品棚では「風刻の峠 KAI-SM03」から世界「暁の連峰」を開けます。</p>
+<nav><!--REFS--><a href="Angles.html">最初の縦構図と接写の比較</a></nav>
+<section id="study"><small>STILLS　 /　 1.500 S</small>
+<div class="row"><h2 id="view"></h2><a id="file">原寸の 16 bit PNG を開く ↗</a></div>
+<nav id="mode"><button>地形 → 材質</button><button>材質 → 朝の空気</button><button>地形 → 本撮り</button></nav>
+<div id="stage"><img id="right" alt="右側"><img id="left" alt="左側"><i id="stem"></i></div>
+<footer><button id="before"></button><input type="range" min="0" max="100" value="50" aria-label="境界の位置"><button id="after"></button></footer>
+<div class="row"><small id="note"></small><nav id="select"></nav></div>
+<p>最初の二段階は同じ光で形状と材質を比較。第三段階は雲、霧、朝日と飛雪をまとめて加えています。工程の左右は同じ画素数と標本数。本撮りとの比較では標本数と画素数も変わります。比較表示は JPEG、原寸画像は PNG です。</p>
+</section>
+<section id="movie"><small>FILM　 /　 24 FPS</small><h2>風刻の峠</h2>
+<video controls playsinline preload="metadata" src="Wind.mp4"></video>
+<p>全コマをその時刻の世界から描画した無音のカット集です。ピッケルの打ち込みと直後の寄りを同じ時計でつなぎ、ほかのカメラでは同じ朝の別の時刻を選んでいます。</p>
+<nav><a href="Wind.mp4">映像を開く</a><a href="Rush.mp4">本撮りの試写</a><a href="Strike.mp4">初期版の試写</a></nav>
+</section>
+<section><small>WORKBENCH　 /　 1.500 S</small><h2>編集と本撮り</h2>
+<div id="editing"><!--EDIT--></div>
+<p>「稜線の朝」の構図を共有しています。界の二段階は 1024 px。本撮りでは原本から撮影用の起伏と素材を作り、光と飛雪を加えています。</p></section>
+<section id="engine"><small>UNREAL ENGINE　 /　 5.9</small><h2>同じ場所を Unreal で撮る</h2>
+<div id="ue"><!--UE--></div>
+<p>中央の主峰とその手前の尾根に注目してください。既定の Path Tracer は代替形状で角張ります。詳細版では Nanite から光線用の形状を読み込みました。界の固定版でカメラ・太陽方向・接触時刻を共有し、撮影時に追加した削り込み、繊維や霜、霧の密度、露出はエンジン間で異なります。</p>
+<nav><!--UEFILM--><a href="Angles.html#fx">初期版の照明と飛散試験</a></nav>
+</section>
+</main>
+<script>
+const shots=/*SHOTS*/[], q=s=>document.querySelector(s), modes=[...document.querySelectorAll('#mode button')]
+const range=q('input'),stage=q('#stage'),labels=['地形','材質','朝の空気','本撮り']
+let active=3, mode=1
+function split(n){
+ range.value=n;stage.style.setProperty('--pct',range.value+'%')
+ q('#stem').hidden=+range.value===0||+range.value===100
+}
+function update(){
+ const [name,images,original,info]=shots[active], [a,b]=[[0,1],[1,2],[0,3]][mode]
+ q('#view').textContent=name;q('#file').href=original;q('#note').textContent=info
+ q('#left').src=images[a];q('#right').src=images[b]
+ q('#before').textContent=labels[a];q('#after').textContent=labels[b]
+ modes.forEach((btn,i)=>btn.setAttribute('aria-pressed',i===mode))
+ for(const group of ['#select','#cuts'])document.querySelectorAll(group+' button').forEach((btn,i)=>btn.setAttribute('aria-pressed',i===active))
+ split(50)
+}
+shots.forEach(([title,images],i)=>{
+ const b=document.createElement('button'),c=document.createElement('button')
+ const img=document.createElement('img'),label=document.createElement('span')
+ img.src=images[3];img.alt=title;label.textContent='0'+(i+1)+'　'+title;c.textContent='0'+(i+1)
+ c.setAttribute('aria-label',title);b.append(img,label)
+ c.onclick=()=>{active=i;update()}
+ b.onclick=()=>{active=i;mode=2;update();split(0);q('#study').scrollIntoView()}
+ q('#cuts').append(b);q('#select').append(c)
+})
+modes.forEach((b,i)=>b.onclick=()=>{mode=i;update()})
+range.oninput=()=>split(range.value)
+q('#before').onclick=()=>split(100);q('#after').onclick=()=>split(0)
+function drag(e){const r=stage.getBoundingClientRect();split(100*(e.clientX-r.left)/r.width)}
+stage.onpointerdown=e=>{stage.setPointerCapture(e.pointerId);drag(e)}
+stage.onpointermove=e=>{if(stage.hasPointerCapture(e.pointerId))drag(e)}
+if(shots.length)update()
+</script>
+</html>

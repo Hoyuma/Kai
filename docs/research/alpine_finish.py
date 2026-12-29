@@ -1,20 +1,20 @@
 """Offline delivery for KAI-SM03. No network, video interpolation or soundtrack."""
 from pathlib import Path
 from PIL import Image
-import hashlib
 import base64
 import json
 import io
 import os
 import time
-from dawn import read, save, sha, shutil, session
+from dawn import read, save, sha, shutil
 from dawn_cut import write_video
 
 ROOT = Path(os.environ["KAI_LAB"]).resolve()
 TITLE = "風刻の峠 KAI-SM03"
 EXPORTS = ROOT/TITLE/"exports"
 VIEWS = {13:"稜線・縦位置",4:"反対側",6:"赤い糸",7:"鋼",9:"岩陰",8:"雪面",12:"接点",11:"東の空",5:"霜の峰",10:"山の背"}
-MONTAGE = [11,9,6,8,7,12,5,10]
+MONTAGE = [0,2,6,8,4,5,3,1]
+SURVEY = ["連峰","風上から","峠の裏","稜線の朝","霜の刃","雪庇"]
 
 
 def still(folder,i):
@@ -92,6 +92,89 @@ def still_pack():
         assert sha(out)==sha(path)
 
 
+def transfer(folder,record="dawn"):
+    key = "Transfer_"+read(ROOT/(record+".json"))["transfer_id"][:24]
+    return ROOT/"Summit/Saved/MovieRenders"/folder/key
+
+
+def deliver(path,name):
+    target = EXPORTS/name
+    if not target.exists():
+        with path.open("rb") as src,target.open("xb") as dst:
+            shutil.copyfileobj(src,dst)
+    assert sha(path)==sha(target)
+    return name
+
+
+def plate(name,label):
+    return f'<a href="{name}"><img src="{name}" alt="{label}">{label}</a>'
+
+
+def publish(page,name):
+    target = EXPORTS/name
+    if target.exists():
+        if target.read_text(encoding="utf8")!=page:
+            raise FileExistsError(name)
+    else:
+        draft = target.with_suffix(f".{time.time_ns()}.draft")
+        with draft.open("x",encoding="utf8") as f:
+            f.write(page)
+        draft.rename(target)
+
+
+def survey():
+    data = []
+    meta = read(ROOT/"sunrise.json")
+    assert len(SURVEY)==6
+    for i,title in enumerate(SURVEY):
+        photos = []
+        common = {}
+        trial = {}
+        for folder,style in (("Shape","clay"),("Skin","surface"),("Cloud","master"),("Print","master")):
+            path = still(folder,i)
+            plan = read(path.parent/"plan.json")
+            row = read(path.parent/("%02d-0000.json"%i))
+            assert plan["style"]==style and plan["transfer"]==meta["transfer_id"] and "tracks" not in plan
+            for obj,keys in ((plan,["transfer","worker","blender"]),(row,["camera","exposure","position","lens","device"])):
+                for k in keys:
+                    assert common.setdefault(k,obj[k])==obj[k]
+            if folder!="Print":
+                for k in ["width","height","samples"]:
+                    assert trial.setdefault(k,plan[k])==plan[k]
+            preview = f"{folder}-{i+1}.jpg"
+            dest = EXPORTS/preview
+            with Image.open(path) as im:
+                output = io.BytesIO()
+                im.convert("RGB").save(output,"JPEG",quality=95,subsampling=0)
+                if not dest.exists():
+                    with dest.open("xb") as f:
+                        f.write(output.getvalue())
+                assert dest.read_bytes()==output.getvalue()
+            photos.append(preview)
+        original = deliver(path,"Summit-%02d.png"%(i+1))
+        note = ("%.1f mm　工程 %d px・%d spp　原寸 %d px・%d spp"%
+                (row["lens"],trial["width"],trial["samples"],plan["width"],plan["samples"]))
+        data.append([title,photos,original,note])
+    page = Path("docs/research/arete.html").read_text(encoding="utf8")
+    page = page.replace("/*SHOTS*/[]",json.dumps(data,ensure_ascii=False))
+    links = "".join(f'<a href="{file}">{name}</a>' for file,name in
+                    [("Goal.jpg","目標の構図"),("Reference.jpg","改善前の写真")] if (EXPORTS/file).exists())
+    page = page.replace("<!--REFS-->",links)
+    plates = ""
+    for folder,label in (("Plate","Path Tracer・既定"),("Stream","Path Tracer・詳細"),("Light","Lumen")):
+        name = deliver(transfer(folder,"sunrise")/"kai_0000.png","UE-"+folder+".png")
+        plates += plate(name,label+"　/　稜線の朝")
+    page = page.replace("<!--UE-->",plates)
+    edit = ""
+    for mode,label in (("draft","界・軽量"),("high","界・高画質")):
+        edit += plate(deliver(ROOT/("kai-ridge-3-"+mode+".png"),"Edit-"+mode+".png"),label)
+    page = page.replace("<!--EDIT-->",edit+plate("Print-4.jpg","Cycles・本撮り"))
+    page = page.replace("<!--UEFILM-->",'<a href="Motion.mp4">MRQ の連続描画</a>')
+    for name in ("Wind","Motion","Rush","Strike","MRQ","Spray"):
+        assert sha(EXPORTS/(name+".mp4"))==read(EXPORTS/(name+".json"))["sha256"]
+    publish(page,"KAI-SM03.html")
+
+
 def comparison():
     items = []
     def embed(p):
@@ -113,23 +196,35 @@ def comparison():
         info += "　%d × %d　%d spp　%.2f mm"%(a["width"],a["height"],a["samples"],ra["lens"])
         items.append([label,info,embed(before),embed(after),after.name])
     html = Path("docs/research/alpine.html").read_text(encoding="utf8")
-    with (EXPORTS/"KAI-SM03.html").open("x",encoding="utf8") as f:
-        f.write(html.replace("/*SERIES*/[]",json.dumps(items,ensure_ascii=False)))
+    html = html.replace("/*SERIES*/[]",json.dumps(items,ensure_ascii=False))
+    html = html.replace("<!--ORIGINAL-->",'<a href="KAI-SM03.html">暁の連峰・六視点へ</a>')
+    images = [plate(deliver(ROOT/("kai-6-"+k+".png"),"Kai-"+k+".png"),k) for k in ("draft","high")]
+    html = html.replace("<!--DRAFT-->","".join(images)+plate("SM03-06.png","Cycles"))
+    plates = ""
+    for folder,label in (("Path","Path Tracer −1 EV"),("Kai","Lumen −1 EV"),
+                         ("Plate","Path Tracer +2.5 EV"),("Light","Lumen +2.5 EV")):
+        plates += plate(deliver(transfer(folder)/"kai_0000.png","A-"+folder+".png"),label)
+    html = html.replace("<!--PLATES-->",plates)
+    html = html.replace("<!--SPRAY-->",'　<a href="Spray.mp4">Niagara 試験（粒が大きく不採用）</a>')
+    publish(html,"Angles.html")
 
 
 def finish(action):
     if action=="proof":
         movie("Strike",[("Proof",8)])
+    elif action=="rush":
+        movie("Rush",[("Take8",8)])
     elif action=="film":
-        movie("Wind",[("Reel",i) for i in MONTAGE])
+        movie("Wind",[("Take%d"%i,i) for i in MONTAGE])
+    elif action=="screen":
+        survey()
     elif action=="gallery":
         still_pack()
         comparison()
-    elif action=="mrq":
-        rec = read(ROOT/"dawn.json")
-        key = "Transfer_"+rec["transfer_id"][:24]
-        paths = sorted((ROOT/"Summit/Saved/MovieRenders/Motion"/key).glob("*.png"))
+    elif action in ("mrq","plume","motion"):
+        folder = "Spray" if action=="plume" else "Motion"
+        paths = sorted(transfer(folder,"sunrise" if action=="motion" else "dawn").glob("*.png"))
         assert [p.name for p in paths]==["kai_%04d.png"%i for i in range(40)]
-        render_movie(EXPORTS/"MRQ.mp4",paths)
+        render_movie(EXPORTS/("MRQ.mp4" if action=="mrq" else folder+".mp4"),paths)
     else:
         raise ValueError(action)
