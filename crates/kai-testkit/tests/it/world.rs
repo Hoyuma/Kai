@@ -1177,3 +1177,37 @@ fn contact_follows_parent_and_releases_each_sliding_vertex() {
     assert!(airborne.get("first_contact_s").unwrap().is_null());
     assert_eq!(look(k, &w)["generation"], 3);
 }
+
+// Integrity: INV-013
+#[test]
+fn contact_ignores_unreferenced_positions_in_imported_glb() {
+    use kai_core::geom::glb;
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let a = cube(k, "靴");
+    let r = b.store.revision(a["revision_id"].as_str().unwrap()).unwrap();
+    let mut model = (*k.model(&b.store, &r).unwrap()).clone();
+    let mesh = &mut model.parts[0].mesh;
+    mesh.positions.push([0., -3., 0.]);
+    mesh.normals.push([0., 1., 0.]);
+    for uv in [&mut mesh.uvs, &mut mesh.uvs1] {
+        if !uv.is_empty() {
+            uv.push([0., 0.]);
+        }
+    }
+    let glb =
+        glb::write(&[glb::ExportNode { name: "靴".into(), parent: None, transform: Default::default(), model: Some(&model) }]).unwrap();
+    std::fs::write(b.store.root().join("imports/shoe.glb"), glb).unwrap();
+    let item = call(k, "asset_import", json!({"project":"試作","path":"imports/shoe.glb","name":"靴の検査"})).unwrap();
+    let r = b.store.revision(item["revision_id"].as_str().unwrap()).unwrap();
+    assert!(k.model(&b.store, &r).unwrap().parts[0].mesh.positions.contains(&[0., -3., 0.]));
+    let placed = edit(k, &w, 1, json!([{"op":"place","asset_id":item["asset_id"],"location":[0,3,0]}])).unwrap();
+    for y in [0., 1.] {
+        let v=call(k,"world_contact",json!({"project":"試作","world_id":w,"base_generation":2,"node_id":placed["ids"][0],"start":0.,"end":0.1,"fps":30,"plane_y_m":y})).unwrap();
+        assert_eq!(v["contact_frames"], 0);
+        assert_eq!(v["penetrating_frames"], 0);
+        assert_eq!(v["min_gap_m"], 2.5 - y);
+        assert!(v.get("drift_m").unwrap().is_null());
+    }
+}

@@ -904,6 +904,10 @@
         },
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "contact_ignores_unreferenced_positions_in_imported_glb"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "unreal_transfer_pins_the_pose_and_measures_without_changing_the_world"
         },
         {

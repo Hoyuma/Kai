@@ -56,11 +56,28 @@ impl Kai {
         }
         let model = self.model(store, &r)?;
         let vertices = model.parts.iter().map(|p| p.mesh.positions.len()).sum::<usize>();
-        if vertices == 0 {
-            return Err(KaiError::invalid("計測する頂点がありません"));
-        }
         if vertices > 1_000_000 || vertices > 20_000_000 / frames as usize || s.nodes.len() > 2_000_000 / frames as usize {
             return Err(KaiError::new("limit_exceeded", "計測する区間を短くするか、100 万頂点以内の部位を選んでください"));
+        }
+        // GLB の未使用の POSITION は画面には出ない。同じ点を複数の面が共有しても 1 回だけ計測する。
+        let mut points = Vec::with_capacity(vertices);
+        for part in &model.parts {
+            let mesh = &part.mesh;
+            if !mesh.indices.len().is_multiple_of(3) {
+                return Err(KaiError::corrupt("三角形の頂点番号が足りません"));
+            }
+            let mut used = vec![false; mesh.positions.len()];
+            for &index in &mesh.indices {
+                let i = index as usize;
+                let seen = used.get_mut(i).ok_or_else(|| KaiError::corrupt("三角形の頂点番号が範囲外です"))?;
+                if !*seen {
+                    points.push(Vec3::from(mesh.positions[i]));
+                    *seen = true;
+                }
+            }
+        }
+        if points.is_empty() {
+            return Err(KaiError::invalid("計測する三角形がありません"));
         }
         let mut report = ContactReport {
             generation: at.generation,
@@ -75,14 +92,14 @@ impl Kai {
             drift_m: None,
             drift_at_s: None,
         };
-        let mut anchors = vec![None::<Vec2>; vertices];
+        let mut anchors = vec![None::<Vec2>; points.len()];
         for i in 0..frames {
             let t = movie::time_of(c.start, c.fps, i);
             let pose = world_matrices(&s.nodes, Some(t))[n.id.as_str()];
             let mut gap = f32::INFINITY;
             let mut drift = None::<f32>;
-            for (a, p) in anchors.iter_mut().zip(model.parts.iter().flat_map(|p| &p.mesh.positions)) {
-                let v = pose.transform_point3(Vec3::from(*p));
+            for (a, &p) in anchors.iter_mut().zip(&points) {
+                let v = pose.transform_point3(p);
                 if !v.is_finite() {
                     return Err(KaiError::invalid("頂点の座標が計測範囲を超えました"));
                 }
