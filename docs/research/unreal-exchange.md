@@ -29,7 +29,7 @@ $adapter = (Resolve-Path -LiteralPath 'adapters/unreal/kai_import.py').Path
 ```
 
 4. 新規マップ /Game/Kai/Transfer_…/KaiScene と result.json を確認する。終了コードだけで成功と判断しない。中断時に生成途中のアセットが残る場合がある。再実行は新たに書き出して別 ID で行う。
-5. `world_unreal_inspect` に project・world_id・transfer_id を渡す。matched は UE の Actor ラベルが一意に対応し、[get_component_by_class](https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/Actor?application_version=5.6) で CameraComponent または [StaticMeshComponent](https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/StaticMeshComponent?application_version=5.6) とメッシュ実体を確認できた件数。同名の空 Actor、重複、改名されたものは推測しない。unmatched が残れば全体の一致は判断できない。差分は UE の報告値から台帳の目標を引いた cm。メッシュのローカル外接箱を変換した箱と Actor Bounds は、結合や回転で差が出うる。0 でも光学設定・回転・材質・動きの一致は示さない。次はカメラ、骨格、キーの対照データを追加し、Sequencer と MRQ で画を比べる。
+5. `world_unreal_inspect` に project・world_id・transfer_id を渡す。matched は UE の Actor ラベルが一意に対応し、[get_component_by_class](https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/Actor?application_version=5.6) で CameraComponent または [StaticMeshComponent](https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/StaticMeshComponent?application_version=5.6) とメッシュ実体を確認できた件数。同名の空 Actor、重複、改名されたものは推測しない。unmatched が残れば全体の一致は判断できない。差分は UE の報告値から台帳の目標を引いた cm。メッシュのローカル外接箱を変換した箱と Actor Bounds は、結合や回転で差が出うる。0 でも光学設定・回転・材質・動きの一致は示さない。カメラと剛体の動きは後述の実験で別に調べた。
 
 ## 測定記録の上限
 
@@ -48,3 +48,25 @@ D の専用プロジェクト、Launcher 版 5.9.0、UnrealEditor-Cmd、-nullrhi
 2 × 1 × 4 m の箱を (3, 1, 5) m、カメラを (4, 2, 11) m に置いた。初回は 2/2 対応しても座標の最大差が 1,500 cm。UE 5.9 の新しいルートだけをワールド Z 軸まわりに +90° 回した再試験で、箱・カメラの各軸位置差と箱の各軸寸法差はいずれも 0 cm。再試験も -NoAssetRegistryCache 付き。既存 Actor、元の GLB、照合の基準値を変更しない。
 
 「冬の峠」世代 21、着地 5.95 秒、キャッシュ無効指定なし。実際の Editor でマップ作成後、終了コード 0。界で 83/83 対応、未対応 0、位置・外接箱寸法の最大軸差 0.00048828125 cm。細部の追加前の世代に限る。回転・見え・材質・レンズ・動き・多数散布の性能は判定していない。
+
+## 「冬の峠」世代 31 のカットを渡す
+
+2026-12-29、UE 5.9.0、Windows、RTX 2070 SUPER。独立した実験用プロジェクトで Sequencer Scripting と Movie Render Queue を有効にした。[Sequencer の操作](https://dev.epicgames.com/documentation/en-us/unreal-engine/python-scripting-in-sequencer-in-unreal-engine)と[保存後の評価](https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/LevelSequenceEditorBlueprintLibrary?application_version=5.6)に沿って、設定した数値と再読込時の実測を分けた。
+
+1. 上記手順 1 の time を外し、代わりに sequence に start=0、end=6、fps=30、camera_id に追従カメラを指定。作品ごとに ID は異なる。アダプターの入力検査は `python -B -m doctest -v adapters/unreal/kai_import.py` で 58 例合格。
+2. 確認映像を作る場合に限り、手順 3 の新しいプロセスに KAI_UNREAL_PREVIEW=1 を渡す。KAI_UNREAL_FOCUS は台帳の actors で owner が目的の部位で、かつ sequence.tracks にある label を選ぶ。ここでは頭部の KaiMesh000068。別の書き出しに同じラベルを使い回さない。既存レベルは使わない。
+3. 手順 4、5 に加え、別プロセスで同じ ID、同じ台帳を使い、手順 3 を KAI_UNREAL_VERIFY=1 だけ付けて再実行。ログの Kai verified camera cut、Kai sampled とエラーの有無を確認する。
+4. [Movie Render Queue のコマンド](https://dev.epicgames.com/documentation/en-us/unreal-engine/using-command-line-rendering-with-move-render-queue-in-unreal-engine)でプレビューを別途出す。ほかの GPU 作業と重ねない。下記は同じ実験用プロジェクトで実行する例。出力先があれば中止し、やり直す場合は再転送する。
+
+```powershell
+$folder = 'Transfer_' + $env:KAI_UNREAL_ID.Substring(0,24)
+$map = "/Game/Kai/$folder"
+$project = '<専用プロジェクト>.uproject'
+if (Test-Path -LiteralPath (Join-Path (Split-Path $project) "Saved/MovieRenders/Kai/$folder")) { throw '出力先が存在します' }
+& '<UE>/Engine/Binaries/Win64/UnrealEditor-Cmd.exe' $project "$map/KaiScene" -game "-LevelSequence=$map/KaiSequence.KaiSequence" "-MoviePipelineConfig=$map/KaiPreview.KaiPreview" -RenderOffscreen -unattended -noanalytics -NoSound -NoP4 -NoLiveCoding -corelimit=6 -windowed -resx=1280 -resy=720
+```
+
+- 静止時の配置 72、カメラ 28 の対応は計 100/100。Interchange で縦画角は合っても、横画角は 16:9 の意図から最大約 30.137° ずれた。独立 Cine Camera 28 台では位置差 0 cm、正面と上方向の角度差はいずれも 0.000004° 未満、横画角差 0.000008° 未満。
+- カットの参照先は KaiCine000013。180 コマ × 55 トラックの実測で、位置の最大成分差は 0.000084 cm 未満、基底の最大成分差は 0.00000185 未満、倍率の差は 0。整数フレーム間の補間、骨格、変形、レンズのボケはこの数値の対象外。
+- 初回 4.8〜5.2 秒は既定のピントで背景より飛竜がぼけた。再転送後は頭部原点の追従、F5.6、手動 −1 EV、物理露出補正なし。5.033 秒付近で、画面下端 75 行の 8 bit 輝度平均は 226.75 から 160.68 に変化。頭や背中の棘が見分けやすくなった一方で翼の陰が暗い。開始時刻、露出、焦点など複数条件が変わり、各要因単独の効果は未測定。
+- 後者は Deferred、1280×720、PNG 180 枚すべて別内容。MRQ ログのパイプライン区間は 12.936 秒。起動やシェーダー初回構築、圧縮の時間を含めない。既存の Blender 5.3.1 用 movie 処理で H.264、無音、6 秒に変換し、先頭・151・179 番の 3 コマを再読込した。Edge で界の動画と横並びでコマを送り、両方が最後まで再生されることを確認した。UE の連番の変換は研究用の別操作。自動回収・再開・Path Tracer は未実装。空・照明・質感が違うため、画質の優劣や速度比は算定しない。

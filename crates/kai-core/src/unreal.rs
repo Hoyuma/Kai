@@ -13,6 +13,9 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 
+mod sequence;
+pub use sequence::Shot;
+
 const MANIFEST: usize = 32 << 20;
 // kai_import.py の MAX_ACTORS / MAX_REPORT_BYTES。配置 5 千・散布 5 万・地形・カメラの
 // 各行に、識別子と倍精度の位置・寸法 6 値を含めて 256 バイトを見込む。
@@ -154,6 +157,17 @@ fn bounded_read(store: &Store, name: &str, limit: usize) -> Result<Vec<u8>> {
 impl Kai {
     /// 作品とは別に、書き出しごとに新しいフォルダーを作る。
     pub fn export_unreal(&self, store: &Store, id: &str, generation: u64, time: Option<f32>) -> Result<Value> {
+        self.export_shot(store, id, generation, time, None)
+    }
+
+    pub fn export_shot(&self, store: &Store, id: &str, generation: u64, time: Option<f32>, shot: Option<&Shot>) -> Result<Value> {
+        if time.is_some() && shot.is_some() {
+            return Err(KaiError::invalid("time と sequence は同時に指定できません"));
+        }
+        if let Some(p) = shot {
+            crate::movie::frame_count(p.start, p.end, p.fps)?;
+        }
+        let time = time.or_else(|| shot.map(|p| p.start));
         if time.is_some_and(|v| !(0.0..=86400.0).contains(&v)) {
             return Err(KaiError::invalid("時刻は 0〜86400 秒です"));
         }
@@ -203,6 +217,15 @@ impl Kai {
                 focal_length_mm: c.focal_length_mm,
             });
         }
+        if shot.is_some() {
+            for batch in &frame.batches {
+                for m in &batch.worlds {
+                    sequence::pose(*m, false)?;
+                }
+            }
+        }
+        let sequence = shot.map(|p| p.bake(&state, &actors)).transpose()?;
+        let frame_count = sequence.as_ref().map_or(0, |v| v.frames);
         let mut labels = actors.iter();
         let (bytes, mut warnings) = self.world_glb_named(&frame, &cameras, |_, _| labels.next().expect("配置の順").label.clone())?;
         if bytes.len() > glb::MAX_BYTES {
@@ -221,7 +244,7 @@ impl Kai {
             "format":"kai.unreal.v1","nonce":new_id("ue"),"project_id":project_id,"world_id":id,"generation":generation,
             "head":at.head,"glb_sha256":digest,"time":time,"duration":state.duration(),
             "glb_space":"m RH +Y up, camera -Z","target_space":"cm LH +Z up, (-z,x,y)*100",
-            "actors":actors,"nodes":state.nodes,"scatters":state.scatters,"cameras":state.cameras,"camera_targets":camera_targets,
+            "sequence":sequence,"actors":actors,"nodes":state.nodes,"scatters":state.scatters,"cameras":state.cameras,"camera_targets":camera_targets,
             "active_camera":state.active_camera,"lights":state.lights,"environment":state.environment,
             "terrain":state.terrain,"roads":state.roads,"warnings":warnings
         });
@@ -236,7 +259,7 @@ impl Kai {
         // 台帳を最後に置く。中断時は不完全な GLB を読み込まない。
         let path = self.write_new(store, &dir, "manifest.json", &manifest)?;
         Ok(json!({"path":path,"glb":glb,"transfer_id":transfer,"sha256":digest,"generation":generation,
-            "world_id":id,"bytes":bytes.len(),"instances":frame.instances,"cameras":cameras.len(),"warnings":warnings}))
+            "world_id":id,"sequence_frames":frame_count,"bytes":bytes.len(),"instances":frame.instances,"cameras":cameras.len(),"warnings":warnings}))
     }
 
     /// UE の出力は比較資料。読み取るのは数値と照合用の識別子だけで、編集には変換しない。

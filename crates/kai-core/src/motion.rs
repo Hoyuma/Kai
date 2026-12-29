@@ -60,6 +60,16 @@ fn node<'a>(state: &'a WorldState, id: &str) -> Result<&'a Node> {
     state.nodes.iter().find(|n| n.id == id).ok_or_else(|| KaiError::not_found(format!("配置 {id} がありません")))
 }
 
+/// 符号が逆でも同じ向きを表す四元数は同じ回転として扱う。
+pub fn reusable(n: &Node) -> bool {
+    let Some(first) = n.keyframes.first() else { return false };
+    let a = first.transform.quat();
+    n.keyframes.iter().skip(1).any(|k| {
+        let b = k.transform.quat();
+        (a - b).length_squared().min((a + b).length_squared()) > 1e-12
+    })
+}
+
 impl Motion {
     fn deltas(&self, state: &WorldState) -> Result<Vec<Keyframe>> {
         let Self { start, seconds, .. } = *self;
@@ -77,10 +87,11 @@ impl Motion {
             if id == self.node_id || self.degrees.is_some() || self.cycles.is_some() {
                 return Err(KaiError::invalid("転用には別の配置を指定し、角度と回数は省いてください"));
             }
-            let keys = &node(state, id)?.keyframes;
-            if keys.len() < 2 {
-                return Err(KaiError::invalid("転用元には 2 個以上のキーが必要です"));
+            let source = node(state, id)?;
+            if !reusable(source) {
+                return Err(KaiError::invalid("回転が変わる部位を選んでください"));
             }
+            let keys = &source.keyframes;
             let first = keys[0];
             let span = keys[keys.len() - 1].time - first.time;
             for k in keys {
@@ -120,7 +131,7 @@ impl Motion {
         let end = self.start + self.seconds;
         let mut out = n.keyframes.clone();
         for d in &delta {
-            if n.keyframes.binary_search_by(|k| k.time.partial_cmp(&d.time).unwrap_or(std::cmp::Ordering::Equal)).is_err() {
+            if n.keyframes.binary_search_by(|k| (k.time + 0.).total_cmp(&(d.time + 0.))).is_err() {
                 out.push(Keyframe { time: d.time, transform: sample(&n.keyframes, d.time).unwrap_or(n.transform), ease: d.ease });
             }
         }
@@ -155,7 +166,7 @@ pub fn catalog(state: &WorldState) -> Value {
         .filter(|c| **c != Clip::Reuse)
         .map(|c| json!({"clip":c,"name":c.name(),"axis":c.axis(),"degrees":c.default_degrees(),"loop":true,"source":"Kai"}))
         .collect();
-    let sources:Vec<_>=state.nodes.iter().filter(|n|n.keyframes.len()>=2).map(|n|{
+    let sources:Vec<_>=state.nodes.iter().filter(|n|reusable(n)).map(|n|{
         let a=n.keyframes[0];let b=n.keyframes[n.keyframes.len()-1];
         json!({"node_id":n.id,"revision_id":n.revision,"name":n.name,"seconds":b.time-a.time,"keys":n.keyframes.len(),"rotation_closed":a.transform.quat().dot(b.transform.quat()).abs()>0.999999,"license":null})
     }).collect();

@@ -1404,17 +1404,19 @@ impl App {
         match self.studio.pick.clone() {
             Pick::Node(id) => {
                 let Some(n) = s.nodes.iter().find(|n| n.id == id) else { return };
+                let cut = crate::motion::key_strip(ui, &n.keyframes, &mut self.studio.time, &mut self.studio.playing);
                 let mut keys: Vec<KeyArg> = n.keyframes.iter().map(key_of).collect();
+                let library = ui.make_persistent_id(("motion_library", &id));
+                let mut open = ui.data(|d| d.get_temp::<bool>(library).unwrap_or(false));
+                let mut reveal = false;
                 ui.horizontal_wrapped(|ui| {
+                    if ui.toggle_value(&mut open, "動きのライブラリ").changed() {
+                        ui.data_mut(|d| d.insert_temp(library, open));
+                        reveal = open;
+                    }
                     if ui.button(format!("{time:.2} 秒に、いまの姿勢を記録")).clicked() {
                         keys.push(key_of(&Keyframe { time, transform: pose_at(n.transform, &n.keyframes, time), ease: Ease::Linear }));
                         self.world_ops("動きを記録", vec![update(&id, |u| u.keyframes = Some(keys.clone()))]);
-                    }
-                    let mut cut = None;
-                    for (i, k) in n.keyframes.iter().enumerate() {
-                        if ui.button(format!("{:.2} 秒 消す", k.time)).clicked() {
-                            cut = Some(i);
-                        }
                     }
                     if let Some(e) = self.key_tools(ui, &n.keyframes) {
                         keys.iter_mut().for_each(|k| k.ease = turned(k.ease, e));
@@ -1425,9 +1427,20 @@ impl App {
                         self.world_ops("動きを変更", vec![update(&id, |u| u.keyframes = Some(keys.clone()))]);
                     }
                 });
+                if open {
+                    let form = ui.scope(|ui| self.motion_form(ui, &s, n));
+                    if reveal {
+                        form.response.scroll_to_me(None);
+                    }
+                }
             }
             Pick::Camera(id) => {
                 let Some(c) = s.cameras.iter().find(|c| c.id == id) else { return };
+                if let Some(i) = crate::motion::key_strip(ui, &c.keyframes, &mut self.studio.time, &mut self.studio.playing) {
+                    let mut next = c.clone();
+                    next.keyframes.remove(i);
+                    self.world_ops("カメラの動きを変更", vec![keep_camera(&next)]);
+                }
                 ui.horizontal_wrapped(|ui| {
                     if ui.button(format!("{time:.2} 秒に、いまの視点を記録")).clicked() {
                         let mut next = c.clone();
@@ -1438,13 +1451,6 @@ impl App {
                             ease: ease_at(&c.keyframes, time),
                         });
                         self.world_ops("カメラの動きを記録", vec![keep_camera(&next)]);
-                    }
-                    for (i, k) in c.keyframes.iter().enumerate() {
-                        if ui.button(format!("{:.2} 秒 消す", k.time)).clicked() {
-                            let mut next = c.clone();
-                            next.keyframes.remove(i);
-                            self.world_ops("カメラの動きを変更", vec![keep_camera(&next)]);
-                        }
                     }
                     if let Some(e) = self.key_tools(ui, &c.keyframes) {
                         let mut next = c.clone();
@@ -1465,8 +1471,8 @@ impl App {
             return None;
         }
         let time = self.studio.time;
-        let before = keys.iter().rfind(|k| k.time < time - 1.0e-3).map(|k| k.time);
-        let after = keys.iter().find(|k| k.time > time + 1.0e-3).map(|k| k.time);
+        let before = keys.iter().rfind(|k| k.time < time).map(|k| k.time);
+        let after = keys.iter().find(|k| k.time > time).map(|k| k.time);
         for (name, to) in [("前のキーへ", before), ("次のキーへ", after)] {
             if ui.add_enabled(to.is_some(), egui::Button::new(name)).clicked() {
                 self.studio.time = to.unwrap_or(time);

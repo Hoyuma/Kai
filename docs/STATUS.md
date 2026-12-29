@@ -1,8 +1,17 @@
 # STATUS
 
-最終更新 2026-12-29。main は PR 26 (6d168d0)、PC に 0.8.0 を導入済み。更新前後で4作品299ファイルの内容に差なし。開発候補 0.9.0 は codex/cinema。候補の配布・導入、スマホへの再送はしていない。
+最終更新 2026-12-29。main は PR 27 (98bbdcc、0.9.0)、PC は 0.8.0 のまま。利用者の指定で PC 更新は保留。スマホへの再送・本番の変更なし。
 
-## 0.9.0 の検証
+## codex/motion-studio の検証
+
+- 世界の「動き」と MCP の world_motion / world_edit で、部位の回転を試算・適用・転用する。[契約](contracts/motion.md)と[着地の試作](research/cinematic-study.md)。既存の 3 部位を一括編集し Undo・Redo のキーを照合。画面試験では追加後に操作が欄の下に隠れ「次のキーへ」が 0 秒のままになる失敗を再現。目盛りとキー操作をフォームの上にまとめ、追加→移動→削除→Undo 2 回の試験で 0.29 秒への移動と復元に成功。
+- 造形と棚の角膜を透過近似で表示。[透過契約](contracts/transmission.md)。実 GPU の背面・前面と列挙順の検査、Edge のオフライン表示を確認。iPhone / Android 実機、GPU メモリ、動画依頼は未検証。決定と送信の扱いに変更なし。
+- [UE 5.9.0 実験](research/unreal-exchange.md)。手動起動する独立アダプターで対象の専用レベルにカメラ、カットと動きを保存。再起動後の 9,900 姿勢を検査し MRQ で 6 秒を出力。アダプターの doctest 58 例成功。次は接地と翼膜、地形、照明条件の対応、骨格・再取り込みの検証。未対応のエンジン機能を界の画面から実行できるとは扱わない。
+- 共通の空で CPU 側の生成を削減。[比較条件と限界](research/quality-gates.md)。以前からの負荷時失敗の原因や、他の作業と重なる場合の時間は未確定。
+
+- Windows、PowerShell の `$env:KAI_TEST_TIMINGS='1'; cargo xtask full e2e`。通常 242 件（ビルド 0.559 秒、実行 23.753 秒）、E2E 63 件（ビルド 0.509 秒、実行 77.216 秒）合格。ビルドは既存の成果物あり。登録 141 + 51 件を実行照合。Guard、整形、Clippy、`cargo deny check` 合格（未使用の許可ライセンスの警告あり）。既存の Windows CI や実機の判定は流用しない。
+
+## 0.9.0 の検証（PR 27 当時）
 
 - PR 27 の追試。角膜の透過と屈折率を保持し、界の世界の白い覆いを修正。造形・スマホの近似表示は未対応。[透過契約](contracts/transmission.md)。UE 5.9.0 は実機で [軸の修正](adr/0039-interchange-axis.md) 後、非対称な箱とカメラ 2/2、冬の峠の世代 21 で 83/83 を照合。[詳細と再現手順](research/unreal-exchange.md)。MRQ と光学比較は未実施。
 - 上記変更を含む Windows のローカル検証。PowerShell で `$env:KAI_TEST_TIMINGS='1'; cargo xtask full e2e`。Guard・不変条件・整形・Clippy 合格。通常ビルド 50.765 秒、実行 32.637 秒、234 件合格。E2E ビルド 0.511 秒、実行 85.903 秒、61 件合格。登録 137 + 50 件を実行照合。`cargo deny check` 合格（未使用許可の警告あり）。`python -B -m doctest -v adapters/unreal/kai_import.py` 18 例合格。別途静的レビュー済み。UE の CPU 処理も同時に動作しており、前回との速度比較には使わない。

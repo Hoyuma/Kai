@@ -1387,3 +1387,46 @@ fn e2e_ui_generates_and_undoes_surface_detail() {
     click(&mut h, "元に戻す");
     assert_eq!(h.state().open.as_ref().unwrap().snap.state.nodes.len(), 1);
 }
+
+#[test]
+#[ignore = "e2e: GPU"]
+fn e2e_ui_applies_a_clip_to_the_selected_part_and_undoes_it() {
+    use serde_json::json;
+    let d = tempfile::tempdir().unwrap();
+    let kai = Kai::new(d.path().into(), "mcp");
+    let store = kai.create_project("画面").unwrap();
+    let call = |name: &str, v| kai_core::tools::call(&kai, name, v).unwrap().value;
+    let a = call("mesh_create_primitive", json!({"project":"画面","name":"翼の軸","primitive":{"shape":"box","size":[4,0.25,1]}}));
+    let w = call("world_create", json!({"project":"画面","name":"翼の動き"}))["world_id"].as_str().unwrap().to_string();
+    let node=call("world_edit",json!({"project":"画面","world_id":w,"base_generation":1,"operations":[{"op":"place","asset_id":a["asset_id"],"location":[0,1,0]}]}))["ids"][0].as_str().unwrap().to_string();
+    let mut h = open(d.path());
+    click(&mut h, "世界");
+    wait_world(&mut h);
+    h.state_mut().studio.pick = crate::world::Pick::Node(node);
+    h.state_mut().bottom = true;
+    h.state_mut().tab = crate::panels::Tab::Motion;
+    settle(&mut h);
+    h.get_by_label("動きのライブラリ").click();
+    settle(&mut h);
+    let read = || kai.world(&store, &w).unwrap().1.nodes[0].keyframes.clone();
+    assert!(read().is_empty());
+    shoot(&mut h, "motion-library.png");
+    click(&mut h, "動きを追加");
+    wait_world(&mut h);
+    let keys = read();
+    assert_eq!(keys.len(), 11);
+    assert_eq!(keys[10].time, 2.);
+    assert!((keys[1].transform.euler_deg()[2] - 32.).abs() < 0.001);
+    click(&mut h, "次のキーへ");
+    assert_eq!(h.state().studio.time, keys[1].time);
+    shoot(&mut h, "motion-strip.png");
+    click(&mut h, "このキーを削除");
+    wait_world(&mut h);
+    assert_eq!(read().len(), 10);
+    click(&mut h, "元に戻す");
+    wait_world(&mut h);
+    assert_eq!(read(), keys);
+    click(&mut h, "元に戻す");
+    wait_world(&mut h);
+    assert!(read().is_empty());
+}

@@ -5,6 +5,7 @@ mod app;
 mod commands;
 mod history;
 mod home;
+mod motion;
 mod movie;
 mod panels;
 mod phone;

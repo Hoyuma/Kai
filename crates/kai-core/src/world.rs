@@ -764,11 +764,11 @@ impl Kai {
     }
 
     // 復旧時の generation は編集の競合を避けるための値。撮影する内容の世代としては使えない。
-    fn shot_world(store: &Store, id: &str) -> Result<(WorldRef, WorldState)> {
+    pub(crate) fn shot_world(store: &Store, id: &str) -> Result<(WorldRef, WorldState)> {
         let snap = store.load()?;
         let (at, state, warnings) = store.load_world(&snap.project, id)?;
         if !snap.warnings.is_empty() || !warnings.is_empty() {
-            return Err(KaiError::corrupt("復旧した版です。作品と世界の内容を確認し、保存し直してから撮影してください"));
+            return Err(KaiError::corrupt("復旧した版です。作品と世界の内容を確認し、保存し直してからやり直してください"));
         }
         Ok((at, state))
     }
@@ -782,14 +782,22 @@ impl Kai {
         if let Some(done) = tx.replay::<Edited>(edit)? {
             return Ok(done);
         }
-        let (r, mut state, _) = store.load_world(&tx.snap.project, id)?;
+        let (r, mut state, warnings) = store.load_world(&tx.snap.project, id)?;
         check_world_base(edit.base_generation, r.generation)?;
+        if ops.iter().any(|op| matches!(op, WorldOp::ApplyMotion(_))) && (!tx.snap.warnings.is_empty() || !warnings.is_empty()) {
+            return Err(KaiError::corrupt("復旧した版です。内容を確認して保存し直してから動きを付けてください"));
+        }
+        let mut expanded = 0;
         let mut ids = Vec::with_capacity(ops.len());
         for (i, op) in ops.iter().enumerate() {
             ids.push(
                 self.apply(store, &tx.snap.state, &mut state, op)
                     .map_err(|e| KaiError::new(&e.code, format!("{} 番目の操作: {} (何も変えていません)", i + 1, e.message)))?,
             );
+            if let WorldOp::ApplyMotion(m) = op {
+                expanded += state.node(&m.node_id)?.keyframes.len();
+                limit(expanded, 20_000, "動きの展開結果のキー")?;
+            }
         }
         state.check()?;
         // 保存した後で「作れない」と分かることがないよう、地形と散布はここで作ってみる

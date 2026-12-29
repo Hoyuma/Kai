@@ -888,6 +888,14 @@
       "enforcedBy": [
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "sequencer_bakes_parent_motion_camera_and_positive_scale_in_the_same_frames"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "recovered_world_is_never_used_for_motion_preview_or_apply"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "motion_preview_and_reuse_are_atomic_and_keep_pinned_models"
         },
         {

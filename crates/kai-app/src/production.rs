@@ -252,13 +252,25 @@ impl App {
             let (id, generation, t) = (loaded.at.id.clone(), loaded.at.generation, (self.studio.time > 0.).then_some(self.studio.time));
             let ready = self.studio.can_print() && !self.production_pending;
             let store = open.store.clone();
-            if ui.add_enabled(ready, egui::Button::new("Unreal 向けに書き出す")).clicked() {
+            let still = ui.add_enabled(ready, egui::Button::new("Unreal 向けに書き出す")).clicked();
+            let [start, end] = self.studio.span();
+            let shot = self.shot().map(|camera_id| kai_core::unreal::Shot { camera_id, start, end, fps: self.studio.movie.fps });
+            let sequence = ui
+                .add_enabled(ready && shot.is_some() && end > start, egui::Button::new("動きも Sequencer に渡す"))
+                .on_hover_text(format!(
+                    "動画と同じ範囲 {start:.2}〜{end:.2} 秒、{} fps。カメラと動く配置を記録します",
+                    self.studio.movie.fps
+                ))
+                .on_disabled_hover_text("カメラと再生範囲を選び、編集や再生を止めてください")
+                .clicked();
+            if still || sequence {
+                let shot = if sequence { shot } else { None };
                 self.production_pending = true;
                 self.say("世界とモデルの対応表を作っています", ACCENT);
                 self.background(ui.ctx(), move |k| {
                     Msg::Production(
                         store.root().to_path_buf(),
-                        Some(k.export_unreal(&store, &id, generation, t).and_then(|v| {
+                        Some(k.export_shot(&store, &id, generation, if sequence { None } else { t }, shot.as_ref()).and_then(|v| {
                             let path = v["path"].as_str().ok_or_else(|| KaiError::corrupt("対応表の保存先がありません"))?;
                             let count = v["warnings"].as_array().map_or(0, Vec::len);
                             let opened = k.show_file(&store, path).is_ok();
@@ -274,7 +286,7 @@ impl App {
                 });
             } else if ui
                 .add_enabled(ready, egui::Button::new("戻った検査結果を照合"))
-                .on_hover_text("書き出したフォルダ内の result.json を選んで、位置と寸法を確認します")
+                .on_hover_text("書き出したフォルダ内の result.json を選んで、位置、寸法、カメラの向きと画角を確認します")
                 .clicked()
             {
                 self.production_pending = true;
@@ -301,9 +313,25 @@ impl App {
                             let v = k.inspect_unreal(&store, &id, key)?;
                             let delta = v["max_axis_delta_cm"].as_f64();
                             let size = delta.map_or("測定なし".into(), |d| format!("最大軸差 {d:.2} cm"));
+                            let cams = v["cameras"].as_array().map_or(0, Vec::len);
+                            let unseen = v["cameras_unmeasured"].as_u64().unwrap_or(0);
+                            let max = v["cameras"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .flat_map(|c| {
+                                    ["forward_deg", "up_deg", "vfov_delta_deg", "hfov_delta_deg"]
+                                        .into_iter()
+                                        .filter_map(move |k| c["cine"][k].as_f64())
+                                })
+                                .map(f64::abs)
+                                .fold(0., f64::max);
                             Ok((
-                                format!("照合 {} 件、未照合 {} 件　{size}", v["matched"], v["unmatched"]),
-                                v["unmatched"] != 0 || delta.is_none_or(|d| d > 0.01),
+                                format!(
+                                    "照合 {} 件、未照合 {} 件　{size}　Cine Camera {cams} 台・最大角度差 {max:.4}°・未計測 {unseen} 台",
+                                    v["matched"], v["unmatched"]
+                                ),
+                                v["unmatched"] != 0 || delta.is_none_or(|d| d > 0.01) || unseen > 0 || max > 0.01,
                             ))
                         })()),
                     )

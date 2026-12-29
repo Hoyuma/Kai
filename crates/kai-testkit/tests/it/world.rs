@@ -1006,3 +1006,129 @@ fn motion_rejects_aliased_times_and_invalid_parameters() {
     }
     assert_eq!(look(k, &w)["generation"], 2);
 }
+
+// Integrity: INV-013
+#[test]
+fn recovered_world_is_never_used_for_motion_preview_or_apply() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let n = edit(k, &w, 1, json!([{"op":"group","name":"腕"}])).unwrap()["ids"][0].clone();
+    edit(k, &w, 2, json!([{"op":"update","node_id":n,"rotation_deg":[0,50,0]}])).unwrap();
+    let mut plan = json!({"node_id":n,"clip":"flap","seconds":2});
+    let preview = |p: &Value| call(k, "world_motion", json!({"project":"試作","world_id":w,"preview":p}));
+    assert_eq!(preview(&plan).unwrap()["generation"], 3);
+    let (at, _, _) = k.world(&b.store, &w).unwrap();
+    std::fs::write(b.store.root().join(format!("worlds/{w}/{:06}.json", at.head.seq)), b"{}").unwrap();
+    assert_eq!(preview(&plan).unwrap_err().code, "corrupt");
+    plan["op"] = json!("apply_motion");
+    assert_eq!(edit(k, &w, 3, json!([plan])).unwrap_err().code, "corrupt");
+    assert_eq!(look(k, &w)["generation"], 3);
+}
+
+#[test]
+fn unusable_sources_and_excessive_expansion_leave_no_keys() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let made = edit(k, &w, 1, json!([{"op":"group","name":"移動だけ"},{"op":"group","name":"翼"}])).unwrap();
+    let (a, c) = (&made["ids"][0], &made["ids"][1]);
+    edit(k, &w, 2, json!([{"op":"update","node_id":a,"keyframes":[{"time":0,"location":[0,0,0]},{"time":1,"location":[1,0,0]}]}])).unwrap();
+    let list = call(k, "world_motion", json!({"project":"試作","world_id":w})).unwrap();
+    assert_eq!(list["sources"], json!([]));
+    assert_eq!(
+        edit(k, &w, 3, json!([{"op":"apply_motion","clip":"reuse","node_id":c,"source_id":a,"seconds":1}])).unwrap_err().code,
+        "invalid_argument"
+    );
+    let batch = vec![json!({"op":"apply_motion","node_id":c,"clip":"sway","seconds":120,"cycles":120,"overlay":true}); 28];
+    assert_eq!(edit(k, &w, 3, json!(batch)).unwrap_err().code, "limit_exceeded");
+    let after = look(k, &w);
+    assert_eq!(after["generation"], 3);
+    assert_eq!(after["nodes"][1]["keyframes"], 0);
+}
+
+// Integrity: INV-013
+#[test]
+fn sequencer_bakes_parent_motion_camera_and_positive_scale_in_the_same_frames() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let item = cube(k, "翼の骨");
+    let ids = edit(
+        k,
+        &w,
+        1,
+        json!([
+            {"op":"group","name":"飛行"},
+            {"op":"set_camera","name":"追従","location":[0,0,8],"keyframes":[{"time":0,"location":[0,0,8]},{"time":1,"location":[0,0,6]}]}
+        ]),
+    )
+    .unwrap()["ids"]
+        .clone();
+    edit(
+        k,
+        &w,
+        2,
+        json!([
+            {"op":"update","node_id":ids[0],"keyframes":[{"time":0,"location":[0,0,0]},{"time":1,"location":[2,0,0]}]},
+            {"op":"place","asset_id":item["asset_id"],"location":[1,2,3],"scale":[2,3,4],"parent":ids[0]}
+        ]),
+    )
+    .unwrap();
+    let mut p = json!({"project":"試作","world_id":w,"base_generation":3,"sequence":{"camera_id":ids[1],"start":0,"end":1,"fps":30}});
+    let export = |p: &Value| call(k, "world_unreal_export", p.clone());
+    let v = export(&p).unwrap();
+    let m: Value = serde_json::from_slice(&std::fs::read(b.store.path(v["path"].as_str().unwrap()).unwrap()).unwrap()).unwrap();
+    let seq = &m["sequence"];
+    assert_eq!(seq["frames"], 30);
+    assert_eq!(seq["tracks"].as_array().unwrap().len(), 2);
+    assert_eq!(seq["tracks"][0]["label"], "KaiCamera000000");
+    assert_eq!(seq["tracks"][0]["samples"][15][0], -700.0);
+    assert_eq!(seq["tracks"][1]["samples"][15], json!([-300., 200., 200., 0., 1., 0., 0., 0., 1., 2., 4., 3.]));
+    assert_eq!(seq["tracks"][1]["samples"].as_array().unwrap().len(), 30);
+    assert_eq!(look(k, &w)["generation"], 3);
+    p["time"] = json!(0.);
+    assert!(export(&p).is_err());
+    p.as_object_mut().unwrap().remove("time");
+    p["sequence"]["end"] = json!(121.);
+    assert_eq!(export(&p).unwrap_err().code, "limit_exceeded");
+    p["sequence"]["end"] = json!(1.);
+    edit(k, &w, 3, json!([{"op":"update","node_id":ids[0],"keyframes":[{"time":0,"location":[0,0,0],"scale":[-1,1,1]}]}])).unwrap();
+    assert_eq!(export(&p).unwrap_err().code, "conflict");
+    p["base_generation"] = json!(4);
+    assert_eq!(export(&p).unwrap_err().code, "invalid_argument");
+}
+
+#[test]
+fn sequencer_does_not_silently_approximate_a_sheared_static_mesh() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let item = cube(k, "梁");
+    let ids = edit(
+        k,
+        &w,
+        1,
+        json!([
+            {"op":"group","name":"建物"},
+            {"op":"set_camera","name":"全景","location":[0,0,8]}
+        ]),
+    )
+    .unwrap()["ids"]
+        .clone();
+    edit(
+        k,
+        &w,
+        2,
+        json!([
+            {"op":"update","node_id":ids[0],"scale":[2,1,1]},
+            {"op":"place","asset_id":item["asset_id"],"rotation_deg":[0,45,0],"parent":ids[0]}
+        ]),
+    )
+    .unwrap();
+    let p = json!({"project":"試作","world_id":w,"base_generation":3,"sequence":{"camera_id":ids[1],"start":0,"end":1,"fps":30}});
+    let error = call(k, "world_unreal_export", p).unwrap_err();
+    assert_eq!(error.code, "invalid_argument");
+    assert!(error.message.contains("せん断"));
+    assert_eq!(look(k, &w)["generation"], 3);
+}

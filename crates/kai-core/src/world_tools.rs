@@ -171,10 +171,9 @@ pub(crate) fn all() -> Vec<Tool> {
             |k, mut v| {
                 let m: Option<crate::motion::Motion> = v.as_object_mut().and_then(|o| o.remove("preview")).map(args).transpose()?;
                 let a: WorldArg = args(v)?;
-                let (at, state, warnings) = k.world(&k.open_project(&a.project)?, &a.world_id)?;
+                let (at, state) = crate::Kai::shot_world(&k.open_project(&a.project)?, &a.world_id)?;
                 let mut out = crate::motion::catalog(&state);
                 out["generation"] = json!(at.generation);
-                out["warnings"] = json!(warnings);
                 if let Some(m) = m {
                     out["preview"] = m.preview(&state)?;
                 }
@@ -317,20 +316,23 @@ pub(crate) fn all() -> Vec<Tool> {
         t(
             "world_unreal_export",
             false,
-            "Unreal 用に世代を固定し GLB と台帳を新規出力。指定時刻の姿勢を描き、キーは台帳に残す。Editor の起動・送信はしない。transfer_id は検査に使う",
+            "Unreal 用に世代を固定し GLB と台帳を新規出力。指定時刻の姿勢または sequence のカメラと動く配置をフレームごとに記録。Editor の起動・送信はしない。transfer_id は検査に使う",
             obj(
                 &["project", "world_id", "base_generation"],
-                with(with(with(project(), world()), world_base()), json!({"time": num("秒。省くと静止姿勢", 0.0, 86400.0)})),
+                with(
+                    with(with(project(), world()), world_base()),
+                    json!({"time": num("秒。sequenceと併用不可", 0.0, 86400.0),"sequence":obj(&["camera_id","start","end","fps"],json!({"camera_id":s("Sequencer の撮影カメラ"),"start":num("開始秒",0.,86400.),"end":num("終了秒",0.,86400.),"fps":{"enum":[24,30,60]}}))}),
+                ),
             ),
             |k, v| {
                 let a: ExportUnreal = args(v)?;
-                Ok(k.export_unreal(&k.open_project(&a.project)?, &a.world_id, a.base_generation, a.time)?.into())
+                Ok(k.export_shot(&k.open_project(&a.project)?, &a.world_id, a.base_generation, a.time, a.sequence.as_ref())?.into())
             },
         ),
         t(
             "world_unreal_inspect",
             true,
-            "Unreal 側の result.json と元の世界を照合し、位置・外接箱の差と未照合数を返す。作品には反映しない",
+            "Unreal 側の result.json と元の世界を照合し、位置・外接箱の差と未照合数、カメラの方向と画角差を返す。作品には反映しない",
             obj(
                 &["project", "world_id", "transfer_id"],
                 with(with(project(), world()), json!({"transfer_id": s("world_unreal_export で返った ID")})),
@@ -432,6 +434,7 @@ struct ExportUnreal {
     world_id: String,
     base_generation: u64,
     time: Option<f32>,
+    sequence: Option<crate::unreal::Shot>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

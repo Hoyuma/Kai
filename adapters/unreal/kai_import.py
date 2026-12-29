@@ -141,6 +141,12 @@ def check_sequence(manifest):
     ...     dict(tracks=tracks[1:]), dict(tracks=tracks*2), dict(tracks=tracks*257),
     ...     dict(frames=3000, tracks=tracks*11), dict(tracks=[dict(tracks[0], label="other")])])
     True
+    >>> all(rejected(fps=x) for x in (25, 48, 50))
+    True
+    >>> m["actors"].append(dict(label="KaiCamera000099", size_cm=None))
+    >>> m["camera_targets"].append(dict(index=2))
+    >>> rejected(tracks=tracks + [dict(tracks[0], label="KaiCamera000099")])
+    True
     >>> all(rejected(tracks=[tracks[0], dict(label=mesh, samples=[pose, bad])]) for bad in
     ...     [pose[:11], [float("inf")] + pose[1:], [True] + pose[1:], pose[:-1]+[-1],
     ...      pose[:-1]+[0], pose[:-1]+[1e7], pose[:6]+[1,0,0]+pose[9:], pose[:3]+[2]+pose[4:]])
@@ -151,7 +157,7 @@ def check_sequence(manifest):
         return
     require(isinstance(spec, dict), "Invalid sequence")
     fps, frames, tracks = spec.get("fps"), spec.get("frames"), spec.get("tracks")
-    require(type(fps) is int and fps in (24, 25, 30, 48, 50, 60)
+    require(type(fps) is int and fps in (24, 30, 60)
             and type(frames) is int and 1 <= frames <= 3600, "Invalid sequence timing")
     require(isinstance(tracks, list) and 1 <= len(tracks) <= 512
             and len(tracks) * frames <= 60_000, "Invalid sequence size")
@@ -166,7 +172,7 @@ def check_sequence(manifest):
         require(isinstance(track, dict), "Invalid track")
         label, samples = track.get("label"), track.get("samples")
         require(isinstance(label, str) and label in labels and label not in seen
-                and (label.startswith("KaiMesh") or label in cameras), "Invalid track label")
+                and (label.startswith("KaiMesh") or label == active), "Invalid track label")
         seen.add(label)
         require(isinstance(samples, list) and len(samples) == frames, "Wrong track length")
         for row in samples:
@@ -437,13 +443,156 @@ def bake_sequence(spec, destination, imported, cine, ue):
     return seq
 
 
+def preview_sun(manifest):
+    """Manual angles only. Return the ray direction, not the vector towards the sun.
+
+    >>> preview_sun({"environment": {"sun_elevation_deg": 0, "sun_azimuth_deg": 0}})
+    (1.0, -0.0, -0.0)
+    >>> preview_sun({"environment": {"time": {}}})
+    Traceback (most recent call last):
+    ...
+    RuntimeError: MRQ preview needs manual sun angles and no HDRI
+    """
+    env = manifest["environment"]
+    require(env.get("time") is None and env.get("hdri") is None,
+            "MRQ preview needs manual sun angles and no HDRI")
+    e, a = env["sun_elevation_deg"], env["sun_azimuth_deg"]
+    require(-10 <= e <= 90 and -360 <= a <= 360, "Invalid sky angles")
+    e, a = math.radians(e), math.radians(a)
+    return math.cos(e)*math.cos(a), -math.cos(e)*math.sin(a), -math.sin(e)
+
+
+def preview_focus(spec, label):
+    """Only an explicit moving mesh in this transfer may drive focus.
+
+    >>> s = {"tracks": [{"label": "KaiMesh000009"}, {"label": "KaiCamera000010"}]}
+    >>> preview_focus(s, None) is None
+    True
+    >>> preview_focus(s, "KaiMesh000009")
+    'KaiMesh000009'
+    >>> for invalid in ("", "KaiCamera000010", "KaiMesh000008", "../Actor"):
+    ...     try:
+    ...         preview_focus(s, invalid)
+    ...     except RuntimeError:
+    ...         continue
+    ...     raise AssertionError(invalid)
+    """
+    if label is not None:
+        require(label.startswith("KaiMesh") and any(t["label"] == label for t in spec["tracks"]),
+                "Preview focus must be a moving mesh label in this shot")
+    return label
+
+
+def preview_lens(spec, targets, label, ue):
+    c = targets[spec["camera_label"]].get_cine_camera_component()
+    focus = ue.CameraFocusSettings()
+    focus.focus_method = ue.CameraFocusMethod.DISABLE
+    if label is not None:
+        focus.focus_method = ue.CameraFocusMethod.TRACKING
+        track = ue.CameraTrackingFocusSettings()
+        track.actor_to_track = targets[label]
+        focus.tracking_focus_settings = track
+        focus.smooth_focus_changes = False
+    c.set_editor_property("focus_settings", focus)
+    c.set_editor_property("current_aperture", 5.6)
+    pp = c.get_editor_property("post_process_settings")
+    for name, value in (("auto_exposure_method", ue.AutoExposureMethod.AEM_MANUAL),
+                        ("auto_exposure_apply_physical_camera_exposure", False),
+                        ("auto_exposure_bias", -1.0)):
+        pp.set_editor_property("override_" + name, True)
+        pp.set_editor_property(name, value)
+    c.set_editor_property("post_process_settings", pp)
+    ue.log(f"Kai MRQ focus {label}, aperture {c.current_aperture}, manual -1 EV")
+
+
+def prepare_preview(manifest, destination, assets, actors, ue):
+    """Optional review lighting and 16:9 PNG preset. Rendering remains a separate decision."""
+    ray = preview_sun(manifest)
+    root = ue.Vector(0, 0, 2000)
+    sun = actors.spawn_actor_from_class(ue.DirectionalLight, root, ue.MathLibrary.make_rot_from_x(ue.Vector(*ray)))
+    sun.set_actor_label("KaiPreviewSun")
+    sun.root_component.set_mobility(ue.ComponentMobility.MOVABLE)
+    sun.root_component.set_intensity(8.0)
+    sun.root_component.set_editor_property("atmosphere_sun_light", True)
+    sky = actors.spawn_actor_from_class(ue.SkyAtmosphere, ue.Vector(), ue.Rotator())
+    sky.set_actor_label("KaiPreviewAtmosphere")
+    fill = actors.spawn_actor_from_class(ue.SkyLight, root, ue.Rotator())
+    fill.set_actor_label("KaiPreviewSkylight")
+    fill.root_component.set_mobility(ue.ComponentMobility.MOVABLE)
+    fill.root_component.set_editor_property("real_time_capture", True)
+    config = ue.AssetToolsHelpers.get_asset_tools().create_asset(
+        "KaiPreview", destination, ue.MoviePipelinePrimaryConfig, ue.MoviePipelinePrimaryConfigFactory())
+    require(config is not None, "Could not create MRQ preset")
+    for kind in [ue.MoviePipelineDeferredPassBase, ue.MoviePipelineImageSequenceOutput_PNG]:
+        require(config.find_or_add_setting_by_class(kind) is not None, "Missing MRQ plugin")
+    out = config.find_or_add_setting_by_class(ue.MoviePipelineOutputSetting)
+    out.output_resolution = ue.IntPoint(1280, 720)
+    out.output_directory = ue.DirectoryPath("{project_dir}Saved/MovieRenders/Kai/" + destination.rsplit("/", 1)[-1])
+    out.file_name_format = "kai_{frame_number}"
+    out.override_existing_output = False
+    require(assets.save_loaded_asset(config, only_if_is_dirty=False), "Failed to save MRQ preset")
+    ue.log(f"Kai MRQ preview {destination}/KaiPreview, 1280x720 PNG, test lighting")
+
+
+def verify_sequence(spec, destination, actors, levels, ue):
+    """Open the saved level in a separate clean session. Evaluate every frame, without saving."""
+    require(spec is not None, "Missing sequence")
+    require(levels.load_level(destination + "/KaiScene"), "Cannot reopen level")
+    seq = ue.load_asset(destination + "/KaiSequence")
+    require(seq is not None, "Cannot reopen sequence")
+    editor = ue.LevelSequenceEditorBlueprintLibrary
+    require(editor.open_level_sequence(seq), "Cannot open Sequencer")
+    try:
+        targets = {}
+        for actor in actors.get_all_level_actors():
+            label = actor.get_actor_label()
+            if label.startswith("KaiMesh") or label.startswith("KaiCine"):
+                require(label not in targets, "Duplicate actor label")
+                targets[label] = actor
+        delta = [0.0, 0.0, 0.0]
+        api = ue.MovieSceneSequenceExtensions
+        rate = api.get_display_rate(seq)
+        require(rate.numerator == spec["fps"] and rate.denominator == 1
+                and api.get_playback_start(seq) == 0 and api.get_playback_end(seq) == spec["frames"],
+                "Different saved frame range")
+        cuts = [t for t in api.get_tracks(seq) if isinstance(t, ue.MovieSceneCameraCutTrack)]
+        require(len(cuts) == 1, "Expected one camera cut track")
+        sections = ue.MovieSceneTrackExtensions.get_sections(cuts[0])
+        section_api = ue.MovieSceneSectionExtensions
+        require(len(sections) == 1 and sections[0].is_active()
+                and section_api.get_start_frame(sections[0]) == 0
+                and section_api.get_end_frame(sections[0]) == spec["frames"], "Changed camera cut range")
+        bound = editor.get_bound_objects(sections[0].get_camera_binding_id())
+        require(len(bound) == 1 and bound[0] == targets[spec["camera_label"].replace("KaiCamera", "KaiCine")],
+                "Wrong camera cut binding")
+        ue.log("Kai verified camera cut: " + bound[0].get_actor_label())
+        for i in range(spec["frames"]):
+            params = ue.MovieSceneSequencePlaybackParams()
+            params.position_type = ue.MovieScenePositionType.FRAME
+            params.frame = ue.FrameTime(frame_number=ue.FrameNumber(i))
+            editor.set_local_position(params, ue.MovieSceneTimeUnit.DISPLAY_RATE)
+            for track in spec["tracks"]:
+                actor = targets[track["label"].replace("KaiCamera", "KaiCine")]
+                actual = (xyz(actor.get_actor_location()), xyz(actor.get_actor_forward_vector())
+                          + xyz(actor.get_actor_up_vector()), xyz(actor.get_actor_scale3d()))
+                row = track["samples"][i]
+                for j, (a, b) in enumerate(zip(actual, (row[:3], row[3:9], row[9:]))):
+                    require(len(a) == len(b) and all(math.isfinite(x) for x in a), "Invalid result")
+                    delta[j] = max(delta[j], max(abs(x-y) for x, y in zip(a, b)))
+        ue.log(f"Kai sampled {spec['frames']} frames, {len(spec['tracks'])} tracks. "
+               f"Max abs errors (cm, basis, scale): {delta}")
+        require(delta[0] < 0.01 and delta[1] < 0.0001 and delta[2] < 0.0001,
+                "Saved sequence exceeds absolute tolerances")
+    finally:
+        editor.close_level_sequence()
+
+
 def run():
     import unreal as ue
 
     transfer = os.environ["KAI_UNREAL_ID"]
     glb, manifest = load_exchange(Path(os.environ["KAI_UNREAL_MANIFEST"]), transfer)
     output = glb.with_name("result.json")
-    require(not output.exists(), "An inspection already exists. Export a new copy from Kai.")
     editor = ue.EditorLoadingAndSavingUtils
     require(not editor.get_dirty_map_packages() and not editor.get_dirty_content_packages(),
             "Unsaved work. Open a clean, dedicated project.")
@@ -451,6 +600,15 @@ def run():
     levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
     actors = ue.get_editor_subsystem(ue.EditorActorSubsystem)
     destination = "/Game/Kai/Transfer_" + transfer[:24]
+    if os.environ.get("KAI_UNREAL_VERIFY") == "1":
+        require(output.is_file(), "Import the exchange first")
+        return verify_sequence(manifest.get("sequence"), destination, actors, levels, ue)
+    require(not output.exists(), "An inspection already exists. Export a new copy from Kai.")
+    preview = os.environ.get("KAI_UNREAL_PREVIEW") == "1"
+    if preview:
+        require(manifest.get("sequence") is not None, "MRQ needs a shot")
+        preview_sun(manifest)
+        focus = preview_focus(manifest["sequence"], os.environ.get("KAI_UNREAL_FOCUS"))
     level = destination + "/KaiScene"
     require(not assets.does_directory_exist(destination) and not assets.does_asset_exist(level),
             "Unreal destination already exists")
@@ -470,6 +628,9 @@ def run():
     ue.log(f"Kai: measured {len(cameras)} independent Cine Cameras")
     spec = manifest.get("sequence")
     sequence = None if spec is None else bake_sequence(spec, destination, imported, cine, ue)
+    if preview:
+        preview_lens(spec, bind_targets(spec, imported, cine, ue), focus, ue)
+        prepare_preview(manifest, destination, assets, actors, ue)
     require(assets.save_directory(meshes, only_if_is_dirty=False), "Failed to save imported assets")
     require(levels.save_current_level(), "Failed to save imported level")
     if sequence is not None:
