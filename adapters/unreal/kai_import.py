@@ -82,6 +82,7 @@ def load_exchange(manifest, transfer):
         ) for a, n in zip(models, doc["nodes"])
     ), "Invalid GLB node labels or actor count")
     check_cameras(m)
+    check_sequence(m)
     return glb, m
 
 
@@ -114,6 +115,69 @@ def check_cameras(manifest):
                 and abs(sum(x*y for x, y in zip(f, u))) < 1e-4, "Invalid camera basis")
         require(1 <= t["focal_length_mm"] <= 2000 and 1 <= t["sensor_height_mm"] <= 200,
                 "Invalid camera lens")
+
+
+def check_sequence(manifest):
+    """Check every track before touching a level or creating any assets.
+
+    >>> camera, mesh = "KaiCamera000004", "KaiMesh000000"
+    >>> pose = [1, 2, 3, 1, 0, 0, 0, 0, 1, 1, 1, 1]
+    >>> m = dict(actors=[dict(label=mesh, size_cm=[1]*3), dict(label=camera, size_cm=None)],
+    ...          camera_targets=[dict(index=1)])
+    >>> check_sequence(m)
+    >>> m["sequence"] = None
+    >>> check_sequence(m)
+    >>> tracks = [dict(label=label, samples=[pose, pose]) for label in [camera, mesh]]
+    >>> spec = dict(fps=30, frames=2, camera_label=camera, tracks=tracks)
+    >>> check_sequence(dict(m, sequence=spec))
+    >>> def rejected(**changes):
+    ...     try:
+    ...         check_sequence(dict(m, sequence=dict(spec, **changes)))
+    ...     except RuntimeError:
+    ...         return True
+    ...     return False
+    >>> all(rejected(**bad) for bad in [dict(fps=23), dict(fps=True), dict(frames=0),
+    ...     dict(frames=3601), dict(frames=1), dict(camera_label=mesh), dict(tracks=[]),
+    ...     dict(tracks=tracks[1:]), dict(tracks=tracks*2), dict(tracks=tracks*257),
+    ...     dict(frames=3000, tracks=tracks*11), dict(tracks=[dict(tracks[0], label="other")])])
+    True
+    >>> all(rejected(tracks=[tracks[0], dict(label=mesh, samples=[pose, bad])]) for bad in
+    ...     [pose[:11], [float("inf")] + pose[1:], [True] + pose[1:], pose[:-1]+[-1],
+    ...      pose[:-1]+[0], pose[:-1]+[1e7], pose[:6]+[1,0,0]+pose[9:], pose[:3]+[2]+pose[4:]])
+    True
+    """
+    spec = manifest.get("sequence")
+    if spec is None:
+        return
+    require(isinstance(spec, dict), "Invalid sequence")
+    fps, frames, tracks = spec.get("fps"), spec.get("frames"), spec.get("tracks")
+    require(type(fps) is int and fps in (24, 25, 30, 48, 50, 60)
+            and type(frames) is int and 1 <= frames <= 3600, "Invalid sequence timing")
+    require(isinstance(tracks, list) and 1 <= len(tracks) <= 512
+            and len(tracks) * frames <= 60_000, "Invalid sequence size")
+    actors = manifest["actors"]
+    labels = {a["label"] for a in actors}
+    cameras = {actors[t["index"]]["label"] for t in manifest.get("camera_targets", [])}
+    active = spec.get("camera_label")
+    require(len(labels) == len(actors) and isinstance(active, str) and active in cameras,
+            "Invalid sequence camera or ambiguous actor labels")
+    seen = set()
+    for track in tracks:
+        require(isinstance(track, dict), "Invalid track")
+        label, samples = track.get("label"), track.get("samples")
+        require(isinstance(label, str) and label in labels and label not in seen
+                and (label.startswith("KaiMesh") or label in cameras), "Invalid track label")
+        seen.add(label)
+        require(isinstance(samples, list) and len(samples) == frames, "Wrong track length")
+        for row in samples:
+            require(isinstance(row, list) and len(row) == 12 and all(
+                type(x) in (float, int) and abs(x) <= 1e12 and math.isfinite(x) for x in row
+            ), "Invalid transform values")
+            f, u = row[3:6], row[6:9]
+            require(all(abs(sum(x*x for x in v) - 1) < 1e-4 for v in (f, u))
+                    and abs(sum(x*y for x, y in zip(f, u))) < 1e-4, "Invalid transform basis")
+            require(all(0 < x <= 1e6 for x in row[9:]), "Invalid transform scale")
+    require(active in seen, "Missing camera track")
 
 
 def xyz(point):
@@ -187,6 +251,7 @@ def camera_reading(c, ue):
 
 def cine_cameras(manifest, imported, actors, ue):
     readings = []
+    created = {}
     by_label = {}
     for actor in imported:
         label = actor.get_actor_label()
@@ -204,6 +269,7 @@ def cine_cameras(manifest, imported, actors, ue):
         actor = actors.spawn_actor_from_class(ue.CineCameraActor, pos, rot)
         require(actor is not None, "Cine camera spawn failed")
         actor.set_actor_label("KaiCine" + label[-6:])
+        created[label] = actor
         c = actor.get_cine_camera_component()
         height, focal = t["sensor_height_mm"], t["focal_length_mm"]
         film = c.filmback
@@ -219,7 +285,7 @@ def cine_cameras(manifest, imported, actors, ue):
                 and math.isclose(c.filmback.sensor_height, height, rel_tol=1e-5),
                 "Cine camera lens was clamped")
         readings.append({"index": i, "label": label, "import": reading, "cine": camera_reading(c, ue)})
-    return readings
+    return readings, created
 
 
 def encode_report(transfer, digest, rows, cameras=None):
@@ -268,6 +334,109 @@ def orient_import(actors, ue):
         actor.set_actor_location_and_rotation(pos, rot, False, True)
 
 
+def bind_targets(spec, imported, cine, ue):
+    """Only bind exact matches from this import and the independent cameras."""
+    targets = dict(cine)
+    wanted = {track["label"] for track in spec["tracks"]} - set(cine)
+    for actor in imported:
+        label = actor.get_actor_label()
+        if label not in wanted:
+            continue
+        mesh = actor.get_component_by_class(ue.StaticMeshComponent)
+        require(label not in targets and mesh is not None and mesh.static_mesh is not None,
+                f"Missing mesh or ambiguous binding: {label}")
+        targets[label] = actor
+    require(wanted.issubset(targets), "A moving mesh was merged or renamed during import")
+    return targets
+
+
+def transform_channels(section, ue):
+    """Match names, ignoring Weight and the order returned by the editor.
+
+    >>> from types import SimpleNamespace as Obj
+    >>> names = [f"{p}.{a}" for p in ("Location", "Rotation", "Scale") for a in "XYZ"]
+    >>> items = [Obj(channel_name=n) for n in reversed(names + ["Weight"])]
+    >>> ue = Obj(MovieSceneSectionExtensions=Obj(get_all_channels=lambda s: items))
+    >>> [c.channel_name for c in transform_channels(None, ue)] == names
+    True
+    >>> items[-1].channel_name = "Translation.X"
+    >>> transform_channels(None, ue)[0].channel_name
+    'Translation.X'
+    >>> _ = items.pop()
+    >>> transform_channels(None, ue)
+    Traceback (most recent call last):
+    ...
+    RuntimeError: Missing transform channel Location.X
+    """
+    channels = {}
+    for ch in ue.MovieSceneSectionExtensions.get_all_channels(section):
+        name = ".".join(str(ch.channel_name).split(".")[-2:])
+        if name.startswith("Translation."):
+            name = "Location." + name.split(".")[1]
+        require(name not in channels, "Ambiguous transform channel")
+        channels[name] = ch
+    result = []
+    for name in ("Location", "Rotation", "Scale"):
+        for axis in "XYZ":
+            key = f"{name}.{axis}"
+            require(key in channels, f"Missing transform channel {key}")
+            result.append(channels[key])
+    return result
+
+
+def bake_sequence(spec, destination, imported, cine, ue):
+    targets = bind_targets(spec, imported, cine, ue)
+    tools = ue.AssetToolsHelpers.get_asset_tools()
+    seq = tools.create_asset("KaiSequence", destination, ue.LevelSequence, ue.LevelSequenceFactoryNew())
+    require(seq is not None, "Failed to create Level Sequence")
+    api = ue.MovieSceneSequenceExtensions
+    frames = spec["frames"]
+    # Every permitted display rate divides 24000 exactly. End frame is exclusive.
+    api.set_tick_resolution_directly(seq, ue.FrameRate(24000, 1))
+    api.set_display_rate(seq, ue.FrameRate(spec["fps"], 1))
+    api.set_playback_start(seq, 0)
+    api.set_playback_end(seq, frames)
+    require(api.get_playback_start(seq) == 0 and api.get_playback_end(seq) == frames,
+            "Sequencer changed the playback range")
+
+    def section_for(track):
+        section = ue.MovieSceneTrackExtensions.add_section(track)
+        ue.MovieSceneSectionExtensions.set_range(section, 0, frames)
+        return section
+
+    camera = None
+    keep = ue.DetachmentRule.KEEP_WORLD
+    for track in spec["tracks"]:
+        label = track["label"]
+        actor = targets[label]
+        if label not in cine and actor.get_attach_parent_actor() is not None:
+            actor.detach_from_actor(keep, keep, keep)
+        require(actor.get_attach_parent_actor() is None, f"Track still has a parent: {label}")
+        actor.root_component.set_mobility(ue.ComponentMobility.MOVABLE)
+        binding = api.add_possessable(seq, actor)
+        if label == spec["camera_label"]:
+            camera = api.get_binding_id(seq, binding)
+        section = section_for(binding.add_track(ue.MovieScene3DTransformTrack))
+        section.set_editor_property("use_quaternion_interpolation", True)
+        channels = transform_channels(section, ue)
+        for index, row in enumerate(track["samples"]):
+            rot = ue.MathLibrary.make_rot_from_xz(ue.Vector(*row[3:6]), ue.Vector(*row[6:9]))
+            if index == 0:
+                actor.set_actor_location_and_rotation(ue.Vector(*row[:3]), rot, False, True)
+                actor.set_actor_scale3d(ue.Vector(*row[9:]))
+            # UE transform channels use X = roll, Y = pitch, Z = yaw in degrees.
+            values = row[:3] + [rot.roll, rot.pitch, rot.yaw] + row[9:]
+            frame = ue.FrameNumber(index)
+            for channel, value in zip(channels, values):
+                channel.add_key(frame, value, time_unit=ue.MovieSceneTimeUnit.DISPLAY_RATE,
+                                interpolation=ue.MovieSceneKeyInterpolation.LINEAR)
+        require(all(c.get_num_keys() == frames for c in channels), f"Incomplete keys: {label}")
+    require(camera is not None, "Missing Cine Camera binding")
+    cut = section_for(api.add_track(seq, ue.MovieSceneCameraCutTrack))
+    cut.set_camera_binding_id(camera)
+    return seq
+
+
 def run():
     import unreal as ue
 
@@ -296,11 +465,17 @@ def run():
     imported = [a for a in actors.get_all_level_actors() if a not in before]
     orient_import(imported, ue)
     found = measure(manifest["actors"], imported, ue)
-    cameras = cine_cameras(manifest, imported, actors, ue)
+    cameras, cine = cine_cameras(manifest, imported, actors, ue)
     payload = encode_report(transfer, manifest["glb_sha256"], found, cameras)
     ue.log(f"Kai: measured {len(cameras)} independent Cine Cameras")
+    spec = manifest.get("sequence")
+    sequence = None if spec is None else bake_sequence(spec, destination, imported, cine, ue)
     require(assets.save_directory(meshes, only_if_is_dirty=False), "Failed to save imported assets")
     require(levels.save_current_level(), "Failed to save imported level")
+    if sequence is not None:
+        require(assets.save_loaded_asset(sequence, only_if_is_dirty=False), "Failed to save Level Sequence")
+        ue.log(f"Kai sequence {destination}/KaiSequence, {spec['frames']} frames, "
+               f"{spec['fps']} fps, {len(spec['tracks'])} tracks, cut {spec['camera_label']}")
     with output.open("xb") as stream:
         stream.write(payload)
     ue.log(f"Kai map {level}, matched {len(found)} / {len(manifest['actors'])} actors")
