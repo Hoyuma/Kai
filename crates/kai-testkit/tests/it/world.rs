@@ -850,6 +850,38 @@ fn unreal_transfer_pins_the_pose_and_measures_without_changing_the_world() {
     assert_eq!(check["matched"], 1);
     assert_eq!(check["unmatched"], 1);
     assert_eq!(check["max_axis_delta_cm"], 2.0);
+    assert_eq!(check["cameras_unmeasured"], 1);
+    let target = &m["camera_targets"][0];
+    assert_eq!(target["index"], 1);
+    assert_eq!(target["forward"], json!([1.0, 0.0, 0.0]));
+    assert_eq!(target["up"], json!([0.0, 0.0, 1.0]));
+    let height = target["sensor_height_mm"].as_f64().unwrap();
+    let vfov = 2.0 * (height / 170.0).atan().to_degrees();
+    let hfov = 2.0 * (height * 16.0 / 9.0 / 170.0).atan().to_degrees();
+    let mut measured = report.clone();
+    let camera = &m["actors"][1];
+    measured["actors"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"index":1,"label":camera["label"],"origin_cm":camera["origin_cm"],"size_cm":null}));
+    let cine = json!({"origin_cm":camera["origin_cm"],"forward":[1,0,0],"up":[0,0,1],"vfov_deg":vfov,"hfov_deg":hfov});
+    let mut raw = cine.clone();
+    raw["up"] = json!([0, 1, 0]);
+    raw["vfov_deg"] = json!(vfov + 5.0);
+    measured["cameras"] = json!([{"index":1,"label":camera["label"],"import":raw,"cine":cine}]);
+    std::fs::write(&result, measured.to_string()).unwrap();
+    let check = inspect().unwrap();
+    assert_eq!(check["cameras_unmeasured"], 0);
+    let comparison = &check["cameras"][0];
+    assert_eq!(comparison["owner"], ids[1]);
+    assert!((comparison["import"]["up_deg"].as_f64().unwrap() - 90.0).abs() < 0.001);
+    assert!((comparison["import"]["vfov_delta_deg"].as_f64().unwrap() - 5.0).abs() < 0.001);
+    for field in ["up_deg", "forward_deg", "vfov_delta_deg", "hfov_delta_deg"] {
+        assert!(comparison["cine"][field].as_f64().unwrap().abs() < 0.001);
+    }
+    measured["cameras"][0]["cine"]["up"] = json!([1, 0, 0]);
+    std::fs::write(&result, measured.to_string()).unwrap();
+    assert_eq!(inspect().unwrap_err().code, "corrupt");
     let mut repeated = report.clone();
     repeated["actors"].as_array_mut().unwrap().push(report["actors"][0].clone());
     std::fs::write(&result, repeated.to_string()).unwrap();

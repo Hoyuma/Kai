@@ -6,6 +6,7 @@ See docs/research/unreal-exchange.md. The source project is not edited.
 
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -80,7 +81,39 @@ def load_exchange(manifest, transfer):
             r"KaiCamera[0-9]{6}" if a["size_cm"] is None else r"KaiMesh[0-9]{6}", a["label"]
         ) for a, n in zip(models, doc["nodes"])
     ), "Invalid GLB node labels or actor count")
+    check_cameras(m)
     return glb, m
+
+
+def check_cameras(manifest):
+    """Reject malformed pose data before creating the new level.
+
+    >>> pose = dict(index=0, forward=[1,0,0], up=[0,0,1], sensor_height_mm=24, focal_length_mm=85)
+    >>> m = dict(actors=[dict(size_cm=None, origin_cm=[10,0,0])], camera_targets=[pose])
+    >>> check_cameras(m)
+    >>> pose["up"] = [1,0,0]
+    >>> check_cameras(m)
+    Traceback (most recent call last):
+    ...
+    RuntimeError: Invalid camera basis
+    """
+    seen = set()
+    targets = manifest.get("camera_targets", [])
+    require(len(targets) <= 64, "Camera limit")
+    for t in targets:
+        i = t["index"]
+        require(type(i) is int and 0 <= i < len(manifest["actors"]) and i not in seen,
+                "Invalid camera index")
+        seen.add(i)
+        a = manifest["actors"][i]
+        position = a["origin_cm"]
+        require(a["size_cm"] is None and len(position) == 3 and all(abs(x) <= 1e12 for x in position),
+                "Invalid camera location")
+        f, u = t["forward"], t["up"]
+        require(all(len(v) == 3 and abs(sum(x*x for x in v) - 1) < 1e-4 for v in (f, u))
+                and abs(sum(x*y for x, y in zip(f, u))) < 1e-4, "Invalid camera basis")
+        require(1 <= t["focal_length_mm"] <= 2000 and 1 <= t["sensor_height_mm"] <= 200,
+                "Invalid camera lens")
 
 
 def xyz(point):
@@ -132,7 +165,64 @@ def measure(targets, actors, ue):
     return rows
 
 
-def encode_report(transfer, digest, rows):
+def camera_reading(c, ue):
+    """Read the component, including any offset from the imported actor.
+
+    >>> from types import SimpleNamespace as Obj
+    >>> p = Obj(x=1, y=0, z=0)
+    >>> cam = Obj(get_world_location=lambda:p, get_forward_vector=lambda:p, get_up_vector=lambda:p,
+    ...           field_of_view=90, aspect_ratio=2)
+    >>> round(camera_reading(cam, Obj(CineCameraComponent=str))["vfov_deg"], 3)
+    53.13
+    """
+    if isinstance(c, ue.CineCameraComponent):
+        h, v = c.get_horizontal_field_of_view(), c.get_vertical_field_of_view()
+    else:
+        h = c.field_of_view
+        v = math.degrees(2 * math.atan(math.tan(math.radians(h) / 2) / c.aspect_ratio))
+    require(0 < h < 180 and 0 < v < 180, "Invalid measured camera FOV")
+    return dict(origin_cm=xyz(c.get_world_location()), forward=xyz(c.get_forward_vector()),
+                up=xyz(c.get_up_vector()), vfov_deg=v, hfov_deg=h)
+
+
+def cine_cameras(manifest, imported, actors, ue):
+    readings = []
+    by_label = {}
+    for actor in imported:
+        label = actor.get_actor_label()
+        if label.startswith("KaiCamera"):
+            by_label.setdefault(label, []).append(actor)
+    for t in manifest.get("camera_targets", []):
+        i = t["index"]
+        target = manifest["actors"][i]
+        label = target["label"]
+        matches = by_label.get(label, [])
+        raw = matches[0].get_component_by_class(ue.CameraComponent) if len(matches) == 1 else None
+        reading = camera_reading(raw, ue) if raw is not None else None
+        pos = ue.Vector(*target["origin_cm"])
+        rot = ue.MathLibrary.make_rot_from_xz(ue.Vector(*t["forward"]), ue.Vector(*t["up"]))
+        actor = actors.spawn_actor_from_class(ue.CineCameraActor, pos, rot)
+        require(actor is not None, "Cine camera spawn failed")
+        actor.set_actor_label("KaiCine" + label[-6:])
+        c = actor.get_cine_camera_component()
+        height, focal = t["sensor_height_mm"], t["focal_length_mm"]
+        film = c.filmback
+        film.sensor_height, film.sensor_width = height, height * 16 / 9
+        c.set_editor_property("filmback", film)
+        lens = c.lens_settings
+        lens.min_focal_length = min(lens.min_focal_length, focal)
+        lens.max_focal_length = max(lens.max_focal_length, focal)
+        c.set_editor_property("lens_settings", lens)
+        c.set_editor_property("current_focal_length", focal)
+        c.set_constraint_aspect_ratio(True)
+        require(math.isclose(c.current_focal_length, focal, rel_tol=1e-5)
+                and math.isclose(c.filmback.sensor_height, height, rel_tol=1e-5),
+                "Cine camera lens was clamped")
+        readings.append({"index": i, "label": label, "import": reading, "cine": camera_reading(c, ue)})
+    return readings
+
+
+def encode_report(transfer, digest, rows, cameras=None):
     """Leave room for six full-precision numbers per actor at the scene limit.
 
     >>> coords = [1.2345678901234567, -1.2345678901234567, 9.876543210987654]
@@ -147,6 +237,8 @@ def encode_report(transfer, digest, rows):
     """
     require(len(rows) <= MAX_ACTORS, "Too many measurements")
     report = dict(format="kai.unreal.result.v1", transfer_id=transfer, glb_sha256=digest, actors=rows)
+    if cameras:
+        report["cameras"] = cameras
     payload = json.dumps(report, allow_nan=False, separators=(",", ":")).encode("utf-8")
     require(len(payload) <= MAX_REPORT_BYTES, "Measurement report too large")
     return payload
@@ -204,7 +296,9 @@ def run():
     imported = [a for a in actors.get_all_level_actors() if a not in before]
     orient_import(imported, ue)
     found = measure(manifest["actors"], imported, ue)
-    payload = encode_report(transfer, manifest["glb_sha256"], found)
+    cameras = cine_cameras(manifest, imported, actors, ue)
+    payload = encode_report(transfer, manifest["glb_sha256"], found, cameras)
+    ue.log(f"Kai: measured {len(cameras)} independent Cine Cameras")
     require(assets.save_directory(meshes, only_if_is_dirty=False), "Failed to save imported assets")
     require(levels.save_current_level(), "Failed to save imported level")
     with output.open("xb") as stream:
