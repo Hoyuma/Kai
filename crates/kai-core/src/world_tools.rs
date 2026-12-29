@@ -387,7 +387,7 @@ pub(crate) fn all() -> Vec<Tool> {
         t(
             "world_unreal_export",
             false,
-            "Unreal 用に世代を固定し GLB と台帳を新規出力。指定時刻の姿勢または sequence のカメラと動く配置をフレームごとに記録。Editor の起動・送信はしない。transfer_id は検査に使う",
+            "Unreal 用に世代を固定し GLB と台帳を新規出力。動的効果は time を指定した1コマの変形と粒だけ。効果のない sequence はカメラと動く配置を毎コマ記録。Editor の起動・送信はしない。transfer_id は検査に使う",
             obj(
                 &["project", "world_id", "base_generation"],
                 with(

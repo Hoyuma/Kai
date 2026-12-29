@@ -920,6 +920,10 @@
         },
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "unreal_never_loses_a_visible_model_with_half_a_reference"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "sequencer_bakes_parent_motion_camera_and_positive_scale_in_the_same_frames"
         },
         {
@@ -1393,6 +1397,10 @@
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "pinning_keeps_the_approach_and_releases_above_the_plane"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "unreal_sample_requires_every_grain_and_the_deformed_vertex"
         },
         {
           "file": "crates/kai-app/src/ui_test.rs",

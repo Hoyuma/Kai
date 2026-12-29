@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 
+mod sample;
 mod sequence;
 pub use sequence::Shot;
 
@@ -107,6 +108,7 @@ fn targets(frame: &Frame, cameras: &[glb::ExportCamera]) -> Result<Vec<Target>> 
 #[derive(Deserialize)]
 struct Source {
     format: String,
+    effects: Option<sample::Sample>,
     project_id: String,
     world_id: String,
     head: HeadRef,
@@ -133,6 +135,8 @@ struct Report {
     transfer_id: String,
     glb_sha256: String,
     actors: Vec<Observation>,
+    probe_cm: Option<[f32; 3]>,
+    preview_cut: Option<bool>,
     #[serde(default)]
     cameras: Vec<CameraPair>,
 }
@@ -199,13 +203,19 @@ impl Kai {
         if generation != at.generation {
             return Err(KaiError::conflict("世界が変わりました。再読込してから書き出してください"));
         }
-        if state.has_dynamic_effects() {
-            return Err(KaiError::new("unsupported", "跡・粒子・風揺れを外してから Unreal に渡してください"));
+        let dynamic = state.has_dynamic_effects();
+        if dynamic && (shot.is_some() || time.is_none()) {
+            return Err(KaiError::new("unsupported", "動的効果は再生時刻を指定した静止画だけを Unreal に渡せます"));
         }
         let shown: HashSet<String> = visible_nodes(&state.nodes).into_iter().map(str::to_owned).collect();
         state.nodes.retain(|n| shown.contains(&n.id));
         state.scatters.retain(|s| s.visible);
         state.lights.retain(|l| l.visible);
+        state.usage.retain(|id, _| shown.contains(id));
+        state.bodies.retain(|id, _| shown.contains(id));
+        if dynamic {
+            sample::validate_sources(&state)?;
+        }
         for (asset, rev) in state.revisions() {
             let r = store.revision(rev)?;
             if r.id != rev || r.asset_id != asset {
@@ -213,7 +223,8 @@ impl Kai {
             }
         }
         // 別の作品や差し替え前の表示キャッシュを使わず、Store で改めて SHA-256 を照合する。
-        let frame = Kai::new(self.workspace.clone(), self.origin).frame(store, &state, time)?;
+        let fresh = Kai::new(self.workspace.clone(), self.origin);
+        let frame = fresh.collect_frame(store, &state, time, true)?;
         if let Some(w) = frame.warnings.first() {
             return Err(KaiError::new("incomplete", format!("書き出せない配置があります。{w}")));
         }
@@ -244,7 +255,7 @@ impl Kai {
                 focal_length_mm: c.focal_length_mm,
             });
         }
-        if shot.is_some() {
+        if shot.is_some() || dynamic {
             for batch in &frame.batches {
                 for m in &batch.worlds {
                     sequence::pose(*m, false)?;
@@ -266,15 +277,35 @@ impl Kai {
         }
         warnings.push("GLB は指定姿勢の静止画用。親子関係・キー・光・空・露出・霞は台帳のみ。HDRI と骨格の元データは含みません".into());
         warnings.push("GLB の発光色は最大 1。材質とカメラの再現、軸と寸法は Unreal 上で検証が必要です".into());
+        if !dynamic && state.has_conditions() {
+            warnings.push("世界条件・用途・過去の並進記録は台帳のみです".into());
+        }
         let digest = sha256(&bytes);
-        let data = json!({
-            "format":"kai.unreal.v1","nonce":new_id("ue"),"project_id":project_id,"world_id":id,"generation":generation,
+        let effects = if dynamic {
+            let t = time.ok_or_else(|| KaiError::invalid("再生時刻が必要です"))?;
+            let marks = state.impacts.iter().filter(|b| b.event.time_s <= t && b.event.depth_m > 0.).count();
+            let probe = if marks > 0 { Some(sample::probe(fresh.land(store, &state)?.model.as_deref(), &frame)?) } else { None };
+            let grains = frame.batches.iter().filter(|b| b.is_particle()).map(|b| b.worlds.len()).sum::<usize>();
+            warnings.push(format!("効果は {t} 秒の静止形状です。跡 {marks} 件、生存粒 {grains} 個。UE での再シミュレーションは含みません"));
+            Some(json!({"time_s":t,"marks":marks,"probe":probe,"grains":grains,"impacts":state.impacts,
+                "weather":state.weather,"usage":state.usage,"bodies":state.bodies,"max_flight_s":2,"snow_period_m":4}))
+        } else {
+            None
+        };
+        let format = if dynamic { "kai.unreal.v2" } else { "kai.unreal.v1" };
+        let mut data = json!({
+            "format":format,"nonce":new_id("ue"),"project_id":project_id,"world_id":id,"generation":generation,
             "head":at.head,"glb_sha256":digest,"time":time,"duration":state.duration(),
             "glb_space":"m RH +Y up, camera -Z","target_space":"cm LH +Z up, (-z,x,y)*100",
             "sequence":sequence,"actors":actors,"nodes":state.nodes,"scatters":state.scatters,"cameras":state.cameras,"camera_targets":camera_targets,
             "active_camera":state.active_camera,"lights":state.lights,"environment":state.environment,
             "terrain":state.terrain,"roads":state.roads,"warnings":warnings
         });
+        if let Some(sample) = effects {
+            data["effects"] = sample;
+        } else if state.has_conditions() {
+            data["conditions"] = json!({"weather":state.weather,"usage":state.usage,"bodies":state.bodies});
+        }
         let manifest = serde_json::to_vec(&data).map_err(|_| KaiError::invalid("Unreal の台帳を作れません"))?;
         if manifest.len() > MANIFEST {
             return Err(KaiError::new("limit_exceeded", "台帳が 32 MiB を超えます。世界を分けてください"));
@@ -301,7 +332,8 @@ impl Kai {
         }
         let source: Source = serde_json::from_slice(&manifest).map_err(|_| KaiError::corrupt("台帳を読み取れません"))?;
         let (project, at, _) = snapshot(store, id)?;
-        if source.format != "kai.unreal.v1"
+        let dynamic = source.effects.is_some();
+        if source.format != (if dynamic { "kai.unreal.v2" } else { "kai.unreal.v1" })
             || source.project_id != project
             || source.world_id != id
             || source.generation != at.generation
@@ -315,7 +347,10 @@ impl Kai {
         }
         let data = bounded_read(store, &format!("{dir}/result.json"), REPORT)?;
         let report: Report = serde_json::from_slice(&data).map_err(|_| KaiError::corrupt("Unreal の測定記録を読み取れません"))?;
-        if report.format != "kai.unreal.result.v1" || report.transfer_id != transfer || report.glb_sha256 != source.glb_sha256 {
+        if report.format != (if dynamic { "kai.unreal.result.v2" } else { "kai.unreal.result.v1" })
+            || report.transfer_id != transfer
+            || report.glb_sha256 != source.glb_sha256
+        {
             return Err(KaiError::conflict("別の書き出しに対する結果です"));
         }
         discrepancies(&source, report)
@@ -384,6 +419,9 @@ fn discrepancies(source: &Source, report: Report) -> Result<Value> {
         if !largest.is_finite() {
             return Err(KaiError::corrupt("測定範囲を超えています"));
         }
+        if source.effects.is_some() && target.owner == "@grain" && largest > 0.01 {
+            return Err(KaiError::new("incomplete", "粒の位置または大きさが一致しません"));
+        }
         rows.push((largest, observed.index, offset, size));
     }
     rows.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -396,9 +434,30 @@ fn discrepancies(source: &Source, report: Report) -> Result<Value> {
         })
         .collect();
     let cameras = camera_differences(source, &report.cameras, &seen)?;
-    Ok(json!({"generation":source.generation,"matched":rows.len(),"unmatched":source.actors.len()-rows.len(),
+    let mut probe_error = None;
+    if let Some(sample) = &source.effects {
+        if report.preview_cut.is_none() {
+            return Err(KaiError::new("incomplete", "確認カットの有無を確認できません"));
+        }
+        if seen.len() != source.actors.len()
+            || cameras.len() != source.camera_targets.len()
+            || sample.grains != source.actors.iter().filter(|a| a.owner == "@grain").count()
+        {
+            return Err(KaiError::new("incomplete", "効果の照合に必要な配置かカメラが不足しています"));
+        }
+        match (&sample.probe, report.probe_cm) {
+            (None, None) => {}
+            (Some(p), Some(actual)) => {
+                probe_error = Some(p.error_cm(actual).ok_or_else(|| KaiError::new("incomplete", "変形後の位置を原形と区別できません"))?);
+            }
+            _ => return Err(KaiError::new("incomplete", "変形後の代表頂点を確認できません")),
+        }
+    }
+    Ok(
+        json!({"preview_cut":report.preview_cut,"probe_error_cm":probe_error,"generation":source.generation,"matched":rows.len(),"unmatched":source.actors.len()-rows.len(),
       "cameras":cameras,"cameras_unmeasured":source.actors.iter().filter(|t| t.size_cm.is_none()).count()-cameras.len(),
-      "max_axis_delta_cm":rows.first().map(|v|v.0),"largest":worst,"limitations":"UE の報告値。カメラの画角は16:9基準。メッシュの回転・材質・光・キー・撮影画像は未確認です"}))
+      "max_axis_delta_cm":rows.first().map(|v|v.0),"largest":worst,"limitations":"UE の報告値。カメラの画角は16:9基準。メッシュの回転・材質・光・キー・撮影画像は未確認です"}),
+    )
 }
 
 // Integrity: INV-013

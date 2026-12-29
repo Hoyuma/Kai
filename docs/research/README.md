@@ -33,6 +33,7 @@
 - KAI-CE02 [自作の斜面と棒による二方向の比較](contact-lab.md)
 - KAI-CE03 [物理と VFX で外部エンジンを使う範囲](physics-sources.md)
 - KAI-CE04 [独立した山岳の世界と撮影](contact-alpine.md)
+- KAI-SM01 [雪稜の縦走と Unreal の時刻指定交換](summit-exchange.md)
 
 ## 書き方
 
