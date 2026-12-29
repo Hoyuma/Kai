@@ -357,6 +357,7 @@ pub enum WorldOp {
     },
     /// カメラの動きのひな型を、直せるキーとして入れる (契約 §20)
     MoveCamera(crate::movie::Move),
+    ApplyMotion(crate::motion::Motion),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -1121,6 +1122,12 @@ impl Kai {
                 s.camera(Some(&camera_id))?;
                 s.active_camera = Some(camera_id.clone());
                 Some(camera_id)
+            }
+            WorldOp::ApplyMotion(m) => {
+                let mut keys = m.keys(s)?;
+                check_keys(&mut keys)?;
+                s.node(&m.node_id)?.keyframes = keys;
+                Some(m.node_id)
             }
             WorldOp::MoveCamera(m) => {
                 let i = s.cameras.iter().position(|c| c.id == m.camera_id);

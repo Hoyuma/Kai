@@ -879,6 +879,10 @@
       "enforcedBy": [
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "motion_preview_and_reuse_are_atomic_and_keep_pinned_models"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "unreal_transfer_pins_the_pose_and_measures_without_changing_the_world"
         },
         {

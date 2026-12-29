@@ -877,3 +877,76 @@ fn unreal_check_refuses_paths_and_altered_packages() {
     std::fs::write(b.store.path(r["path"].as_str().unwrap()).unwrap(), b"{}").unwrap();
     assert_eq!(inspect(id), "corrupt");
 }
+
+// Integrity: INV-013
+#[test]
+fn motion_preview_and_reuse_are_atomic_and_keep_pinned_models() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let item = cube(k, "翼腕");
+    let op = json!({"op":"place","asset_id":item["asset_id"],"location":[1,2,3],"scale":[1.4,1,1]});
+    let made = edit(k, &w, 1, json!([op, op])).unwrap();
+    let (l, r) = (&made["ids"][0], &made["ids"][1]);
+    let plan = json!({"node_id":l,"clip":"flap","start":1,"seconds":2,"cycles":2,"degrees":-28});
+    let query = |plan: &Value| call(k, "world_motion", json!({"project":"試作","world_id":w,"preview":plan}));
+    let view = query(&plan).unwrap();
+    assert_eq!(view["generation"], 2);
+    assert_eq!(view["preview"]["after"], 11);
+    assert_eq!(view["preview"]["before"], 0);
+    assert_eq!(view["preview"]["revision_id"], item["revision_id"]);
+    let mut apply = plan.clone();
+    apply["op"] = json!("apply_motion");
+    let mut copy = json!({"op":"apply_motion","node_id":r,"clip":"reuse","source_id":l,"seconds":4});
+    assert!(edit(k, &w, 2, json!([apply, apply])).is_err());
+    assert_eq!(look(k, &w)["generation"], 2);
+    assert!(edit(k, &w, 1, json!([apply])).is_err());
+    edit(k, &w, 2, json!([apply, copy])).unwrap();
+    let snap = || call(k, "world_inspect", json!({"project":"試作","world_id":w,"include_keyframes":true})).unwrap();
+    let after = snap();
+    let motions = &after["motions"];
+    let a = &motions[l.as_str().unwrap()];
+    let c = &motions[r.as_str().unwrap()];
+    assert_eq!(a, &view["preview"]["keys"]);
+    assert_eq!(c[10]["time"], 4.0);
+    assert!((c[1]["rotation_deg"][2].as_f64().unwrap() + 28.).abs() < 1e-4);
+    assert_eq!(c[0]["location"], json!([1., 2., 3.]));
+    assert_eq!(c[0]["scale"], c[10]["scale"]);
+    assert_eq!(after["nodes"][1]["revision_id"], item["revision_id"]);
+    copy["overlay"] = json!(true);
+    copy["source_id"] = r.clone();
+    assert!(edit(k, &w, 3, json!([copy])).is_err());
+    assert!(query(&plan).is_err());
+    let mut layer = plan.clone();
+    layer["overlay"] = json!(true);
+    layer["degrees"] = json!(28);
+    let trial = query(&layer).unwrap();
+    assert!(trial["preview"]["keys"][1]["rotation_deg"][2].as_f64().unwrap().abs() < 1e-4);
+    call(k, "world_undo", json!({"project":"試作","world_id":w,"base_generation":3})).unwrap();
+    assert_eq!(snap()["motions"], json!({}));
+    call(k, "world_redo", json!({"project":"試作","world_id":w,"base_generation":4})).unwrap();
+    assert_eq!(snap()["motions"], *motions);
+}
+
+#[test]
+fn motion_rejects_aliased_times_and_invalid_parameters() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let id = edit(k, &w, 1, json!([{"op":"group","name":"尾"}])).unwrap()["ids"][0].clone();
+    for params in [
+        json!({"cycles":0}),
+        json!({"degrees":121}),
+        json!({"degrees":0}),
+        json!({"source_id":"missing"}),
+        json!({"start":86399.,"cycles":120}),
+        json!({"seconds":0.01}),
+        json!({"clip":"reuse"}),
+        json!({"overlay":"yes"}),
+    ] {
+        let mut op = json!({"op":"apply_motion","clip":"sweep","node_id":id,"seconds":0.1});
+        op.as_object_mut().unwrap().extend(params.as_object().unwrap().clone());
+        assert!(edit(k, &w, 2, json!([op])).is_err());
+    }
+    assert_eq!(look(k, &w)["generation"], 2);
+}
