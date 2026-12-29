@@ -1501,3 +1501,125 @@ fn recovered_conditions_are_reported_and_cannot_start_a_new_movie() {
         assert!(b.store.jobs().unwrap().is_empty());
     }
 }
+
+// Integrity: INV-025
+#[test]
+fn unreal_sample_requires_every_grain_and_the_deformed_vertex() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let a = cube(k, "雪上");
+    let placed = edit(
+        k,
+        &w,
+        1,
+        json!([
+            {"op":"place","location":[0,0.5,0],"asset_id":a["asset_id"]},
+            {"op":"set_terrain","terrain":{"size_m":10,"cells":64,"relief":{"kind":"flat"}}},
+            {"op":"set_weather","gravity_m_s2":9.81,"temperature_c":-5,"wind_m_s":[1,0,0],"snowfall":8,"seed":47}
+        ]),
+    )
+    .unwrap();
+    let node = &placed["ids"][0];
+    edit(
+        k,
+        &w,
+        2,
+        json!([{"op":"bake_contact","node_id":node,"plane_y_m":0.,"start":1.,"end":2.,"fps":30,
+      "preset":"snow","radius_m":0.4,"depth_m":0.03,"particles":8,"pin":true,"seed":3}]),
+    )
+    .unwrap();
+    let export = |time: f32| {
+        let r = call(k, "world_unreal_export", json!({"project":"試作","world_id":w,"base_generation":3,"time":time})).unwrap();
+        let path = b.store.path(r["path"].as_str().unwrap()).unwrap();
+        let m: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        (r, m, path.with_file_name("result.json"))
+    };
+    let shot = kai_core::unreal::Shot { camera_id: "test".into(), start: 0., end: 2., fps: 24 };
+    assert_eq!(k.export_shot(&b.store, &w, 3, None, Some(&shot)).unwrap_err().code, "unsupported");
+    assert_eq!(k.export_unreal(&b.store, &w, 3, None).unwrap_err().code, "unsupported");
+    let (_, before, _) = export(0.);
+    assert_eq!(before["effects"]["marks"], 0);
+    assert!(before["effects"]["probe"].is_null());
+    let (r, m, path) = export(1.);
+    assert_eq!(m["format"], "kai.unreal.v2");
+    let fx = &m["effects"];
+    assert_eq!(fx["grains"], 8);
+    assert_eq!(fx["marks"], 1);
+    assert_eq!(fx["weather"]["seed"], 47);
+    assert_eq!(fx["impacts"][0]["event"]["seed"], 3);
+    let probe = &fx["probe"]["after_cm"];
+    assert!(probe[2].as_f64().unwrap() < -1.);
+    assert_ne!(before["glb_sha256"], m["glb_sha256"]);
+    assert_eq!(export(1.).1["glb_sha256"], m["glb_sha256"]);
+    let rows: Vec<_> = m["actors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            json!({
+                "index":i,"label":a["label"],"origin_cm":a["origin_cm"],"size_cm":a["size_cm"]
+            })
+        })
+        .collect();
+    let mut report = json!({"format":"kai.unreal.result.v2","transfer_id":r["transfer_id"],
+        "glb_sha256":r["sha256"],"actors":rows,"probe_cm":probe});
+    let inspect = |v: &Value| {
+        std::fs::write(&path, v.to_string()).unwrap();
+        k.inspect_unreal(&b.store, &w, r["transfer_id"].as_str().unwrap())
+    };
+    assert_eq!(inspect(&report).unwrap_err().code, "incomplete");
+    report["preview_cut"] = json!(false);
+    assert_eq!(inspect(&report).unwrap()["unmatched"], 0);
+    report["probe_cm"] = fx["probe"]["before_cm"].clone();
+    assert_eq!(inspect(&report).unwrap_err().code, "incomplete");
+    report["probe_cm"] = probe.clone();
+    let last = rows.len() - 1;
+    assert_eq!(m["actors"][last]["owner"], "@grain");
+    report["actors"][last]["origin_cm"][0] = json!(999.);
+    assert_eq!(inspect(&report).unwrap_err().code, "incomplete");
+    report["actors"].as_array_mut().unwrap().pop();
+    assert_eq!(inspect(&report).unwrap_err().code, "incomplete");
+    edit(k, &w, 3, json!([{"op":"clear_impacts"}])).unwrap();
+    edit(
+        k,
+        &w,
+        4,
+        json!([{"op":"bake_contact","node_id":node,"plane_y_m":0.,"start":1.,"end":2.,"fps":30,
+      "preset":"snow","radius_m":0.4,"depth_m":0.00005,"particles":0,"pin":true,"seed":3}]),
+    )
+    .unwrap();
+    let tiny = k.export_unreal(&b.store, &w, 5, Some(1.)).unwrap();
+    let file = b.store.path(tiny["path"].as_str().unwrap()).unwrap();
+    let tm: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let mut small = json!({"format":"kai.unreal.result.v2","transfer_id":tiny["transfer_id"],"glb_sha256":tiny["sha256"],
+      "preview_cut":false,"actors":rows,"probe_cm":tm["effects"]["probe"]["before_cm"]});
+    let measure = |v: &Value| {
+        std::fs::write(file.with_file_name("result.json"), v.to_string()).unwrap();
+        k.inspect_unreal(&b.store, &w, tiny["transfer_id"].as_str().unwrap())
+    };
+    assert_eq!(measure(&small).unwrap_err().code, "incomplete");
+    small["probe_cm"] = tm["effects"]["probe"]["after_cm"].clone();
+    assert_eq!(measure(&small).unwrap()["probe_error_cm"], 0.);
+}
+
+// Integrity: INV-013
+#[test]
+fn unreal_never_loses_a_visible_model_with_half_a_reference() {
+    for missing_asset in [false, true] {
+        let b = bench();
+        let k = &b.kai;
+        let w = new_world(k);
+        let a = cube(k, "足場");
+        edit(k, &w, 1, json!([{"op":"place","asset_id":a["asset_id"]},{"op":"place","asset_id":a["asset_id"]}])).unwrap();
+        let mut state = k.world(&b.store, &w).unwrap().1;
+        if missing_asset {
+            state.nodes[0].asset = None;
+        } else {
+            state.nodes[0].revision = None;
+        }
+        let at = b.store.begin().unwrap().commit_world(&Default::default(), &w, state, &()).unwrap();
+        assert_eq!(k.export_unreal(&b.store, &w, at.generation, Some(0.)).unwrap_err().code, "corrupt");
+    }
+}

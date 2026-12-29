@@ -1389,7 +1389,7 @@ impl Kai {
         self.collect_frame(store, s, time, false)
     }
 
-    fn collect_frame(&self, store: &Store, s: &WorldState, time: Option<f32>, strict: bool) -> Result<Frame> {
+    pub(crate) fn collect_frame(&self, store: &Store, s: &WorldState, time: Option<f32>, strict: bool) -> Result<Frame> {
         let load = |rev: &str, asset: Option<&str>| {
             let r = store.revision(rev)?;
             if strict && (r.id != rev || Some(r.asset_id.as_str()) != asset) {

@@ -57,7 +57,7 @@ def load_exchange(manifest, transfer):
     require(len(data) <= 32 << 20 and hashlib.sha256(data).hexdigest() == transfer,
             "Manifest size or hash mismatch")
     m = json.loads(data)
-    require(m["format"] == "kai.unreal.v1", "Unsupported Kai version")
+    require(m["format"] in ("kai.unreal.v1", "kai.unreal.v2"), "Unsupported Kai version")
     size = glb.stat().st_size
     require(20 <= size <= 512 << 20, "GLB size")
     with glb.open("rb") as stream:
@@ -82,8 +82,156 @@ def load_exchange(manifest, transfer):
         ) for a, n in zip(models, doc["nodes"])
     ), "Invalid GLB node labels or actor count")
     check_cameras(m)
+    check_sample(m)
     check_sequence(m)
     return glb, m
+
+
+def check_sample(m):
+    """A dynamic transfer can never silently take the static path.
+
+    >>> m = dict(format="kai.unreal.v2", actors=[], nodes=[], time=0, effects=dict(usage={}, bodies={},
+    ...     time_s=0, marks=0, probe=None, impacts=[], grains=0, snow_period_m=4,
+    ...     weather=dict(seed=2, snowfall=1, wind_m_s=[0,0,0], gravity_m_s2=9.81,
+    ...                  temperature_c=0), max_flight_s=2))
+    >>> check_sample(m)
+    >>> m["effects"]["grains"] = 1
+    >>> check_sample(m)
+    Traceback (most recent call last):
+    ...
+    RuntimeError: Missing grain actors
+    >>> m["effects"]["impacts"] = [dict(input=dict(node_id="axe"), revision_id="r1", event={})]
+    >>> check_sample(m)
+    Traceback (most recent call last):
+    ...
+    RuntimeError: Missing contact source or revision
+    >>> m["time"] = None
+    >>> check_sample(m)
+    Traceback (most recent call last):
+    ...
+    RuntimeError: Expected a single timed sample
+    """
+    if m["format"] == "kai.unreal.v1":
+        require("effects" not in m, "Effects need the sample format")
+        return
+    fx = m["effects"]
+    time = m.get("time")
+    require(type(time) in (int, float) and 0 <= time <= 86400
+            and time == fx["time_s"] and m.get("sequence") is None,
+            "Expected a single timed sample")
+    w = fx["weather"]
+    require(fx["max_flight_s"] == 2 and fx["snow_period_m"] == 4
+            and .1 <= w["gravity_m_s2"] <= 30 and -100 <= w["temperature_c"] <= 100
+            and type(w["seed"]) is int and 0 <= w["seed"] < 2**32
+            and len(w["wind_m_s"]) == 3 and all(abs(x) <= 30 for x in w["wind_m_s"])
+            and 0 <= w["snowfall"] <= 256 and len(fx["impacts"]) <= 32, "Invalid weather or event list")
+    pinned = {n["id"]: n.get("revision") for n in m["nodes"]}
+    require(fx["usage"].keys() <= pinned.keys() and fx["bodies"].keys() <= pinned.keys(),
+            "Missing effect owner")
+    events = []
+    for b in fx["impacts"]:
+        source, e = b["input"], b["event"]
+        require(b["revision_id"] and pinned.get(source["node_id"]) == b["revision_id"],
+                "Missing contact source or revision")
+        require(type(e["seed"]) is int and 0 <= e["seed"] < 2**32
+                # Each new contact within one bake adds its ordinal, wrapping at u32.
+                and type(source["seed"]) is int and 0 <= source["seed"] < 2**32
+                and (e["seed"] - source["seed"]) % 2**32 < 32
+                and e["particles"] == source["particles"]
+                and e["preset"] == source["preset"] and e["wind_m_s"] == source["wind_m_s"],
+                "Particle event differs from baked input")
+        events.append(e)
+    marks = sum(e["time_s"] <= time and e["depth_m"] > 0 for e in events)
+    require(fx["marks"] == marks and (fx["probe"] is not None) == (marks > 0),
+            "Invalid deformation history")
+    if marks:
+        p = fx["probe"]
+        require(all(len(p[k]) == 3 and all(math.isfinite(x) for x in p[k])
+                    for k in ("before_cm", "after_cm"))
+                and p["after_cm"][2] < p["before_cm"][2]
+                and sum(a["owner"] == "" for a in m["actors"]) == 1, "Missing terrain or probe")
+    require(sum(a["owner"] == "@grain" for a in m["actors"]) == fx["grains"] <= 768,
+            "Missing grain actors")
+
+
+def sample_cut(m):
+    """Create a single fixed verification cut, without sampling the source keys again."""
+    for cam in m["camera_targets"]:
+        a = m["actors"][cam["index"]]
+        if a["owner"] == m["active_camera"]:
+            pose = a["origin_cm"] + cam["forward"] + cam["up"] + [1, 1, 1]
+            m["sequence"] = dict(frames=1, fps=24, camera_label=a["label"],
+                                 tracks=[dict(label=a["label"], samples=[pose])])
+            check_sequence(m)
+            return
+    raise RuntimeError("Select a camera for the sample preview")
+
+
+def preserve_terrain(m, actors, folder, ue, *, verify=False):
+    """Preserve the contact patch and the opening in the surrounding relief."""
+    fx = m["effects"]
+    labels = {}
+    for a in m["actors"]:
+        role = fx["usage"].get(a["owner"], {})
+        if a["owner"] == "" or (role.get("partial") and role.get("role") == "backdrop"):
+            labels[a["label"]] = a["owner"] == ""
+    editor = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
+    for actor in actors:
+        label = actor.get_actor_label()
+        if label not in labels:
+            continue
+        mesh = actor.get_component_by_class(ue.StaticMeshComponent).static_mesh
+        require(mesh is not None and mesh.get_path_name().startswith(folder + "/"),
+                "Terrain is not a newly imported asset")
+        settings = editor.get_nanite_settings(mesh)
+        ue.log(f"Kai {label} before verification: Nanite {settings.enabled}")
+        if verify:
+            require(not settings.enabled, "Saved terrain simplification is active")
+            continue
+        if labels[label] and fx["marks"]:
+            mesh.set_editor_property("allow_cpu_access", True)
+        if settings.enabled:
+            settings.enabled = False
+            editor.set_nanite_settings(mesh, settings, True)
+        require(not editor.get_nanite_settings(mesh).enabled, "Terrain simplification is still active")
+
+
+def measure_effects(m, actors, rows, ue):
+    targets = m["actors"]
+    require(len(rows) == len(targets), "Unmatched actors in timed sample")
+    for row in rows:
+        target = targets[row["index"]]
+        if target["owner"] == "@grain":
+            for key in ("origin_cm", "size_cm"):
+                require(max(abs(x-y) for x, y in zip(row[key], target[key])) <= .01,
+                        "Grain transform mismatch: " + target["label"])
+    probe = m["effects"]["probe"]
+    if probe is None:
+        return None
+    label = next(a["label"] for a in targets if a["owner"] == "")
+    actor = next(a for a in actors if a.get_actor_label() == label)
+    component = actor.get_component_by_class(ue.StaticMeshComponent)
+    transform = component.get_world_transform()
+    mesh = component.static_mesh
+    target = ue.Vector(*probe["after_cm"])
+    local = xyz(ue.MathLibrary.inverse_transform_location(transform, target))
+    # LOD0 vertices referenced by triangles only. Never use the GLB as an observation.
+    closest = None
+    for i in range(mesh.get_num_sections(0)):
+        points, indices, _, _, _ = ue.ProceduralMeshLibrary.get_section_from_static_mesh(mesh, 0, i)
+        ue.log(f"Kai terrain LOD0: {len(points)} vertices, target {local}")
+        for j in set(indices):
+            point = points[j]
+            if math.dist(xyz(point), local) <= .02:
+                measured = xyz(ue.MathLibrary.transform_location(transform, point))
+                delta = math.dist(measured, probe["after_cm"])
+                if closest is None or delta < closest[0]:
+                    closest = (delta, measured)
+    require(closest is not None and closest[0] <= .01
+            and closest[0] < .5 * math.dist(probe["before_cm"], probe["after_cm"]),
+            "Deformed terrain vertex not found")
+    ue.log(f"Kai terrain probe delta {closest[0]} cm")
+    return closest[1]
 
 
 def check_cameras(manifest):
@@ -294,7 +442,7 @@ def cine_cameras(manifest, imported, actors, ue):
     return readings, created
 
 
-def encode_report(transfer, digest, rows, cameras=None):
+def encode_report(transfer, digest, rows, cameras=None, *, timed=False, probe=None, preview=False):
     """Leave room for six full-precision numbers per actor at the scene limit.
 
     >>> coords = [1.2345678901234567, -1.2345678901234567, 9.876543210987654]
@@ -309,6 +457,8 @@ def encode_report(transfer, digest, rows, cameras=None):
     """
     require(len(rows) <= MAX_ACTORS, "Too many measurements")
     report = dict(format="kai.unreal.result.v1", transfer_id=transfer, glb_sha256=digest, actors=rows)
+    if timed:
+        report.update(format="kai.unreal.result.v2", probe_cm=probe, preview_cut=preview)
     if cameras:
         report["cameras"] = cameras
     payload = json.dumps(report, allow_nan=False, separators=(",", ":")).encode("utf-8")
@@ -600,11 +750,37 @@ def run():
     levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
     actors = ue.get_editor_subsystem(ue.EditorActorSubsystem)
     destination = "/Game/Kai/Transfer_" + transfer[:24]
-    if os.environ.get("KAI_UNREAL_VERIFY") == "1":
-        require(output.is_file(), "Import the exchange first")
-        return verify_sequence(manifest.get("sequence"), destination, actors, levels, ue)
-    require(not output.exists(), "An inspection already exists. Export a new copy from Kai.")
+    timed = manifest["format"] == "kai.unreal.v2"
+    verify = os.environ.get("KAI_UNREAL_VERIFY") == "1"
     preview = os.environ.get("KAI_UNREAL_PREVIEW") == "1"
+    if verify:
+        check_path(output)
+        require(output.is_file(), "Import the exchange first")
+        if timed:
+            with output.open("rb") as stream:
+                data = stream.read(MAX_REPORT_BYTES + 1)
+            require(len(data) <= MAX_REPORT_BYTES, "Measurement report too large")
+            receipt = json.loads(data)
+            require(receipt["format"] == "kai.unreal.result.v2" and receipt["transfer_id"] == transfer
+                    and receipt["glb_sha256"] == manifest["glb_sha256"], "Wrong sample receipt")
+            preview = receipt["preview_cut"]
+            require(type(preview) is bool and preview == assets.does_asset_exist(destination + "/KaiSequence"),
+                    "Saved preview cut differs from receipt")
+    if timed and preview:
+        sample_cut(manifest)
+    if verify:
+        if timed and not preview:
+            require(levels.load_level(destination + "/KaiScene"), "Cannot reopen level")
+        else:
+            verify_sequence(manifest.get("sequence"), destination, actors, levels, ue)
+        if timed:
+            saved = actors.get_all_level_actors()
+            preserve_terrain(manifest, saved, destination + "/Content", ue, verify=True)
+            rows = measure(manifest["actors"], saved, ue)
+            measure_effects(manifest, saved, rows, ue)
+            ue.log(f"Kai verified {len(rows)} saved actors including sampled effects")
+        return
+    require(not output.exists(), "An inspection already exists. Export a new copy from Kai.")
     if preview:
         require(manifest.get("sequence") is not None, "MRQ needs a shot")
         preview_sun(manifest)
@@ -622,9 +798,12 @@ def run():
     require(manager.import_scene(meshes, src, args), "Interchange scene import failed")
     imported = [a for a in actors.get_all_level_actors() if a not in before]
     orient_import(imported, ue)
+    if timed:
+        preserve_terrain(manifest, imported, meshes, ue)
     found = measure(manifest["actors"], imported, ue)
     cameras, cine = cine_cameras(manifest, imported, actors, ue)
-    payload = encode_report(transfer, manifest["glb_sha256"], found, cameras)
+    probe = measure_effects(manifest, imported, found, ue) if timed else None
+    payload = encode_report(transfer, manifest["glb_sha256"], found, cameras, timed=timed, probe=probe, preview=preview)
     ue.log(f"Kai: measured {len(cameras)} independent Cine Cameras")
     spec = manifest.get("sequence")
     sequence = None if spec is None else bake_sequence(spec, destination, imported, cine, ue)
