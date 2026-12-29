@@ -246,6 +246,39 @@ def comparison():
     publish(html,"Angles.html")
 
 
+def inspect_film():
+    """Report candidates for visual inspection. No threshold certifies image quality."""
+    import av
+    import numpy as np
+
+    movie_path = EXPORTS/"Wind.mp4"
+    assert sha(movie_path)==read(movie_path.with_suffix(".json"))["sha256"]
+    with av.open(str(movie_path)) as source:
+        assert len(source.streams)==1 and source.streams.video[0].average_rate==24
+        frames = source.decode(video=0)
+        n = 0
+        for i,start,end in MONTAGE:
+            previous = None
+            scores = []
+            for k in range(start,end):
+                frame = next(frames)
+                assert (frame.width,frame.height,frame.format.name)==(1440,1440,"yuv420p")
+                assert frame.pts*frame.time_base*24==n
+                plane = frame.planes[0]
+                y = np.frombuffer(plane,dtype=np.uint8,count=plane.line_size*frame.height)
+                y = y.reshape(frame.height,-1)[:,:frame.width].astype(np.int16)
+                if previous is not None:
+                    delta = y-previous
+                    scores.append((k,n,abs(delta.mean()),np.abs(delta).mean()))
+                previous = y
+                n += 1
+            for col,label in [(2,"mean luma"),(3,"mean absolute difference")]:
+                top = max(scores,key=lambda s:s[col])
+                print(f"Take{i} max {label}: {top[col]:.4f}, local {top[0]}, film {top[1]}")
+        assert n==FRAMES and next(frames,None) is None
+        print("Decoded",n,"frames")
+
+
 def finish(action):
     if action=="proof":
         movie("Strike")
@@ -253,6 +286,8 @@ def finish(action):
         movie("Rush")
     elif action=="film":
         movie("Wind")
+    elif action=="inspect-film":
+        inspect_film()
     elif action=="screen":
         survey()
     elif action=="gallery":

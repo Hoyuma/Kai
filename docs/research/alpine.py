@@ -409,7 +409,7 @@ if __name__=="__main__":
             with target.open("xb") as f:
                 f.write(raw)
             print(sha(target))
-        elif stage in ("film","gallery","proof","mrq","rush","screen","plume","motion"):
+        elif stage in ("film","gallery","proof","mrq","rush","screen","plume","motion","inspect-film"):
             from alpine_finish import finish
             finish(stage)
         elif stage.startswith(("ue","sun-ue")):
