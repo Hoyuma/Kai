@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::any::Any;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 mod lens;
 pub use lens::CineLens;
@@ -1221,10 +1221,15 @@ impl Kai {
     }
 
     pub fn atmosphere(&self, store: &Store, e: &Environment) -> Result<Arc<Atmosphere>> {
-        // 露出と霞は、この計算に入らない
-        let id = key("sky", &Environment { exposure_ev: 0.0, haze: None, ..e.clone() });
+        // 露出と霞は、この計算に入らない。素材を含まない既定の空だけを共有する (ADR 0043)。
+        fn sky_key(e: &Environment) -> String {
+            key("sky", &Environment { exposure_ev: 0.0, haze: None, ..e.clone() })
+        }
+        static DEFAULT_KEY: LazyLock<String> = LazyLock::new(|| sky_key(&Environment::default()));
+        static DEFAULT_SKY: OnceLock<Arc<Atmosphere>> = OnceLock::new();
+        let id = sky_key(e);
         let hdri = e.hdri.as_ref().map(|h| Ok::<_, KaiError>((h, self.hdri(store, &h.resource)?))).transpose()?;
-        self.derived.get(id.clone(), || {
+        let make = || {
             let (sky, sun) = e.sky().compute(512);
             let sun = Sun { irradiance: sun.irradiance.map(|v| v * e.sun_intensity), ..sun };
             let sky = Arc::new(if e.sky_intensity == 1.0 { sky } else { sky.scaled(e.sky_intensity) });
@@ -1234,8 +1239,12 @@ impl Kai {
                 _ => sky.clone(),
             };
             let background = image.map_or(sky, |(_, m)| m);
-            Ok(Atmosphere { key: id, lighting: source.lighting(6), background, sun, light_source: source })
-        })
+            Atmosphere { key: id.clone(), lighting: source.lighting(6), background, sun, light_source: source }
+        };
+        if e.hdri.is_none() && id == *DEFAULT_KEY {
+            return Ok(DEFAULT_SKY.get_or_init(|| Arc::new(make())).clone());
+        }
+        self.derived.get(id.clone(), || Ok(make()))
     }
 
     /// 描くものを集める。画面・静止画・Cycles のすべてが、ここから始まる (INV-009)。

@@ -243,6 +243,30 @@ fn models_are_copied_between_projects_with_their_origin() {
     assert_eq!(e.code, "invalid_argument");
 }
 
+#[test]
+fn only_the_default_procedural_atmosphere_is_shared_across_sessions() {
+    use kai_core::world::{Environment, Haze, Hdri, HdriMode};
+    let (a, b) = (bench(), bench());
+    let first = a.kai.atmosphere(&a.store, &Environment::default()).unwrap();
+    let display = Environment { exposure_ev: -1.0, haze: Some(Haze { visibility_km: 30.0, height_m: 1200.0 }), ..Environment::default() };
+    let second = b.kai.atmosphere(&b.store, &display).unwrap();
+    assert!(Arc::ptr_eq(&first, &second));
+    assert!(Arc::ptr_eq(&first.background, &first.light_source));
+
+    // 太陽の直達光だけを変え、空の積分と反射の全段を独立に再計算して照合する。
+    let no_sun = Environment { sun_intensity: 0.0, ..Environment::default() };
+    let other = b.kai.atmosphere(&b.store, &no_sun).unwrap();
+    assert!(!Arc::ptr_eq(&first, &other));
+    assert_ne!(first.key, other.key);
+    assert_ne!(first.sun.irradiance, other.sun.irradiance);
+    assert_eq!(first.sun.direction, other.sun.direction);
+    assert!(first.background == other.background && first.lighting == other.lighting);
+
+    // 既定の空が準備済みでも、指定した素材の不在を見逃さない。
+    let hdri = Hdri { resource: format!("{}.hdr", "a".repeat(64)), mode: HdriMode::Lighting, rotation_deg: 0.0, intensity: 1.0 };
+    assert!(b.kai.atmosphere(&b.store, &Environment { hdri: Some(hdri), ..display }).is_err());
+}
+
 // Integrity: INV-006, INV-008
 #[test]
 fn world_images_are_checked_when_registered_and_when_used() {

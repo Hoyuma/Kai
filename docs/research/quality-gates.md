@@ -18,6 +18,28 @@ PR 25 統合後は testkit だけで 69.62 秒 (125 件合格、1 件失敗)。�
 
 [PR 15](https://github.com/Hoyuma/Kai/pull/15) は作成から最初のレビュー送信まで 1 分 50 秒、マージまで 13 分 57 秒。[PR 25](https://github.com/Hoyuma/Kai/pull/25) は 2 分 18 秒と 37 分 50 秒、最後のコミットからマージまで 4 分 37 秒。マージから main CI 終了まで 5 分 43 秒。GitHub 上の作成、レビュー送信、コミット、マージと CI 終了の時刻差。待ち時間には並行した開発と検査も含み、レビュー単体の作業時間は分からない。配信・インストールの時刻はここから求められない。
 
+## PR 27 の Windows CI と初期設定の計算
+
+GitHub の test ジョブでステップの開始・終了、キャッシュのキーと量、xtask の内訳を確認した。両方とも復元は 547,079,108 バイト、キーは v0-rust-test-checks-Windows_NT-x64-4e21f2c4-6bcb4b7d。再ビルド 21 件、変更なし 215 件。通常 234 件に合格し、登録 137 件を照合した。以下は秒単位。testkit は実行の内数。
+
+| ジョブと SHA | 復元 | 依存取得 | xtask 全体 | ビルド | 実行 | testkit 136 件 | 実行照合 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| [PR 27](https://github.com/Hoyuma/Kai/actions/runs/52350463623/job/161916522379) 6d32b6e | 36 | 14 | 263 | 106.938 | 146.114 | 94.23 | 0.001 |
+| [統合後](https://github.com/Hoyuma/Kai/actions/runs/52413234710/job/162130197609) 98bbdcc | 41 | 12 | 231 | 106.123 | 116.862 | 70.31 | 0.001 |
+
+いずれも変更前。ビルド件数が同じでも、実行時間のうち約 6 割を占める testkit だけで約 24 秒の差がある。ログから個別の試験ごとの待ち時間は分からない。そこで外部サービスや並列数を変えず、別の Kai を作ると繰り返していた既定の空の計算を共有する ([ADR 0043](../adr/0043-default-atmosphere.md))。実際に計算した結果だけが対象。
+
+比較には 98bbdcc と、そこにこの変更だけを加えたコミットを使う。各 SHA で同じ PC・同じ依存・同じ Rust・同じ負荷の下、次を実行する。既存の動画とスマホ依頼の試験だけを選ぶことで、今回追加した確認用試験の有無に左右されない。各回でテストプロセスを新しくする。
+
+```powershell
+git rev-parse HEAD
+git status -sb
+rustc -Vv
+cargo xtask cargo test -p kai-testkit --test it -- --test-threads=1 movie:: asks::
+```
+
+初回のビルドと共有ロック待ちを分離し、同数の試験が成功したときの `finished in` を記録する。繰り返す場合は各回と中央値を併記する。これを CI 全体の短縮量とはしない。統合時には別途全件を実行し、追加試験で既定以外の計算経路との一致と素材の分離を検査する。
+
 ## 同じ実行で内訳を取る
 
 [Cargo test](https://doc.rust-lang.org/cargo/commands/cargo-test.html)、[timings](https://doc.rust-lang.org/cargo/reference/timings.html)、[fetch](https://doc.rust-lang.org/cargo/commands/cargo-fetch.html) の該当部分を参照。CI は Windows の test ジョブで対象ホストの依存を取得し、同じチェックアウトで次の計測を行う。手元では作業フォルダごとのビルド先を使う。
