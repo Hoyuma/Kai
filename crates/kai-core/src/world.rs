@@ -358,6 +358,7 @@ pub enum WorldOp {
     /// カメラの動きのひな型を、直せるキーとして入れる (契約 §20)
     MoveCamera(crate::movie::Move),
     ApplyMotion(crate::motion::Motion),
+    ApplyClip(crate::motion::Transfer),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -784,18 +785,37 @@ impl Kai {
         }
         let (r, mut state, warnings) = store.load_world(&tx.snap.project, id)?;
         check_world_base(edit.base_generation, r.generation)?;
-        if ops.iter().any(|op| matches!(op, WorldOp::ApplyMotion(_))) && (!tx.snap.warnings.is_empty() || !warnings.is_empty()) {
+        if ops.iter().any(|op| matches!(op, WorldOp::ApplyMotion(_) | WorldOp::ApplyClip(_)))
+            && (!tx.snap.warnings.is_empty() || !warnings.is_empty())
+        {
             return Err(KaiError::corrupt("復旧した版です。内容を確認して保存し直してから動きを付けてください"));
+        }
+        let mut library: Option<crate::motion::Library> = None;
+        for op in ops {
+            if let WorldOp::ApplyClip(t) = op {
+                if let Some(source) = &library {
+                    if source.revision_id != t.revision_id {
+                        return Err(KaiError::invalid("一度の編集では同じ版のクリップを使ってください"));
+                    }
+                } else {
+                    library = Some(self.clip_source(store, &tx.snap.state, &t.revision_id)?);
+                }
+            }
         }
         let mut expanded = 0;
         let mut ids = Vec::with_capacity(ops.len());
         for (i, op) in ops.iter().enumerate() {
             ids.push(
-                self.apply(store, &tx.snap.state, &mut state, op)
+                self.apply(store, &tx.snap.state, &mut state, op, library.as_ref())
                     .map_err(|e| KaiError::new(&e.code, format!("{} 番目の操作: {} (何も変えていません)", i + 1, e.message)))?,
             );
-            if let WorldOp::ApplyMotion(m) = op {
-                expanded += state.node(&m.node_id)?.keyframes.len();
+            let changed = match op {
+                WorldOp::ApplyMotion(m) => Some(&m.node_id),
+                WorldOp::ApplyClip(t) => Some(&t.node_id),
+                _ => None,
+            };
+            if let Some(node) = changed {
+                expanded += state.node(node)?.keyframes.len();
                 limit(expanded, 20_000, "動きの展開結果のキー")?;
             }
         }
@@ -838,7 +858,14 @@ impl Kai {
         Ok((asset.name.clone(), id.into()))
     }
 
-    fn apply(&self, store: &Store, scene: &SceneState, s: &mut WorldState, op: &WorldOp) -> Result<Option<String>> {
+    fn apply(
+        &self,
+        store: &Store,
+        scene: &SceneState,
+        s: &mut WorldState,
+        op: &WorldOp,
+        library: Option<&crate::motion::Library>,
+    ) -> Result<Option<String>> {
         Ok(match op.clone() {
             WorldOp::Rename { name } => {
                 check_text(&name)?;
@@ -1130,6 +1157,12 @@ impl Kai {
                 s.camera(Some(&camera_id))?;
                 s.active_camera = Some(camera_id.clone());
                 Some(camera_id)
+            }
+            WorldOp::ApplyClip(t) => {
+                let mut keys = library.ok_or_else(|| KaiError::invalid("参照元のクリップがありません"))?.keys(s, &t)?;
+                check_keys(&mut keys)?;
+                s.node(&t.node_id)?.keyframes = keys;
+                Some(t.node_id)
             }
             WorldOp::ApplyMotion(m) => {
                 let mut keys = m.keys(s)?;

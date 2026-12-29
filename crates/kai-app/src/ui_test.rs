@@ -1441,3 +1441,55 @@ fn e2e_ui_applies_a_clip_to_the_selected_part_and_undoes_it() {
     wait_world(&mut h);
     assert!(read().is_empty());
 }
+
+#[path = "../../../fixtures/screens/animated_plate.rs"]
+mod clip_fixture;
+
+#[test]
+#[ignore = "e2e: GPU"]
+fn e2e_ui_transfers_and_undoes_a_glb_rotation() {
+    use serde_json::json;
+    let d = tempfile::tempdir().unwrap();
+    let kai = Kai::new(d.path().into(), "mcp");
+    let store = kai.create_project("画面").unwrap();
+    let call = |name: &str, v| kai_core::tools::call(&kai, name, v).unwrap().value;
+    let a = call("mesh_create_primitive", json!({"project":"画面","name":"翼腕","primitive":{"shape":"box","size":[4,0.25,1]}}));
+    clip_fixture::prepare_import(store.root());
+    call("asset_import", json!({"project":"画面","path":"imports/fold.glb","name":"往復の見本"}));
+    let w = call("world_create", json!({"project":"画面","name":"翼"}))["world_id"].as_str().unwrap().to_string();
+    let id=call("world_edit",json!({"project":"画面","world_id":w,"base_generation":1,"operations":[{"op":"place","asset_id":a["asset_id"],"location":[0,1,0]}]}))["ids"][0].as_str().unwrap().to_string();
+    let mut h = open(d.path());
+    click(&mut h, "世界");
+    wait_world(&mut h);
+    h.state_mut().studio.pick = crate::world::Pick::Node(id);
+    h.state_mut().bottom = true;
+    h.state_mut().tab = crate::panels::Tab::Motion;
+    settle(&mut h);
+    h.get_by_label("動きのライブラリ").click();
+    settle(&mut h);
+    click(&mut h, "GLB の動き");
+    h.get_by_value("モデルを選択").click();
+    settle(&mut h);
+    shoot(&mut h, "clip-source.png");
+    h.get_all_by_label("往復の見本").next().unwrap().click();
+    settle(&mut h);
+    reach(&mut h, "回転を読み込む");
+    for _ in 0..40 {
+        if !h.state().production_pending {
+            break;
+        }
+        settle(&mut h);
+    }
+    let read = || kai.world(&store, &w).unwrap().1.nodes[0].keyframes.clone();
+    assert!(read().is_empty());
+    h.get_by_label("回転を移す").scroll_to_me();
+    settle(&mut h);
+    shoot(&mut h, "clip.png");
+    click(&mut h, "回転を移す");
+    wait_world(&mut h);
+    assert_eq!(read().len(), 3);
+    assert!((read()[1].transform.euler_deg()[2] - 60.).abs() < 0.001);
+    click(&mut h, "元に戻す");
+    wait_world(&mut h);
+    assert!(read().is_empty());
+}

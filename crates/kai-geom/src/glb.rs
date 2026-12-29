@@ -96,7 +96,7 @@ fn read_inner(bytes: &[u8]) -> Result<Model, GeomError> {
     for l in lost {
         warn(true, &l);
     }
-    warn(doc.animations().count() > 0, "アニメーションは読み込みません");
+    warn(doc.animations().count() > 0, "自動では動きません。GLB の LINEAR 回転は世界の「動きのライブラリ」で転用できます");
     warn(doc.skins().count() > 0, "スキン (骨) は読み込みません。初期姿勢の形状になります");
     warn(doc.cameras().count() > 0, "カメラは読み込みません");
     let exts: Vec<&str> = doc.extensions_used().filter(|e| !matches!(*e, CLEARCOAT | TRANSMISSION | IOR)).collect();

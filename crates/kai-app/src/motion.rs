@@ -3,9 +3,10 @@ use crate::app::{App, MUTED, Msg, WARN};
 use eframe::egui::{self, DragValue, RichText};
 use kai_core::{
     model::Node,
-    motion::{Clip, Motion},
+    motion::{Clip, Library, Motion, Transfer},
     world::{WorldOp, WorldState},
 };
+use std::sync::Arc;
 
 impl App {
     pub fn contact_ui(&mut self, ui: &mut egui::Ui, n: &Node) {
@@ -66,6 +67,110 @@ impl App {
         }
     }
 
+    fn clip_form(&mut self, ui: &mut egui::Ui, s: &WorldState, n: &Node) {
+        let (Some(loaded), Some(open)) = (self.studio.loaded.as_ref(), self.open.as_ref()) else { return };
+        let store = open.store.clone();
+        let root = ui.make_persistent_id(("clips", store.root(), &loaded.at.id, &n.id));
+        let mut rev = ui.data_mut(|d| d.get_temp::<String>(root)).unwrap_or_default();
+        let assets = &open.snap.state.assets;
+        ui.label("転用元");
+        let title = assets.iter().find(|a| a.current == rev).map_or("モデルを選択", |a| &a.name);
+        egui::ComboBox::from_id_salt(root).selected_text(title).show_ui(ui, |ui| {
+            for a in assets {
+                ui.push_id(&a.id, |ui| {
+                    ui.selectable_value(&mut rev, a.current.clone(), &a.name).on_hover_text(&a.current);
+                });
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(root, rev.clone()));
+        if !assets.iter().any(|a| a.current == rev) {
+            ui.label("取り込んだ GLB の版を選んでください");
+            return;
+        }
+        let shelf = egui::Id::unique(("loaded_clip_library", store.root()));
+        let library = ui.data_mut(|d| d.get_temp::<Arc<Library>>(shelf)).filter(|l| l.revision_id == rev);
+        let Some(library) = library else {
+            if ui.add_enabled(!self.production_pending, egui::Button::new("回転を読み込む")).clicked() {
+                self.production_pending = true;
+                let ctx = ui.ctx().clone();
+                self.background(ui.ctx(), move |k| {
+                    let answer = k.clip_library(&store, &rev).map(|l| {
+                        let count = l.tracks.len();
+                        ctx.data_mut(|d| d.insert_temp(shelf, Arc::new(l)));
+                        (format!("回転列 {count} 本"), count == 0)
+                    });
+                    Msg::Production(store.root().to_path_buf(), Some(answer))
+                });
+            }
+            return;
+        };
+        let Some(first) = library.tracks.first() else {
+            ui.label("この版に回転のキーはありません");
+            return;
+        };
+        let key = root.with((&rev, &loaded.at.head.sha256));
+        let duration = |t: &kai_core::geom::clips::RotationClip| (t.keys.last().unwrap().time - t.keys[0].time).clamp(0.1, 3600.);
+        let mut t = ui.data_mut(|d| d.get_temp::<Transfer>(key)).unwrap_or_else(|| Transfer {
+            revision_id: rev.clone(),
+            node_id: n.id.clone(),
+            animation: first.animation,
+            source_node: first.node,
+            start: 0.,
+            seconds: duration(first),
+            repeats: 1,
+            axis_deg: [0.; 3],
+            overlay: false,
+        });
+        t.start = self.studio.time;
+        let label = |a: &kai_core::geom::clips::RotationClip| format!("{} / {}  #{}·{}", a.name, a.target, a.animation, a.node);
+        let track = library.tracks.iter().find(|a| a.animation == t.animation && a.node == t.source_node).unwrap_or(first);
+        egui::ComboBox::from_id_salt("glb_track").selected_text(label(track)).show_ui(ui, |ui| {
+            for a in &library.tracks {
+                if ui.selectable_label((t.animation, t.source_node) == (a.animation, a.node), label(a)).clicked() {
+                    t.animation = a.animation;
+                    t.source_node = a.node;
+                    t.seconds = duration(a);
+                    t.repeats = 1;
+                }
+            }
+        });
+        ui.add(DragValue::new(&mut t.seconds).speed(0.05).range(0.1..=3600.).suffix(" 秒")).on_hover_text("繰り返しを含めた全体の長さ");
+        ui.add(DragValue::new(&mut t.repeats).range(1..=120).suffix(" 回"));
+        for (v, axis) in t.axis_deg.iter_mut().zip(["X", "Y", "Z"]) {
+            ui.add(DragValue::new(v).range(-360.0..=360.).prefix(axis).suffix("°")).on_hover_text("回転を移す軸を合わせます");
+        }
+        if !n.keyframes.is_empty() {
+            ui.checkbox(&mut t.overlay, "既存の動きに重ねる");
+        }
+        let ready = self.studio.can_print() && !self.production_pending;
+        // 連続再描画で数千のキーを毎回展開しない。適用時には Service が原本を再照合する。
+        type Estimate = (Transfer, Result<usize, String>);
+        let estimate = key.with("estimate");
+        let result =
+            ui.data_mut(|d| d.get_temp::<Estimate>(estimate)).filter(|(last, _)| *last == t).map(|(_, v)| v).unwrap_or_else(|| {
+                let v = library.keys(s, &t).map(|keys| keys.len()).map_err(|e| e.message);
+                ui.data_mut(|d| d.insert_temp(estimate, (t.clone(), v.clone())));
+                v
+            });
+        match result {
+            Ok(count) => {
+                ui.label(format!("{}　キー {} → {} 個", n.name, n.keyframes.len(), count))
+                    .on_hover_text(format!("{}\n{}", rev, library.note));
+                if ui.add_enabled(ready, egui::Button::new("回転を移す")).clicked() {
+                    self.world_ops(
+                        &format!("{}に回転を転写 {} #{}·{}", n.name, rev, t.animation, t.source_node),
+                        vec![WorldOp::ApplyClip(t.clone())],
+                    );
+                }
+            }
+            Err(e) => {
+                ui.colored_label(WARN, e);
+            }
+        }
+        ui.label(RichText::new("ローカル回転のみ。骨格・移動は対象外").color(MUTED));
+        ui.data_mut(|d| d.insert_temp(key, t));
+    }
+
     pub fn motion_form(&mut self, ui: &mut egui::Ui, s: &WorldState, n: &Node) {
         let ready = self.studio.can_print();
         let time = self.studio.time;
@@ -82,7 +187,18 @@ impl App {
             source_id: None,
         });
         m.start = time;
+        let chooser = id.with("source");
+        let mut file = ui.data_mut(|d| d.get_temp::<bool>(chooser).unwrap_or(false));
         ui.horizontal_wrapped(|ui| {
+            let prompt = if file { "ひな型に戻る" } else { "GLB の動き" };
+            if ui.button(prompt).clicked() {
+                file = !file;
+                ui.data_mut(|d| d.insert_temp(chooser, file));
+            }
+            if file {
+                self.clip_form(ui, s, n);
+                return;
+            }
             ui.strong(&n.name);
             ui.label(format!("開始 {time:.2} 秒"));
             egui::ComboBox::from_id_salt("motion_style").selected_text(m.clip.name()).show_ui(ui, |ui| {

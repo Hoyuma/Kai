@@ -1211,3 +1211,72 @@ fn contact_ignores_unreferenced_positions_in_imported_glb() {
         assert!(v.get("drift_m").unwrap().is_null());
     }
 }
+
+#[path = "../../../../fixtures/screens/animated_plate.rs"]
+mod clip_fixture;
+use clip_fixture::animated_plate;
+
+// Integrity: INV-013
+#[test]
+fn glb_clip_preview_apply_and_undo_pin_the_source() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let target = cube(k, "翼");
+    let made = edit(k, &w, 1, json!([{"op":"place","asset_id":target["asset_id"],"location":[1,2,3]}])).unwrap();
+    let id = &made["ids"][0];
+    clip_fixture::prepare_import(b.store.root());
+    let src = call(k, "asset_import", json!({"project":"試作","path":"imports/fold.glb","name":"翼の動き"})).unwrap();
+    let rev = &src["revision_id"];
+    let view = |p: Value| call(k, "world_clips", json!({"project":"試作","world_id":w,"revision_id":rev,"preview":p}));
+    let mut plan =
+        json!({"node_id":id,"revision_id":rev,"animation":0,"source_node":0,"axis_deg":[0,180,0],"seconds":3.,"start":1.,"repeats":2});
+    let v = view(plan.clone()).unwrap();
+    assert_eq!(v["generation"], 2);
+    assert_eq!(v["tracks"][0]["target"], "関節");
+    assert_eq!(v["tracks"][0]["rotation_closed"], true);
+    assert_eq!(v["preview"]["after"], 5);
+    assert_eq!(v["preview"]["keys"][1]["time"], 1.75);
+    assert!((v["preview"]["keys"][1]["rotation_deg"][2].as_f64().unwrap() + 60.).abs() < 0.001);
+    assert_eq!(v["preview"]["keys"][4]["location"], json!([1., 2., 3.]));
+    let mut other = plan.clone();
+    other["revision_id"] = target["revision_id"].clone();
+    assert!(view(other).is_err());
+    plan["op"] = json!("apply_clip");
+    let mut bad = plan.clone();
+    bad["source_node"] = json!(1);
+    bad["overlay"] = json!(true);
+    assert!(edit(k, &w, 2, json!([plan, bad])).is_err());
+    assert_eq!(look(k, &w)["generation"], 2);
+    edit(k, &w, 2, json!([plan])).unwrap();
+    assert_eq!(k.world(&b.store, &w).unwrap().1.nodes[0].keyframes.len(), 5);
+    assert!(edit(k, &w, 3, json!([plan])).is_err());
+    k.step_world(&b.store, &w, Some(3), false).unwrap();
+    assert!(k.world(&b.store, &w).unwrap().1.nodes[0].keyframes.is_empty());
+    k.step_world(&b.store, &w, Some(4), true).unwrap();
+    assert_eq!(k.world(&b.store, &w).unwrap().1.nodes[0].revision.as_deref(), target["revision_id"].as_str());
+    assert_eq!(k.world(&b.store, &w).unwrap().1.nodes[0].keyframes.len(), 5);
+}
+
+// Integrity: INV-013
+#[test]
+fn glb_loop_preserves_direction_at_half_turns() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let mut bytes = animated_plate();
+    let n = bytes.len();
+    let rotations = [0_f32, 0., 0., 1., 0., 0., 1., 0.00000174533, 0., 0., 0.00000349066, -1.];
+    for (chunk, q) in bytes[n - 48..].as_chunks_mut::<4>().0.iter_mut().zip(rotations) {
+        chunk.copy_from_slice(&q.to_le_bytes());
+    }
+    std::fs::write(b.store.root().join("imports/turn.glb"), bytes).unwrap();
+    let a = call(k, "asset_import", json!({"project":"試作","path":"imports/turn.glb","name":"車輪"})).unwrap();
+    let made = edit(k, &w, 1, json!([{"op":"place","asset_id":a["asset_id"]}])).unwrap();
+    edit(k,&w,2,json!([{"op":"apply_clip","node_id":made["ids"][0],"revision_id":a["revision_id"],"animation":0,"source_node":0,"seconds":4.,"repeats":2}])).unwrap();
+    let state = k.world(&b.store, &w).unwrap().1;
+    for (t, y) in [(0.5, 1.), (1.5, -1.), (2.5, 1.), (3.5, -1.)] {
+        let q = kai_core::geom::sample(&state.nodes[0].keyframes, t).unwrap().quat();
+        assert!(((q * glam::Vec3::X).y - y).abs() < 1e-5, "t={t}: {q:?}");
+    }
+}
