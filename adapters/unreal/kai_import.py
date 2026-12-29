@@ -246,6 +246,10 @@ def measure_effects(m, actors, rows, ue, *, saved=None):
         return None
     label = next(a["label"] for a in targets if a["owner"] == "")
     actor = next(a for a in actors if a.get_actor_label() == label)
+    return measure_surface(actor, probe, ue)
+
+
+def measure_surface(actor, probe, ue):
     component = actor.get_component_by_class(ue.StaticMeshComponent)
     transform = component.get_world_transform()
     mesh = component.static_mesh
@@ -576,10 +580,11 @@ def transform_channels(section, ue):
     return result
 
 
-def bake_sequence(spec, destination, imported, cine, ue):
+def bake_sequence(spec, destination, imported, cine, ue, *, action=False, name=None):
     targets = bind_targets(spec, imported, cine, ue)
     tools = ue.AssetToolsHelpers.get_asset_tools()
-    seq = tools.create_asset("KaiSequence", destination, ue.LevelSequence, ue.LevelSequenceFactoryNew())
+    name = name or ("KaiFX" if action else "KaiSequence")
+    seq = tools.create_asset(name, destination, ue.LevelSequence, ue.LevelSequenceFactoryNew())
     require(seq is not None, "Failed to create Level Sequence")
     api = ue.MovieSceneSequenceExtensions
     frames = spec["frames"]
@@ -621,7 +626,8 @@ def bake_sequence(spec, destination, imported, cine, ue):
             frame = ue.FrameNumber(index)
             for channel, value in zip(channels, values):
                 channel.add_key(frame, value, time_unit=ue.MovieSceneTimeUnit.DISPLAY_RATE,
-                                interpolation=ue.MovieSceneKeyInterpolation.LINEAR)
+                                interpolation=(ue.MovieSceneKeyInterpolation.CONSTANT if action
+                                               else ue.MovieSceneKeyInterpolation.LINEAR))
         require(all(c.get_num_keys() == frames for c in channels), f"Incomplete keys: {label}")
     require(camera is not None, "Missing Cine Camera binding")
     cut = section_for(api.add_track(seq, ue.MovieSceneCameraCutTrack))
@@ -720,11 +726,11 @@ def prepare_preview(manifest, destination, assets, actors, ue):
     ue.log(f"Kai MRQ preview {destination}/KaiPreview, 1280x720 PNG, test lighting")
 
 
-def verify_sequence(spec, destination, actors, levels, ue):
+def verify_sequence(spec, destination, actors, levels, ue, *, action=False):
     """Open the saved level in a separate clean session. Evaluate every frame, without saving."""
     require(spec is not None, "Missing sequence")
-    require(levels.load_level(destination + "/KaiScene"), "Cannot reopen level")
-    seq = ue.load_asset(destination + "/KaiSequence")
+    require(levels.load_level(destination + ("/KaiAction" if action else "/KaiScene")), "Cannot reopen level")
+    seq = ue.load_asset(destination + ("/KaiFX" if action else "/KaiSequence"))
     require(seq is not None, "Cannot reopen sequence")
     editor = ue.LevelSequenceEditorBlueprintLibrary
     require(editor.open_level_sequence(seq), "Cannot open Sequencer")
@@ -757,6 +763,13 @@ def verify_sequence(spec, destination, actors, levels, ue):
             params.position_type = ue.MovieScenePositionType.FRAME
             params.frame = ue.FrameTime(frame_number=ue.FrameNumber(i))
             editor.set_local_position(params, ue.MovieSceneTimeUnit.DISPLAY_RATE)
+            if action and i in (9,10):
+                probe = spec["probe"]
+                if i==9:
+                    probe = dict(after_cm=probe["before_cm"],before_cm=probe["after_cm"])
+                measure_surface(targets["KaiMeshBefore" if i==9 else "KaiMesh000000"],probe,ue)
+                require(all(targets[name].get_editor_property("hidden") for name in spec["static_grains"]),
+                        "Static sample grains visible in action")
             for track in spec["tracks"]:
                 actor = targets[track["label"].replace("KaiCamera", "KaiCine")]
                 actual = (xyz(actor.get_actor_location()), xyz(actor.get_actor_forward_vector())
@@ -773,6 +786,237 @@ def verify_sequence(spec, destination, actors, levels, ue):
         editor.close_level_sequence()
 
 
+def alpine_pose(pose, camera):
+    """Shared world rotation in GLB xyzw. UE axes are -z, x, y.
+
+    >>> alpine_pose([[1,2,3],[0,0,0,1]], True)
+    [-300, 100, 200, 1, 0, 0, 0, 0, 1, 1, 1, 1]
+    >>> alpine_pose([[0,0,0],[0,0,0,0]], False)
+    Traceback (most recent call last):
+    ...
+    RuntimeError: Bad rotation
+    """
+    (a,b,c),(x,y,z,w) = pose
+    require(abs(x*x+y*y+z*z+w*w-1)<1e-5, "Bad rotation")
+    forward = ([1-2*(x*x+y*y),-2*(x*z+y*w),-2*(y*z-x*w)] if camera else
+               [-2*(x*z-y*w),1-2*(y*y+z*z),2*(x*y+z*w)])
+    up = [-2*(y*z+x*w),2*(x*y-z*w),1-2*(x*x+z*z)]
+    return [-100*c,100*a,100*b]+forward+up+[1,1,1]
+
+
+def alpine_tracks(m, transfer):
+    path = Path(os.environ["KAI_UNREAL_TRACKS"])
+    check_path(path)
+    require(path.stat().st_size < 8 << 20, "Large strip")
+    data = path.read_bytes()
+    require(hashlib.sha256(data).hexdigest() == os.environ["KAI_UNREAL_TRACKS_SHA"], "Changed strip")
+    strip = json.loads(data)
+    require(strip["transfer"] == transfer and strip["fps"] == 24 and len(strip["frames"]) == 120,
+            "Unexpected transfer or timing")
+    rows = strip["frames"][20:60]
+    camera, axe = "KaiCamera000008", "KaiMesh000004"
+    require(m["actors"][4]["owner"] == m["effects"]["impacts"][0]["input"]["node_id"]
+            and m["actors"][0]["owner"] == "" and m["time"] == 1.5, "Not the alpine scene")
+    tracks = {camera:[],axe:[],"KaiMesh000000":[],"KaiMeshBefore":[]}
+    points = []
+    for k,f in enumerate(rows,20):
+        require(abs(f["t"]-k/24)<1e-6 and f["marked"] is (k>=30), "Wrong exposure time")
+        tracks[camera].append(alpine_pose(f["cameras"][8],True))
+        tracks[axe].append(alpine_pose(f["axe"],False))
+        for label,active in (("KaiMesh000000",f["marked"]),("KaiMeshBefore",not f["marked"])):
+            tracks[label].append([0,0,0 if active else -100000,0,1,0,0,0,1,1,1,1])
+        particles = {}
+        for slot,(x,y,z),r in f["grains"]:
+            require(type(slot) is int and 0<=slot<144 and slot not in particles and 0<r<.005,
+                    "Invalid particle")
+            particles[slot] = [-100*z,100*x,100*y,0,1,0,0,0,1,r,r,r]
+        points.append(particles)
+    for slot in sorted(set().union(*points)):
+        tracks["KaiMeshFlight%03d"%slot] = [
+            p.get(slot,[0,0,-100000,0,1,0,0,0,1,.001,.001,.001]) for p in points]
+    for samples in tracks.values():
+        require(all(math.isfinite(x) and abs(x)<=1e6 for row in samples for x in row),"Nonfinite transform")
+    return dict(camera_label=camera,frames=len(rows),fps=24,probe=m["effects"]["probe"],
+                static_grains=[a["label"] for a in m["actors"] if a["owner"]=="@grain"],
+                tracks=[dict(label=k,samples=v) for k,v in tracks.items()])
+
+
+def alpine_sequence(m, transfer, destination, actors, levels, assets, ue):
+    spec = alpine_tracks(m,transfer)
+    if os.environ["KAI_UNREAL_ALPINE"]=="uecheck":
+        verify_sequence(spec,destination,actors,levels,ue,action=True)
+        return
+    pre = Path(os.environ["KAI_UNREAL_PATCH"])
+    check_path(pre)
+    require(pre.name=="snow.glb" and pre.stat().st_size < 16 << 20 and
+            hashlib.sha256(pre.read_bytes()).hexdigest()==os.environ["KAI_UNREAL_PATCH_SHA"], "Changed snow")
+    level = destination+"/KaiAction"
+    require(not any(assets.does_asset_exist(destination+"/"+name)
+                    for name in ("KaiAction","KaiFX","KaiMotion")), "Action exists")
+    require(levels.new_level_from_template(level,destination+"/KaiScene"),"Copy level failed")
+    original = list(actors.get_all_level_actors())
+    table = {a.get_actor_label():a for a in original}
+    patch = destination+"/Snow"
+    require(not assets.does_directory_exist(patch),"Patch already imported")
+    src = ue.InterchangeManager.create_source_data(str(pre))
+    args = ue.ImportAssetParameters(is_automated=True,replace_existing=False,import_level=levels.get_current_level())
+    manager = ue.InterchangeManager.get_interchange_manager_scripted()
+    require(manager.import_scene(patch,src,args),"Snow import failed")
+    added = [a for a in actors.get_all_level_actors() if a not in original]
+    orient_import(added,ue)
+    fresh = [a for a in added if a.get_component_by_class(ue.StaticMeshComponent)]
+    require(len(fresh)==1,"Expected one snow mesh")
+    fresh[0].set_actor_label("KaiMeshBefore")
+    mesh = fresh[0].get_component_by_class(ue.StaticMeshComponent).static_mesh
+    require(mesh.get_path_name().startswith(patch+"/"),"Unowned snow")
+    editor = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
+    settings = editor.get_nanite_settings(mesh)
+    settings.enabled = False
+    mesh.set_editor_property("allow_cpu_access",True)
+    editor.set_nanite_settings(mesh,settings,True)
+    require(assets.save_directory(patch,only_if_is_dirty=False),"Snow mesh")
+    # Reuse the imported particle mesh. Hide the original static sample in the new map only.
+    source = table["KaiMesh000072"].get_component_by_class(ue.StaticMeshComponent).static_mesh
+    for a in m["actors"]:
+        if a["owner"]=="@grain":
+            table[a["label"]].set_actor_hidden_in_game(True)
+    for track in spec["tracks"]:
+        if track["label"].startswith("KaiMeshFlight"):
+            particle = actors.spawn_actor_from_object(source,ue.Vector(),ue.Rotator())
+            particle.set_actor_label(track["label"])
+    cine = {spec["camera_label"]:table["KaiCine000008"]}
+    targets = bind_targets(spec,actors.get_all_level_actors(),cine,ue)
+    preview_lens(spec,targets,None,ue)
+    camera = table["KaiCine000008"].get_cine_camera_component()
+    settings = ue.CameraFocusSettings()
+    settings.focus_method = ue.CameraFocusMethod.MANUAL
+    settings.manual_focus_distance = 64
+    camera.set_editor_property("focus_settings",settings)
+    camera.set_editor_property("current_aperture",8.)
+    pp = camera.get_editor_property("post_process_settings")
+    pp.set_editor_property("auto_exposure_bias",1.5)
+    pp.set_editor_property("override_motion_blur_amount",True)
+    pp.set_editor_property("motion_blur_amount",0.)
+    camera.set_editor_property("post_process_settings",pp)
+    seq = bake_sequence(spec,destination,actors.get_all_level_actors(),cine,ue,action=True)
+    alpine_preset(destination,assets,ue,path=False)
+    require(levels.save_current_level() and assets.save_loaded_asset(seq,only_if_is_dirty=False),"Save action")
+    ue.log(f"Kai motion {spec['frames']} frames, {len(spec['tracks'])} tracks")
+
+
+def alpine_preset(destination, assets, ue, *, path, variant=None):
+    """Separate experimental outputs. Never replace the preview or substitute a pass."""
+    name, directory = ("KaiPath", "Path") if path else ("KaiMotion", "Motion")
+    if variant:
+        name, directory = "Kai"+variant, variant
+    render = ue.MoviePipelineDeferredPass_PathTracer if path else ue.MoviePipelineDeferredPassBase
+    require(not assets.does_asset_exist(destination + "/" + name), "Preset exists")
+    config = ue.AssetToolsHelpers.get_asset_tools().create_asset(
+        name, destination, ue.MoviePipelinePrimaryConfig, ue.MoviePipelinePrimaryConfigFactory())
+    require(config is not None, "Missing MRQ config")
+    for kind in (render, ue.MoviePipelineImageSequenceOutput_PNG):
+        require(config.find_or_add_setting_by_class(kind) is not None, "Missing pass")
+    aa = config.find_or_add_setting_by_class(ue.MoviePipelineAntiAliasingSetting)
+    aa.set_editor_property("override_anti_aliasing", True)
+    aa.set_editor_property("anti_aliasing_method", ue.AntiAliasingMethod.AAM_NONE)
+    aa.set_editor_property("spatial_sample_count", 64 if path else 8)
+    aa.set_editor_property("temporal_sample_count", 1)
+    aa.set_editor_property("engine_warm_up_count", 12)
+    aa.set_editor_property("render_warm_up_frames", True)
+    out = config.find_or_add_setting_by_class(ue.MoviePipelineOutputSetting)
+    out.output_resolution = ue.IntPoint(1280, 720)
+    out.output_directory = ue.DirectoryPath(
+        "{project_dir}Saved/MovieRenders/" + directory + "/" + destination.rsplit("/", 1)[-1])
+    out.file_name_format = "kai_{frame_number}"
+    out.override_existing_output = False
+    require(assets.save_loaded_asset(config, only_if_is_dirty=False), "Failed to save preset")
+    ue.log(f"Kai {name} render {render}, {aa.spatial_sample_count} spatial samples")
+
+
+def alpine_light(m, destination, actors, levels, assets, ue):
+    sample_cut(m)
+    spec = m["sequence"]
+    label = spec["camera_label"]
+    require(label == "KaiCamera000010", "Wrong shot")
+    require(not any(assets.does_asset_exist(destination+"/Kai"+name)
+                    for name in ("Ridge","Summit","Plate","Light")), "Light study exists")
+    require(levels.new_level_from_template(destination+"/KaiRidge", destination+"/KaiScene"),"Level")
+    table = {a.get_actor_label():a for a in actors.get_all_level_actors()}
+    cine = {label:table["KaiCine000010"]}
+    camera = cine[label].get_cine_camera_component()
+    post = camera.get_editor_property("post_process_settings")
+    require(post.get_editor_property("auto_exposure_method")==ue.AutoExposureMethod.AEM_MANUAL and
+            post.get_editor_property("override_auto_exposure_bias"), "Manual exposure required")
+    post.set_editor_property("auto_exposure_bias",2.5)
+    camera.set_editor_property("post_process_settings",post)
+    seq = bake_sequence(spec,destination,[],cine,ue,name="KaiSummit")
+    alpine_preset(destination,assets,ue,path=True,variant="Plate")
+    alpine_preset(destination,assets,ue,path=False,variant="Light")
+    require(levels.save_current_level() and assets.save_loaded_asset(seq,only_if_is_dirty=False),"Save")
+    ue.log("Kai ridge +2.5 EV")
+
+
+def alpine_collision(m, destination, actors, levels, ue):
+    """Query the two triangle surfaces in Chaos; neither level is saved."""
+    world = ue.get_editor_subsystem(ue.UnrealEditorSubsystem)
+    for stage,level,label in (("before_cm","KaiAction","KaiMeshBefore"),("after_cm","KaiScene","KaiMesh000000")):
+        require(levels.load_level(destination+"/"+level), "Level")
+        table = {a.get_actor_label():a for a in actors.get_all_level_actors()}
+        component = table[label].get_component_by_class(ue.StaticMeshComponent)
+        ue.log(f"Kai collision {label} {component.get_world_location()} {component.get_collision_profile_name()}")
+        table[label].set_actor_enable_collision(True)
+        component.set_collision_enabled(ue.CollisionEnabled.QUERY_ONLY)
+        component.set_collision_response_to_all_channels(ue.CollisionResponse.ECR_BLOCK)
+        x,y,z = m["effects"]["probe"][stage]
+        skip = [a for key,a in table.items() if key.startswith("KaiMesh") and key!=label]
+        hit = ue.SystemLibrary.line_trace_single(world.get_editor_world(),ue.Vector(x,y,z+30),
+            ue.Vector(x,y,z-30),ue.TraceTypeQuery.TRACE_TYPE_QUERY1,True,skip,ue.DrawDebugTrace.NONE,False)
+        require(hit is not None,"No collision "+stage)
+        data = ue.GameplayStatics.break_hit_result(hit)
+        ue.log(f"Kai trace {stage} {data[9].get_actor_label()} {data[5]}")
+        require(data[0] and data[9]==table[label] and math.dist(xyz(data[5]),[x,y,z])<.01, "Wrong collision")
+    ue.log("Kai collision surfaces verified")
+
+
+def alpine_spray(m, transfer, destination, actors, levels, assets, ue, probe):
+    event = m["effects"]["impacts"][0]["event"]
+    spec = alpine_tracks(m,transfer)
+    first = event["time_s"]*spec["fps"]-20
+    require(first==10 and event["preset"]=="powder","Unexpected event")
+    path = destination+"/KaiAction"
+    require(not any(assets.does_asset_exist(destination+"/Kai"+name)
+                    for name in ("Plume","Burst","Spray")), "Spray exists")
+    require(levels.load_level(path) if probe else levels.new_level_from_template(destination+"/KaiPlume",path),
+            "Action level")
+    table = {a.get_actor_label():a for a in actors.get_all_level_actors()}
+    cine = {spec["camera_label"]:table["KaiCine000008"]}
+    seq = bake_sequence(spec,destination,actors.get_all_level_actors(),cine,ue,action=True,name="KaiBurst")
+    system = ue.load_asset("/Niagara/DefaultAssets/Templates/Systems/DirectionalBurst")
+    require(isinstance(system,ue.NiagaraSystem),"Missing Niagara system")
+    x,y,z = event["point_m"]
+    a,b,c = event["normal"]
+    rotation = ue.MathLibrary.make_rot_from_z(ue.Vector(-c,a,b))
+    emitter = actors.spawn_actor_from_class(ue.NiagaraActor,ue.Vector(-100*z,100*x,100*y),rotation)
+    emitter.set_actor_label("KaiPowder")
+    emitter.set_actor_scale3d(ue.Vector(*([event["radius_m"]]*3)))
+    component = emitter.get_component_by_class(ue.NiagaraComponent)
+    component.set_auto_activate(False)
+    component.set_asset(system)
+    api = ue.MovieSceneSequenceExtensions
+    owner = api.add_possessable(seq,emitter)
+    binding = api.add_possessable(seq,component)
+    binding.set_parent(owner)
+    track = binding.add_track(ue.MovieSceneNiagaraSystemTrack)
+    section = ue.MovieSceneTrackExtensions.add_section(track)
+    ue.MovieSceneSectionExtensions.set_range(section,int(first),spec["frames"])
+    section.set_age_update_mode(ue.NiagaraAgeUpdateMode.DESIRED_AGE)
+    section.set_allow_scalability(False)
+    if not probe:
+        alpine_preset(destination,assets,ue,path=False,variant="Spray")
+        require(levels.save_current_level() and assets.save_loaded_asset(seq,only_if_is_dirty=False),"Save")
+    ue.log(f"Kai Niagara burst frame {first}, probe {probe}")
+
+
 def run():
     import unreal as ue
 
@@ -787,6 +1031,21 @@ def run():
     actors = ue.get_editor_subsystem(ue.EditorActorSubsystem)
     destination = "/Game/Kai/Transfer_" + transfer[:24]
     timed = manifest["format"] == "kai.unreal.v2"
+    experiment = os.environ.get("KAI_UNREAL_ALPINE")
+    if experiment in ("ueconfig", "uebake", "uecheck", "uegrade", "uechaos", "ueprobe", "uespray"):
+        require(timed and output.is_file() and assets.does_asset_exist(destination + "/KaiScene"),
+                "First import a timed shot")
+        if experiment == "ueconfig":
+            alpine_preset(destination, assets, ue, path=True)
+        elif experiment == "uegrade":
+            alpine_light(manifest,destination,actors,levels,assets,ue)
+        elif experiment == "uechaos":
+            alpine_collision(manifest,destination,actors,levels,ue)
+        elif experiment in ("ueprobe","uespray"):
+            alpine_spray(manifest,transfer,destination,actors,levels,assets,ue,experiment=="ueprobe")
+        else:
+            alpine_sequence(manifest, transfer, destination, actors, levels, assets, ue)
+        return
     verify = os.environ.get("KAI_UNREAL_VERIFY") == "1"
     preview = os.environ.get("KAI_UNREAL_PREVIEW") == "1"
     if verify:

@@ -569,6 +569,10 @@
         },
         {
           "file": "crates/kai-core/src/world/lens.rs",
+          "test": "film_rejects_eight_bit_preview_at_the_right_size"
+        },
+        {
+          "file": "crates/kai-core/src/world/lens.rs",
           "test": "only_a_decodable_png_of_the_requested_dimensions_can_be_published"
         },
         {
@@ -1401,6 +1405,10 @@
         {
           "file": "crates/kai-cli/tests/it/golden.rs",
           "test": "golden_project_v4_replays_the_same_impact_after_undo"
+        },
+        {
+          "file": "crates/kai-geom/src/impact.rs",
+          "test": "launch_numbers_survive_earlier_grains_landing"
         },
         {
           "file": "crates/kai-geom/src/impact.rs",

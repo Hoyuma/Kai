@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; media-src 'self' file:; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>風刻の峠 ─ 界 / KAI-SM03</title>
+<style>
+:root{color-scheme:dark;--gold:#ffc795;--line:#3a4856}
+*{box-sizing:border-box}
+body{margin:0;background:#0d1720;color:#ecf2f4;font:15px/1.75 system-ui,sans-serif}
+main{width:min(1320px,94vw);margin:auto;padding:32px 0 64px}
+header,nav,section,footer{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header,section{justify-content:space-between}
+h1,h2{font-family:"Yu Mincho",serif;letter-spacing:.12em;font-weight:500;margin:.22em 0}
+h1{font-size:clamp(30px,5vw,62px)}
+h2{font-size:23px}
+small,p{color:#adc0ce}
+small{letter-spacing:.12em}
+a{color:var(--gold);text-underline-offset:5px}
+nav{gap:7px;border-top:1px solid var(--line);padding:20px 0 8px}
+button{font:inherit;padding:7px 13px;border:1px solid var(--line);color:inherit;background:transparent;cursor:pointer;border-radius:4px}
+button[aria-pressed=true]{background:#ebeff0;color:#112333}
+figure{margin:0 auto 8px;position:relative;background:#081017;display:grid;place-items:center}
+#pair{position:relative;max-width:100%;line-height:0;touch-action:pan-y;cursor:ew-resize;--split:50%}
+img{width:auto;height:auto;display:block;max-width:100%;max-height:75vh;user-select:none;pointer-events:none}
+#left{position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+#bar{position:absolute;top:0;bottom:0;left:var(--split);width:1px;background:white;box-shadow:0 0 3px black}
+#bar:after{content:"◀　▶";display:block;width:56px;text-align:center;line-height:34px;position:absolute;top:50%;left:-28px;background:#0f1824bf;border:1px solid white;border-radius:20px;font-size:12px}
+footer{justify-content:center;padding:10px 0}
+input{width:min(52vw,500px);accent-color:var(--gold)}
+video{width:100%;max-height:78vh;display:block;background:#030909}
+article{border-top:1px solid var(--line);margin-top:36px;padding-top:18px}
+.plates{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));gap:16px}
+.plates img{width:100%;margin:8px 0}
+@media(max-width:560px){body{font-size:13px}main{padding-top:16px}button{padding:6px 10px}section{gap:3px}img{max-height:68vh}}
+</style>
+<main>
+<header><div><small>界　/　KAI-SM03　 ·　 3,300 M</small><h1>風刻の峠</h1></div><a href="#reel">本編を見る ↓</a></header>
+<nav aria-label="視点"></nav>
+<section><h2 id="title"></h2><small id="info"></small><a id="print">本撮り PNG ↗</a></section>
+<figure><div id="pair"><img id="right" alt="本撮り"><img id="left" alt="原形"><i id="bar"></i></div></figure>
+<footer><button id="old">原形</button><input aria-label="境界の位置" type="range" min="0" max="100" value="50"><button id="new">本撮り</button></footer>
+<p>境界を動かして同じ場所を比べられます。左は旧形状と材質を同じ Cycles で撮り直した対照、右は地形・被覆・材質・霞を調整した研究版です。縦位置は添付写真の構図を推定して再撮影し、両方で帽子と氷を外しました。スマホの配信画像そのものではありません。比較は JPEG、原寸は 16 bit PNG です。</p>
+<!--ORIGINAL-->
+<article id="reel"><small>MOTION　 /　24 FPS</small><h2>風刻の峠</h2>
+<video controls playsinline preload="metadata" src="Wind.mp4"></video>
+<p>同じ世界を複数のカメラから撮影した無音の映像です。カットごとに時間を選び、打ち込みから接点の寄りまでを同じ時計でつないでいます。</p>
+<a href="Wind.mp4">本編を開く</a>　<a href="Strike.mp4">接触の試写</a></article>
+<article><small>WORKBENCH　 /　1.500 S</small><h2>編地と影を見る</h2>
+<div class="plates"><!--DRAFT--></div>
+<p>同じ世代と視点。界の軽量・高画質は 1280 × 720、本撮りは 1920 × 1080。編み目の輪郭、裾と雪の隙間、日陰の青、奥のぼけを見比べられます。</p></article>
+<article><small>UNREAL ENGINE　 /　5.9</small><h2>雪面の衝撃</h2>
+<video controls playsinline preload="none" src="MRQ.mp4"></video>
+<p>同じ接触を Unreal のカメラから 40 コマ撮影。地形は接触の前後で交換し、降雪と飛散は同じ識別番号の粒を追跡します。粒は独立したメッシュです。</p>
+<a href="MRQ.mp4">MRQ 版を開く</a><!--SPRAY-->
+<h2>朝の稜線</h2>
+<div class="plates"><!--PLATES--></div>
+<p>上の比較の「山の背」と同じ朝。露出を上げると、元の地形では雪と岩の三角形の境が両方のエンジン設定で顕著です。露出の数値は Cycles と直接は比較できません。</p></article>
+</main>
+<script>
+const items=/*SERIES*/[], q=s=>document.querySelector(s), pair=q('#pair'), slider=q('input')
+function split(n){slider.value=n;pair.style.setProperty('--split',slider.value+'%');q('#bar').hidden=+slider.value===0||+slider.value===100}
+function choose(n){
+ const [title,info,old,master,file]=items[n]
+ q('#title').textContent=title;q('#info').textContent=info
+ q('#right').src=master;q('#left').src=old;q('#print').href=file
+ document.querySelectorAll('nav button').forEach((b,i)=>b.setAttribute('aria-pressed',i===n))
+ split(50)
+}
+items.forEach(([title],i)=>{const b=document.createElement('button');b.textContent=title;b.onclick=()=>choose(i);q('nav').append(b)})
+slider.oninput=()=>split(slider.value)
+q('#old').onclick=()=>split(100);q('#new').onclick=()=>split(0)
+function drag(e){const r=pair.getBoundingClientRect();split(100*(e.clientX-r.left)/r.width)}
+pair.onpointerdown=e=>{pair.setPointerCapture(e.pointerId);drag(e)}
+pair.onpointermove=e=>{if(pair.hasPointerCapture(e.pointerId))drag(e)}
+if(items.length)choose(0)
+</script>
+</html>

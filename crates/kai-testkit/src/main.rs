@@ -33,8 +33,8 @@ fn main() {
         if req["lens"].is_object() {
             let w = req["width"].as_u64().unwrap() as u32;
             let h = req["height"].as_u64().unwrap() as u32;
-            let image = kai_core::geom::Image::new(w, h, vec![80; (w * h * 4) as usize]);
-            fs::write("render.png", image.encode().unwrap().1).unwrap();
+            let bytes = kai_core::geom::Image::rgb16_png(w, h, &vec![20560; (w * h * 3) as usize]).unwrap();
+            fs::write("render.png", bytes).unwrap();
             fs::write("report.json", json!({"ok": true, "device": "fake"}).to_string()).unwrap();
             return;
         }

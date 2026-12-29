@@ -969,6 +969,8 @@ fn e2e_world_cycles_focus_changes_the_edge_on_the_same_camera() {
         assert_eq!(r["generation"], 2);
         assert_eq!(r["lens"]["focus_distance_m"], focus);
         let bytes = std::fs::read(store.path(r["path"].as_str().unwrap()).unwrap()).unwrap();
+        assert_eq!(r["png_bits_per_channel"], 16);
+        assert_eq!(bytes[24], 16);
         let img = kai_core::geom::Image::decode(&bytes, 192 * 128 * 4).unwrap();
         assert_eq!((img.width, img.height), (192, 128));
         let mean = |x: usize| (32..96).map(|y| img.rgba[4 * (y * 192 + x)] as f32).sum::<f32>() / 64.0;

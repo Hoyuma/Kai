@@ -496,6 +496,8 @@ def world(req):
     view.view_transform, view.look, view.exposure, view.gamma = "Khronos PBR Neutral", "None", req["exposure_ev"], 1.0
     progress(0.2, "レンダリング中 (%s)" % (device or "CPU"))
     r.image_settings.file_format = "PNG"
+    if lens is not None:
+        r.image_settings.color_depth = "16"
     r.filepath = os.path.abspath("render.png")
     try:
         bpy.ops.render.render(write_still=True)
@@ -626,11 +628,465 @@ def movie(req):
     return {"blender": bpy.app.version_string, "warnings": []}
 
 
+def alpine_relief(scene):
+    """Recover a continuous upper surface from the three authored layers, in metres."""
+    import numpy as np
+    layers = [scene.objects["KaiMesh%06d" % i] for i in range(1, 4)]
+    points = []
+    for obj in layers:
+        data = obj.data
+        xyz = np.empty(len(data.vertices)*3, dtype=np.float32)
+        data.vertices.foreach_get("co", xyz)
+        points.append(xyz.reshape(-1, 3))
+    # The bed has all the faces. Snow/ice are indexed subsets on the same horizontal lattice.
+    bed = layers[0].data
+    indices = np.empty(len(bed.loops), dtype=np.int32)
+    bed.loops.foreach_get("vertex_index", indices)
+    p = np.concatenate(points)
+    xy, inverse = np.unique(p[:, :2], axis=0, return_inverse=True)
+    inverse = inverse.ravel()
+    heights = np.full(len(xy), -np.inf, dtype=np.float32)
+    np.maximum.at(heights, inverse, p[:, 2])
+    faces = inverse[indices].reshape(-1, 3)
+    if len(xy) != 345*1024 or len(faces) != 344*2048:
+        raise ValueError(("unknown ridge", len(xy), len(faces)))
+    # Linear triangle split shares the midpoint between adjacent faces.
+    edge = np.column_stack((faces.ravel(), np.roll(faces, -1, axis=1).ravel()))
+    edge.sort(axis=1)
+    pairs, index = np.unique(edge, axis=0, return_inverse=True)
+    a,b,c = faces.T
+    u,v,w = index.reshape(-1,3).T + len(xy)
+    faces = np.vstack([np.column_stack(f) for f in ((a,u,w),(u,b,v),(w,v,c),(u,v,w))])
+    xy = np.vstack((xy,xy[pairs].mean(axis=1)))
+    heights = np.concatenate((heights,heights[pairs].mean(axis=1)))
+    # Fractures cut obliquely across the contour, with extra relief on exposed shoulders.
+    x,y = xy.T
+    d = np.hypot(x,y)
+    band = np.clip((d-24)/300,0,1)
+    joint = x + .29*y + .24*heights + 5*np.sin(y*.064+x*.075) + 1.1*np.sin(y*.24+x*.51)
+    heights += band*(7.5*(.61-abs(np.sin(.18*joint)))+2.3*(.5-abs(np.sin(.55*joint+.063*heights))))
+    # Offset fracture walls sideways too. The earlier vertical-only profile made curtain folds.
+    shear = np.sin(.068*x+.045*y+.17*heights)+.28*np.sin(.47*x-.55*heights)
+    xy[:,0] += band*(1.32*shear+.83*np.sin(y*.33+heights*.14))
+    xy[:,1] += band*(.92*shear+1.23*np.sin(x*.24-heights*.18))
+    surf = bpy.data.meshes.new("SM03 summit")
+    surf.vertices.add(len(xy))
+    surf.vertices.foreach_set("co", np.column_stack((xy, heights)).ravel())
+    surf.loops.add(faces.size)
+    surf.loops.foreach_set("vertex_index", faces.ravel().astype(np.int32))
+    surf.polygons.add(len(faces))
+    surf.polygons.foreach_set("loop_start", np.arange(0, faces.size, 3, dtype=np.int32))
+    surf.polygons.foreach_set("use_smooth", np.ones(len(faces), dtype=bool))
+    surf.update()
+    ridge = bpy.data.objects.new("KAI-SM03", surf)
+    scene.collection.objects.link(ridge)
+    for obj in layers:
+        obj.hide_render = True
+    # Stop displacement at the contact grid. Add progressively larger fractures out at the cirques.
+    d = np.max(np.abs(xy), axis=1)
+    for j, (near, far) in enumerate(((5, 11), (12, 110), (50, 300))):
+        mask = ridge.vertex_groups.new(name="erosion%d" % j)
+        band = np.rint(np.clip((d-near)/(far-near), 0, 1)*64)
+        for k in range(1,65):
+            mask.add(np.flatnonzero(band==k).tolist(), k/64, 'REPLACE')
+    for j, scale, strength in ((2, 6.3, 6.7), (1, 1.7, 1.4), (0, .26, .20)):
+        t = bpy.data.textures.new("gneiss", "CLOUDS")
+        t.noise_type, t.noise_basis, t.noise_scale, t.noise_depth = "HARD_NOISE","IMPROVED_PERLIN",scale, 3
+        mod = ridge.modifiers.new("joint", "DISPLACE")
+        mod.texture, mod.texture_coords, mod.direction = t, "GLOBAL", "Z"
+        mod.vertex_group, mod.strength, mod.mid_level = "erosion%d"%j, strength, .30
+    snow = scene.objects["KaiMesh000000"]
+    xyz = np.empty(len(snow.data.vertices)*3,dtype=np.float32)
+    snow.data.vertices.foreach_get("co",xyz)
+    x,y,z = xyz.reshape(-1,3).T
+    r = np.hypot(x,y)
+    wind = np.sin(5*y+2*x+1.4*np.sin(2.3*x)+.72*np.sin(6*y+1.7*x))
+    edge = np.clip((5-np.maximum(abs(x),abs(y)))*1.6,0,1)
+    z += edge*np.clip((r-.16)*1.7,0,1)*(.017*wind+.009*np.sin(13*y-4*x+wind))
+    z += edge*np.clip((y-1)*.31,0,1)*(.14+.125*np.cos(x*3.2+y*2.3)+.085*np.sin(y*4.7+x))
+    snow.data.vertices.foreach_set("co",xyz)
+    snow.data.update()
+    sub = snow.modifiers.new("fine drift", "SUBSURF")
+    sub.subdivision_type, sub.render_levels = "SIMPLE", 1
+    tex = bpy.data.textures.new("sastrugi","CLOUDS")
+    tex.noise_scale, tex.noise_depth, tex.noise_basis = .17, 3, "IMPROVED_PERLIN"
+    mod = snow.modifiers.new("drift", "DISPLACE")
+    mod.direction, mod.texture, mod.texture_coords, mod.strength = "Z", tex, "GLOBAL", .043
+    safe = snow.vertex_groups.new(name="away from impact")
+    strength = np.clip((r-.148)*4,0,1)*edge
+    strength = np.rint(64*strength*strength*(3-2*strength))
+    for k in range(1,65):
+        safe.add(np.flatnonzero(strength==k).tolist(),k/64,"REPLACE")
+    mod.vertex_group = safe.name
+    axe = scene.objects["KaiMesh000004"]
+    bevel = axe.modifiers.new("forged edge","BEVEL")
+    bevel.width, bevel.segments = .00068, 3
+    seen = set()
+    for j in range(5,71):
+        rock = scene.objects["KaiMesh%06d"%j].data
+        if rock in seen:
+            continue
+        seen.add(rock)
+        bm = bmesh.new()
+        bm.from_mesh(rock)
+        bmesh.ops.remove_doubles(bm,verts=list(bm.verts),dist=.00001)
+        for f in bm.faces:
+            f.smooth = True
+        bm.to_mesh(rock)
+        bm.free()
+        rock.materials.clear()
+        rock.materials.append(alpine_material("岩",False))
+    return ridge
+
+
+def alpine_material(name, dawn):
+    mat = bpy.data.materials.new("SM03 "+name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nodes, link = nt.nodes, nt.links.new
+    shader = nodes.get("Principled BSDF")
+
+    def node(kind, *args):
+        n = nodes.new("ShaderNode"+kind)
+        for i, val in enumerate(args):
+            if isinstance(val, bpy.types.NodeSocket):
+                link(val,n.inputs[i])
+            else:
+                n.inputs[i].default_value = val
+        return n
+
+    def calc(op,a,b):
+        n = node("Math",a,b)
+        n.operation = op
+        return n.outputs[0]
+
+    def mix(f,a,b):
+        return node("MixRGB",f,a,b).outputs[0]
+
+    def set_input(key, val):
+        if isinstance(val,bpy.types.NodeSocket):
+            link(val,shader.inputs[key])
+        else:
+            shader.inputs[key].default_value = val
+
+    geo = node("NewGeometry")
+    pos = geo.outputs["Position"]
+
+    def noise(freq, depth=4, ratio=None, vector=pos):
+        if ratio:
+            n = node("VectorMath",vector,ratio)
+            n.operation = "MULTIPLY"
+            vector = n.outputs[0]
+        n = node("TexNoise",vector)
+        n.inputs["Scale"].default_value = freq
+        n.inputs["Detail"].default_value = depth
+        n.inputs["Roughness"].default_value = .63
+        return n.outputs[0]
+
+    def bump(h, strength, distance):
+        n = node("Bump")
+        link(h,n.inputs["Height"])
+        n.inputs["Strength"].default_value = strength
+        n.inputs["Distance"].default_value = distance
+        link(n.outputs[0],shader.inputs["Normal"])
+
+    def ramp(t, low, high):
+        n = node("ValToRGB",t)
+        n.color_ramp.elements[0].position = low
+        n.color_ramp.elements[1].position = high
+        return n.outputs[0]
+
+    snow = (.78,.86,.96,1)
+    if name == "massif" or name.startswith("岩"):
+        far = name=="massif"
+        scale = 1 if far else 64
+        strata = noise(.39*scale,6,(1,1.7,4))
+        joint = noise(1.8*scale,4,(2,1,.55))
+        vein = ramp(calc("ADD",calc("MULTIPLY",joint,.36),strata),.52,.86)
+        stone = mix(vein,(.014,.013,.015,1),(.16,.135,.115,1))
+        up = node("SeparateXYZ",geo.outputs["Normal"]).outputs[2]
+        cover = calc("ADD",up,calc("MULTIPLY",strata,.72))
+        cover = calc("ADD",cover,calc("MULTIPLY",joint,.52))
+        if far:
+            ribs = noise(.096,5,(1.8,1.3,.4))
+            cover = calc("ADD",cover,calc("MULTIPLY",calc("SUBTRACT",ribs,.5),1.05))
+        cover = ramp(calc("MULTIPLY",cover,.5),.579 if far else .611,.61 if far else .662)
+        set_input("Base Color",mix(cover,stone,snow))
+        set_input("Roughness",.72)
+        bump(mix(cover,vein,calc("MULTIPLY",strata,.34)),.78,.78/scale)
+    elif name in ("地表","雪","雪粒"):
+        drift = noise(23,5,(.6,1.9,1))
+        grain = noise(590,2)
+        h = calc("ADD",drift,calc("MULTIPLY",grain,.31))
+        set_input("Base Color",mix(drift,(.47,.65,.83,1),(.95,.97,1,1)))
+        set_input("Roughness",mix(grain,(.24,)*3+(1,),(.88,)*3+(1,)))
+        set_input("IOR",1.31)
+        set_input("Subsurface Weight",.105)
+        set_input("Subsurface Scale",.006)
+        set_input("Subsurface Radius",(.45,.74,1))
+        bump(h,.86,.013)
+    elif name.startswith(("Merino","Fleece")):
+        f = noise(510,2,(1,1,3))
+        base = (.53,.018,.005,1) if name.startswith("Merino") else (.96,.58,.19,1)
+        set_input("Base Color",mix(f,tuple(v*.28 for v in base),base))
+        set_input("Roughness",.85)
+        set_input("Sheen Weight",.48)
+        bump(f,.88,.00095)
+    elif name=="Nickel steel":
+        f = noise(222,3,(.16,3,5),node("TexCoord").outputs["Object"])
+        set_input("Base Color",(.29,.315,.35,1))
+        set_input("Metallic",1)
+        set_input("Roughness",mix(f,(.09,.09,.09,1),(.47,.47,.47,1)))
+        bump(f,.45,.00012)
+    elif name=="Serac":
+        set_input("Base Color",(.28,.64,.81,1))
+        set_input("IOR",1.31)
+        set_input("Transmission Weight",.68)
+        set_input("Roughness",.23)
+        bump(noise(60,3),.7,.003)
+    else:
+        raise ValueError(name)
+    # Beer extinction along the primary ray only. No tint on the reflected light.
+    if name=="massif":
+        ray = node("LightPath")
+        trans = calc("POWER", math.e,calc("MULTIPLY",ray.outputs["Ray Length"],-3.912/(6500 if dawn else 4000)))
+        haze = calc("MULTIPLY",ray.outputs["Is Camera Ray"],calc("SUBTRACT",1,trans))
+        scatter = node("Emission",(.43,.37,.53,1) if dawn else (.36,.49,.76,1),.34 if dawn else .78)
+        out = node("MixShader",haze,shader.outputs[0],scatter.outputs[0])
+        link(out.outputs[0],nodes.get("Material Output").inputs[0])
+    return mat
+
+
+def alpine_fibres(sc):
+    """Seeded fine ribbon tufts attached to the actual wool faces, in local coordinates."""
+    import numpy as np
+    cap = sc.objects["KaiMesh000071"]
+    data = cap.data
+    xyz = np.empty(len(data.vertices)*3, np.float32)
+    data.vertices.foreach_get("co",xyz)
+    xyz = xyz.reshape(-1,3)
+    faces = np.array([p.vertices[:] for p in data.polygons
+                      if data.materials[p.material_index].name.startswith("SM03 Merino")])
+    a,b,c = xyz[faces.T]
+    normals = np.cross(b-a,c-a)
+    area = np.linalg.norm(normals,axis=1)
+    rng = np.random.default_rng(3357)
+    count = 87000
+    ix = rng.choice(len(a),count,p=area/area.sum())
+    n = normals[ix]/area[ix,None]
+    u = (b-a)[ix]
+    u /= np.maximum(1e-8,np.linalg.norm(u,axis=1,keepdims=True))
+    v = np.cross(n,u)
+    p = (xyz[faces[ix]]*rng.dirichlet([1.,1.,1.],count)[:,:,None]).sum(axis=1)
+    angle = rng.uniform(0,2*math.pi,(count,1))
+    across = (.00004 + .00006*rng.random((count,1)))*(np.cos(angle)*u+np.sin(angle)*v)
+    length = rng.uniform(.0003,.0027,(count,1))
+    tip = p+length*(np.sin(angle)*u-np.cos(angle)*v+.48*n)
+    strands = np.stack((p-across,p+across,tip),axis=1).astype(np.float32)
+    mesh = bpy.data.meshes.new("Nap")
+    mesh.vertices.add(count*3)
+    mesh.vertices.foreach_set("co",strands.ravel())
+    mesh.loops.add(count*3)
+    mesh.loops.foreach_set("vertex_index",np.arange(3*count,dtype=np.int32))
+    mesh.polygons.add(count)
+    mesh.polygons.foreach_set("loop_start",np.arange(0,count*3,3,dtype=np.int32))
+    mesh.update()
+    mesh.materials.append(data.materials[0])
+    wool = bpy.data.objects.new("Nap",mesh)
+    sc.collection.objects.link(wool)
+    wool.parent = cap
+
+
+def alpine_motion(sc, meta, strip):
+    # Positions in Kai metres. Particle geometry is a shared unit sphere.
+    axe = sc.objects["KaiMesh000004"]
+    land = sc.objects["KaiMesh000000"]
+    land.shape_key_add(name="Imprint")
+    clean = land.shape_key_add(name="Before impact")
+    normal = meta["effects"]["impacts"][0]["event"]["normal"]
+    for v in clean.data:
+        x,y,z = v.co
+        if x*x+y*y <= .145**2:
+            v.co.z = (normal[2]*y-normal[0]*x)/normal[1]
+    grains = {}
+    source = None
+    for a in meta["actors"]:
+        if a["owner"]=="@grain":
+            particle = sc.objects[a["label"]]
+            particle.hide_render = True
+            source = particle.data
+    if source is None:
+        raise ValueError("grain mesh missing")
+    for slot in {row[0] for f in strip for row in f["grains"]}:
+        particle = bpy.data.objects.new("Particle %d"%slot,source)
+        sc.collection.objects.link(particle)
+        grains[slot] = particle
+
+    def move(o, pose, camera):
+        xyz, (x,y,z,w) = pose
+        local = TO_BLENDER @ Matrix.LocRotScale(Vector(xyz),Quaternion((w,x,y,z)),None)
+        o.matrix_world = local if camera else local @ TO_KAI
+
+    def apply(i,k):
+        frame = strip[k]
+        move(sc.camera,frame["cameras"][i],True)
+        move(axe,frame["axe"],False)
+        value = 0 if frame["marked"] else 1
+        if clean.value != value:
+            clean.value = value
+        active = set()
+        for slot,(x,y,z),radius in frame["grains"]:
+            p = grains[slot]
+            p.location = (x,-z,y)
+            p.scale = (radius,)*3
+            active.add(slot)
+        for slot,p in grains.items():
+            if p.hide_render == (slot in active):
+                p.hide_render = slot not in active
+        bpy.context.view_layer.update()
+
+    return apply
+
+
+def alpine(req):
+    from pathlib import Path
+    import hashlib
+    import shutil
+    import time
+
+    def digest(path):
+        with path.open("rb") as f:
+            return hashlib.file_digest(f,"sha256").hexdigest()
+
+    if os.environ.get("KAI_TURN_HELD")!="1" or not os.environ.get("KAI_LAB_LOCK"):
+        raise ValueError("Use cargo xtask alpine")
+    plan_hash = digest(Path("plan.json"))
+    if digest(Path(__file__))!=req["worker"] or digest(Path(bpy.app.binary_path))!=req["blender"]:
+        raise ValueError("Worker changed")
+    path = Path(req["base"])
+    meta = json.loads(path.read_bytes())
+    glb = path.with_name("scene.glb")
+    if digest(path)!=req["transfer"] or digest(glb)!=meta["glb_sha256"]:
+        raise ValueError("manifest")
+    clear_scene()
+    bpy.ops.import_scene.gltf(filepath=str(glb))
+    sc = bpy.context.scene
+    env = meta["environment"]
+    dawn = env["sun_elevation_deg"] < 10
+    if req["style"]!="raw":
+        ridge = alpine_relief(sc)
+        ridge.data.materials.append(alpine_material("massif",dawn))
+        mats = {}
+        for obj in sc.objects:
+            if obj.type!="MESH" or obj.hide_render:
+                continue
+            for slot in obj.material_slots:
+                name = slot.material.name
+                if name.startswith("Merino") or name in ("地表","雪","雪粒","Nickel steel","Serac","Fleece"):
+                    if name not in mats:
+                        mats[name] = alpine_material(name,dawn)
+                    slot.material = mats[name]
+        if dawn:
+            alpine_fibres(sc)
+    if not dawn:
+        # Photograph the original composition before the SM02 accessory was placed.
+        sc.objects["KaiMesh000071"].hide_render = True
+    motion = None
+    if req.get("tracks"):
+        tracks = Path(req["tracks"])
+        if digest(tracks)!=req["strip_sha"]:
+            raise ValueError("Motion strip changed")
+        strip = json.loads(tracks.read_bytes())
+        if strip["transfer"]!=req["transfer"] or strip["fps"]!=24:
+            raise ValueError("Different shot")
+        motion = alpine_motion(sc,meta,strip["frames"])
+    tex = bpy.data.worlds.new("Alpine sky")
+    sc.world = tex
+    tex.use_nodes = True
+    nt = tex.node_tree
+    sky = nt.nodes.new("ShaderNodeTexSky")
+    el, az = map(math.radians,(env["sun_elevation_deg"],env["sun_azimuth_deg"]))
+    sky.sun_disc = False
+    sky.sun_elevation, sky.sun_rotation, sky.altitude = el, math.pi-az, env["altitude_m"]
+    sky.aerosol_density = env["aerosol"]
+    bg = nt.nodes.get("Background")
+    nt.links.new(sky.outputs[0],bg.inputs[0])
+    bg.inputs[1].default_value = (.115 if dawn else .19)*env["sky_intensity"]
+    sun = bpy.data.lights.new("Sun","SUN")
+    sun.energy, sun.angle = (10 if dawn else 9)*env["sun_intensity"], math.radians(.53)
+    sun.color = (1,.445,.19) if dawn else (1,.896,.77)
+    ob = bpy.data.objects.new("Sun",sun)
+    sc.collection.objects.link(ob)
+    direction = Vector((math.sin(az)*math.cos(el),-math.cos(az)*math.cos(el),math.sin(el)))
+    ob.rotation_euler = (-direction).to_track_quat("-Z","Y").to_euler()
+    r = sc.render
+    r.resolution_x, r.resolution_y, r.resolution_percentage = req["width"],req["height"],100
+    r.image_settings.file_format = "PNG"
+    r.image_settings.color_depth = "16"
+    r.image_settings.color_mode = "RGB"
+    r.image_settings.compression = 15
+    r.use_persistent_data = True
+    device = use_cycles(sc,req["samples"])
+    if not device or "OPTIX" not in device:
+        raise ValueError("OptiX required")
+    hardware = Path("device.json")
+    hardware_id = dict(device=device,version=bpy.app.version_string,build=bpy.app.build_hash.decode())
+    if hardware.exists():
+        if json.loads(hardware.read_bytes())!=hardware_id:
+            raise ValueError("Different renderer")
+    else:
+        with hardware.open("x",encoding="utf8") as f:
+            json.dump(hardware_id,f)
+    sc.cycles.use_adaptive_sampling = False
+    sc.cycles.max_bounces, sc.cycles.diffuse_bounces = 8, 4
+    sc.view_settings.view_transform = "AgX"
+    sc.view_settings.look = "AgX - Medium High Contrast"
+    focus = {6:.74,7:.49,8:.64,9:1.00,12:.61}
+    r.fps = 24
+    for i in req["cameras"]:
+        cam = sc.objects["KaiCamera%06d"%i]
+        sc.camera = cam
+        c = meta["cameras"][i]
+        cam.data.sensor_fit = "VERTICAL"
+        cam.data.sensor_height, cam.data.lens = c["sensor_height_mm"], c["focal_length_mm"]
+        cam.data.clip_start, cam.data.clip_end = c["near_m"], 10000
+        cam.data.dof.use_dof = i in focus
+        cam.data.dof.focus_distance = focus.get(i,150)
+        cam.data.dof.aperture_fstop = 14 if i in (7,9) else 8
+        sc.view_settings.exposure = c["exposure_ev"] - (2.95 if dawn else 2.65)
+        for k in range(*req["ranges"][str(i)]):
+            key = "%02d-%04d"%(i,k)
+            record = Path(key+".json")
+            if record.exists():
+                previous = json.loads(record.read_bytes())
+                if digest(Path(previous["file"]))!=previous["sha256"]:
+                    raise ValueError("frame damaged "+key)
+                continue
+            if Path("STOP").exists():
+                raise InterruptedError(key)
+            if shutil.disk_usage(".").free < 10*2**30 + 12*req["width"]*req["height"]:
+                raise OSError("space")
+            if motion is not None:
+                motion(i,k)
+            start = time.monotonic()
+            target = Path(key+"-%d.png"%time.time_ns())
+            r.filepath = str(target.absolute())
+            bpy.ops.render.render(write_still=True)
+            result = dict(file=target.name,plan=plan_hash,sha256=digest(target),seconds=time.monotonic()-start,
+                          camera=i,frame=k,position=list(cam.location),lens=cam.data.lens,
+                          device=device,samples=sc.cycles.samples,exposure=sc.view_settings.exposure)
+            temp = target.with_suffix(".part")
+            temp.write_text(json.dumps(result),encoding="utf8")
+            temp.rename(record)
+            print(result,flush=True)
+    return {"device":device}
+
+
 def main():
     with open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8") as f:
         req = json.load(f)
     try:
-        report = {"generate": generate, "convert": convert, "render": render, "world": world, "movie": movie}[req["mode"]](req)
+        report = {"alpine": alpine, "generate": generate, "convert": convert, "render": render, "world": world, "movie": movie}[req["mode"]](req)
         report["ok"] = True
     except Exception as e:  # 理由を界へ返してから失敗で終わる
         with open("report.json", "w", encoding="utf-8") as f:

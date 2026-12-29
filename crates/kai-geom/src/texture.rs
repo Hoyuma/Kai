@@ -48,6 +48,18 @@ impl Image {
         Ok(Self { width: w, height: h, rgba, encoded: Some((mime, bytes.to_vec())) })
     }
 
+    /// 16 bit/チャンネルの撮影試料を、RGBA8 を介さずに符号化する。
+    pub fn rgb16_png(width: u32, height: u32, samples: &[u16]) -> Result<Vec<u8>, GeomError> {
+        if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE || samples.len() != width as usize * height as usize * 3 {
+            return Err(GeomError::new("invalid_argument", "RGB16 の寸法と標本数を確認してください"));
+        }
+        let bytes: Vec<_> = samples.iter().flat_map(|v| v.to_ne_bytes()).collect();
+        let mut out = Cursor::new(Vec::new());
+        image::write_buffer_with_format(&mut out, &bytes, width, height, image::ExtendedColorType::Rgb16, image::ImageFormat::Png)
+            .map_err(|e| GeomError::new("internal", e.to_string()))?;
+        Ok(out.into_inner())
+    }
+
     pub fn encode(&self) -> Result<(&'static str, Vec<u8>), GeomError> {
         if let Some((m, b)) = &self.encoded {
             return Ok((m, b.clone()));
