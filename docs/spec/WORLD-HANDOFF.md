@@ -1,5 +1,15 @@
 # 世界構築と Unreal 連携への引き継ぎ
 
+## 第2セッション終了後の再開手順
+
+[作品棚の登録結果と検証範囲](../research/summit-exchange.md#pc-作品棚への引き継ぎ)を読む。Unreal では [ADR 0053](../adr/0053-unreal-sample.md) により時刻指定の 1 コマまで交換できる。連続する動的 VFX は引き続き拒否する。
+
+次期の高度化は VFX 担当の区切りと利用者からの次期依頼を確認してから始める。インストール版の MCP で `project_list` → `world_list` → `world_inspect`（`include_keyframes=true`）の順に確認する。KAI-SM01 の世代 7 を非公開台帳の世界 ID・head・モデル固定版と照合し、別の作業用コピーで研究する。KAI-R12 は比較用に保護する。
+
+---
+
+以下は PR #31 時点の記録。当時の未対応範囲と区別する。
+
 2026-12-29　[PR #31](https://github.com/Hoyuma/Kai/pull/31) の統合対象。#30 の実験は [雪山の引き継ぎ](../research/summit-handoff.md)、実装後の計測と失敗は [KAI-CE01〜04](../research/README.md#接触物理vfx) を参照する。
 
 ## 開始時に確認すること
