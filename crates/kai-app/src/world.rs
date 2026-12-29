@@ -78,6 +78,7 @@ pub struct Studio {
     pub grab: Option<(String, Vec3, Transform)>,
     moved: Option<(String, Transform)>,
     pub new_name: Option<String>,
+    pub effects: Option<crate::motion::EffectsTab>,
     failed: Option<WorldRef>,
     fit: bool,
     pub problems: Vec<String>,
@@ -104,6 +105,9 @@ impl Studio {
             }
             let at: HashMap<String, Mat4> = world_matrices(&nodes, time).into_iter().map(|(id, m)| (id.to_string(), m)).collect();
             f.preview_move(&at);
+        }
+        if let Some(t) = time {
+            f.apply_conditions(s, t);
         }
         Some(f)
     }
@@ -666,6 +670,9 @@ impl App {
 
     fn sky_ui(&mut self, ui: &mut egui::Ui, mut s: WorldState) {
         section(ui, "空と太陽");
+        if ui.button("風・重力・降雪…").clicked() {
+            self.studio.effects = Some(crate::motion::EffectsTab::Weather);
+        }
         let e = &mut s.environment;
         let mut t = Touch::default();
         let mut by_time = e.time.is_some();
@@ -782,6 +789,9 @@ impl App {
                     let here = std::mem::discriminant(&t.relief) == std::mem::discriminant(&r);
                     if ui.selectable_label(here, name).clicked() && !here {
                         t.relief = r;
+                        if !matches!(t.relief, Relief::Flat | Relief::Slope { .. }) {
+                            t.generator = 1;
+                        }
                         c.all();
                     }
                 }
@@ -815,6 +825,13 @@ impl App {
         }
         c.slide(ui, "1 辺", &mut t.size_m, 50.0..=8000.0, " m");
         section(ui, "地表");
+        if matches!(t.relief, Relief::Flat | Relief::Slope { .. }) {
+            let mut detail = t.generator == 2;
+            if ui.checkbox(&mut detail, "外側にも細かな凹凸").changed() {
+                t.generator = if detail { 2 } else { 1 };
+                c.all();
+            }
+        }
         c.slide(ui, "雪", &mut t.surface.snow, 0.0..=1.0, "");
         c.slide(ui, "雪の増える高さ", &mut t.surface.snow_line_m, -200.0..=2000.0, " m");
         c.slide(ui, "岩の出る傾き", &mut t.surface.rock_slope_deg, 5.0..=80.0, "°");
@@ -1328,6 +1345,9 @@ impl App {
             let (from, dir) = ray(p);
             let mut best: Option<(f32, &str)> = None;
             for b in &shown.as_ref()?.batches {
+                if b.is_particle() {
+                    continue;
+                }
                 let Some(o) = kai_core::geom::measure::model_bounds(&b.model, Mat4::IDENTITY) else { continue };
                 for (w, owner) in b.worlds.iter().zip(&b.owners) {
                     // 外接球に当たらないものは、三角形まで調べない
@@ -1486,6 +1506,7 @@ impl App {
     }
 
     pub fn world_window(&mut self, ctx: &egui::Context) {
+        self.effects_window(ctx);
         let Some(mut name) = self.studio.new_name.take() else { return };
         let (mut keep, mut go) = (true, false);
         egui::Window::new("新しい世界").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, -40.0]).show(

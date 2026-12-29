@@ -2794,7 +2794,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## world_inspect
 
-世界の配置・固定している版・地面との隙間・地形・道路・散布・光・カメラと、編集に必要な generation。include_keyframes で、動きのキーの値も返す (読み取りのみ)
+世界の配置・固定している版・地面との隙間・地形・道路・散布・光・カメラと、編集に必要な generation。設定済みなら weather・usage・impacts・bodies と、include_keyframes で動きのキーも返す (読み取りのみ)
 
 ```json
 {
@@ -2823,7 +2823,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## world_contact
 
-選んだ固定版の配置と水平面だけを動画のコマごとに検査。最低点が面の上下1 mm以内なら接触。drift_m は同一頂点の連続接触中の最大水平変位、測れなければ null。時刻は秒。地形と子部品を含まない (読み取りのみ)
+選んだ固定版の配置と指定平面（既定は水平）を動画のコマごとに検査。最低点が面の上下1 mm以内なら接触。drift_m は同一頂点の連続接触中の最大面内変位、測れなければ null。時刻は秒。地形と子部品を含まない (読み取りのみ)
 
 ```json
 {
@@ -2852,7 +2852,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "type": "string"
     },
     "plane_y_m": {
-      "description": "水平面の高さ m",
+      "description": "原点での面の高さ m",
       "maximum": 10000.0,
       "minimum": -10000.0,
       "type": "number"
@@ -2861,11 +2861,27 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
       "description": "作品名 (project_list で確認)",
       "type": "string"
     },
+    "slope_x": {
+      "description": "X の勾配。25% は 0.25。既定0",
+      "maximum": 2.0,
+      "minimum": -2.0,
+      "type": "number"
+    },
+    "slope_z": {
+      "description": "Z の勾配。既定0",
+      "maximum": 2.0,
+      "minimum": -2.0,
+      "type": "number"
+    },
     "start": {
       "description": "開始秒",
       "maximum": 86400.0,
       "minimum": 0.0,
       "type": "number"
+    },
+    "trace": {
+      "description": "時刻・隙間・最下点・最大変位の列。跡のある地形内では最下点と変形格子の鉛直差 surface_gap_y_m も返す。600コマまで",
+      "type": "boolean"
     },
     "world_id": {
       "description": "世界の ID (world_list で確認)",
@@ -3449,8 +3465,8 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
                     "type": "number"
                   },
                   "generator": {
-                    "description": "計算の版。省くと最新",
-                    "maximum": 1,
+                    "description": "計算の版。既定1。平地・斜面で2は外側にも粒の法線を使用",
+                    "maximum": 2,
                     "minimum": 1,
                     "type": "integer"
                   },
@@ -4282,6 +4298,298 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
             "required": [
               "op",
               "camera_id"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "drag_kg_s": {
+                "description": "線形抵抗 kg/s",
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              "friction": {
+                "description": "摩擦係数",
+                "maximum": 2.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              "mass_kg": {
+                "description": "質量 kg",
+                "maximum": 10000.0,
+                "minimum": 0.01,
+                "type": "number"
+              },
+              "node_id": {
+                "description": "親子とキーのない配置を地形上で並進。単独操作で時刻0から240Hz。回転固定",
+                "type": "string"
+              },
+              "op": {
+                "const": "simulate_body"
+              },
+              "particles": {
+                "description": "最初の接触での飛散数",
+                "maximum": 128,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "preset": {
+                "enum": [
+                  "snow",
+                  "powder",
+                  "sand",
+                  "soil"
+                ]
+              },
+              "restitution": {
+                "description": "反発係数",
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              "seconds": {
+                "description": "秒",
+                "maximum": 10.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              "seed": {
+                "description": "固定乱数",
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "velocity_m_s": {
+                "description": "初速 XYZ 各 ±100 m/s",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              }
+            },
+            "required": [
+              "op",
+              "node_id",
+              "seconds",
+              "velocity_m_s",
+              "mass_kg",
+              "drag_kg_s",
+              "friction",
+              "restitution",
+              "particles",
+              "seed",
+              "preset"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "gravity_m_s2": {
+                "description": "重力 m/s²",
+                "maximum": 30.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              "op": {
+                "const": "set_weather"
+              },
+              "seed": {
+                "description": "固定乱数",
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "snowfall": {
+                "description": "原点周辺の降雪。0で停止",
+                "maximum": 256,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "temperature_c": {
+                "description": "気温 °C 記録のみ",
+                "maximum": 100.0,
+                "minimum": -100.0,
+                "type": "number"
+              },
+              "wind_m_s": {
+                "description": "世界風 XYZ 各 ±30 m/s",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              }
+            },
+            "required": [
+              "op",
+              "wind_m_s",
+              "gravity_m_s2",
+              "temperature_c",
+              "snowfall",
+              "seed"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "baked_light": {
+                "description": "照明焼込済み",
+                "type": "boolean"
+              },
+              "node_id": {
+                "description": "配置 ID",
+                "type": "string"
+              },
+              "op": {
+                "const": "set_usage"
+              },
+              "partial": {
+                "description": "未観測部分あり",
+                "type": "boolean"
+              },
+              "role": {
+                "description": "接触可・遠景・風揺れ専用",
+                "enum": [
+                  "solid",
+                  "backdrop",
+                  "foliage"
+                ]
+              }
+            },
+            "required": [
+              "op",
+              "node_id",
+              "role",
+              "partial",
+              "baked_light"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "const": "clear_impacts"
+              }
+            },
+            "required": [
+              "op"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "depth_m": {
+                "description": "押し込み m。0で変形なし",
+                "maximum": 0.2,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              "end": {
+                "description": "終了秒",
+                "maximum": 86400.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              "fps": {
+                "enum": [
+                  24,
+                  30,
+                  60
+                ]
+              },
+              "node_id": {
+                "description": "対象の配置",
+                "type": "string"
+              },
+              "op": {
+                "const": "bake_contact"
+              },
+              "particles": {
+                "description": "飛散数。跡と飛散には同じ傾きの地形が必要",
+                "maximum": 128,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pin": {
+                "description": "単独操作。接触区間を拘束しキーを置換。計測・ベイクは600コマまで",
+                "type": "boolean"
+              },
+              "plane_y_m": {
+                "description": "原点での面の高さ m",
+                "maximum": 10000.0,
+                "minimum": -10000.0,
+                "type": "number"
+              },
+              "preset": {
+                "enum": [
+                  "snow",
+                  "powder",
+                  "sand",
+                  "soil"
+                ]
+              },
+              "radius_m": {
+                "description": "跡の半径 m",
+                "maximum": 2.0,
+                "minimum": 0.02,
+                "type": "number"
+              },
+              "seed": {
+                "description": "固定乱数",
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "slope_x": {
+                "description": "X の勾配。25% は 0.25。既定0",
+                "maximum": 2.0,
+                "minimum": -2.0,
+                "type": "number"
+              },
+              "slope_z": {
+                "description": "Z の勾配。既定0",
+                "maximum": 2.0,
+                "minimum": -2.0,
+                "type": "number"
+              },
+              "start": {
+                "description": "開始秒",
+                "maximum": 86400.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              "wind_m_s": {
+                "description": "世界風に足す局所風 各 ±30 m/s。既定0",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              }
+            },
+            "required": [
+              "op",
+              "node_id",
+              "start",
+              "end",
+              "fps",
+              "plane_y_m",
+              "pin",
+              "preset",
+              "radius_m",
+              "depth_m",
+              "particles",
+              "seed"
             ],
             "type": "object"
           },

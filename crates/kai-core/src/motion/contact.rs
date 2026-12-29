@@ -1,12 +1,13 @@
-//! 水平面の上下 1 mm を接触とする。連続して触れた同一頂点だけを追う。
+//! 指定平面の上下 1 mm を接触とする。連続して触れた同一頂点だけを追う。
+use crate::world::WorldState;
 use crate::{
     Kai, KaiError, Result, Store, movie,
     service::{visible_nodes, world_matrices},
 };
-use glam::{Vec2, Vec3};
+use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
-const EPS: f32 = 0.001;
+pub(super) const EPS: f32 = 0.001;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -18,6 +19,24 @@ pub struct Contact {
     pub end: f32,
     pub fps: u32,
     pub plane_y_m: f32,
+    #[serde(default)]
+    pub slope_x: f32,
+    #[serde(default)]
+    pub slope_z: f32,
+    #[serde(default)]
+    pub trace: bool,
+}
+
+#[derive(Serialize, Debug)]
+pub struct ContactSample {
+    pub time_s: f32,
+    pub gap_m: f32,
+    pub drift_m: Option<f32>,
+    pub point_m: [f32; 3],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surface_gap_y_m: Option<f32>,
+    #[serde(skip)]
+    pub(crate) local: Vec3,
 }
 
 #[derive(Serialize, Debug)]
@@ -33,19 +52,42 @@ pub struct ContactReport {
     pub max_gap_m: f32,
     pub drift_m: Option<f32>,
     pub drift_at_s: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trace: Option<Vec<ContactSample>>,
+}
+
+impl Contact {
+    pub(crate) fn normal(&self) -> Vec3 {
+        Vec3::new(-self.slope_x, 1., -self.slope_z).normalize()
+    }
 }
 
 impl Kai {
     pub fn world_contact(&self, store: &Store, c: &Contact) -> Result<ContactReport> {
-        let frames = movie::frame_count(c.start, c.end, c.fps)?;
-        if !(-10000.0..=10000.0).contains(&c.plane_y_m) {
-            return Err(KaiError::invalid("水平面の高さは −10000〜10000 m です"));
-        }
         let (at, s) = Self::shot_world(store, &c.world_id)?;
         if at.generation != c.base_generation {
             return Err(KaiError::conflict("世界が変わりました。再読込してから計測してください"));
         }
+        self.measure_contact(store, &s, c)
+    }
+
+    pub(crate) fn measure_contact(&self, store: &Store, s: &WorldState, c: &Contact) -> Result<ContactReport> {
+        s.check_conditions()?;
+        let frames = movie::frame_count(c.start, c.end, c.fps)?;
+        if !(-10000.0..=10000.0).contains(&c.plane_y_m) {
+            return Err(KaiError::invalid("指定平面の高さは −10000〜10000 m です"));
+        }
+        if ![c.slope_x, c.slope_z].iter().all(|x| (-2.0..=2.0).contains(x)) {
+            return Err(KaiError::invalid("傾きは各軸 −2〜2 です"));
+        }
+        if c.trace && frames > 600 {
+            return Err(KaiError::new("limit_exceeded", "時系列とベイクは 600 コマまでです"));
+        }
+        let normal = c.normal();
         let n = s.nodes.iter().find(|n| n.id == c.node_id).ok_or_else(|| KaiError::not_found("計測する配置がありません"))?;
+        if s.usage.get(&c.node_id).is_some_and(|u| u.role != crate::world::Role::Solid) {
+            return Err(KaiError::invalid("遠景と風揺れ専用の配置は計測できません"));
+        }
         if !visible_nodes(&s.nodes).contains(n.id.as_str()) {
             return Err(KaiError::invalid("計測する配置と親を表示してください"));
         }
@@ -80,7 +122,8 @@ impl Kai {
             return Err(KaiError::invalid("計測する三角形がありません"));
         }
         let mut report = ContactReport {
-            generation: at.generation,
+            generation: c.base_generation,
+            trace: c.trace.then(Vec::new),
             revision_id: r.id,
             node_id: c.node_id.clone(),
             frames,
@@ -92,10 +135,11 @@ impl Kai {
             drift_m: None,
             drift_at_s: None,
         };
-        let mut anchors = vec![None::<Vec2>; points.len()];
+        let mut anchors = vec![None::<Vec3>; points.len()];
         for i in 0..frames {
             let t = movie::time_of(c.start, c.fps, i);
             let pose = world_matrices(&s.nodes, Some(t))[n.id.as_str()];
+            let mut lowest = (Vec3::ZERO, Vec3::ZERO);
             let mut gap = f32::INFINITY;
             let mut drift = None::<f32>;
             for (a, &p) in anchors.iter_mut().zip(&points) {
@@ -103,22 +147,45 @@ impl Kai {
                 if !v.is_finite() {
                     return Err(KaiError::invalid("頂点の座標が計測範囲を超えました"));
                 }
-                let h = v.y - c.plane_y_m;
-                gap = gap.min(h);
+                let h = normal.dot(v - Vec3::Y * c.plane_y_m);
+                if !h.is_finite() {
+                    return Err(KaiError::invalid("面からの距離が計測範囲を超えました"));
+                }
+                if h < gap {
+                    gap = h;
+                    lowest = (v, p);
+                }
                 if h.abs() > EPS {
                     *a = None;
                     continue;
                 }
-                let xz = Vec2::new(v.x, v.z);
                 if let Some(start) = *a {
-                    let d = xz.distance(start);
+                    let delta = v - start;
+                    let d = (delta - normal * delta.dot(normal)).length();
                     if !d.is_finite() {
                         return Err(KaiError::invalid("移動量が計測範囲を超えました"));
                     }
                     drift = Some(d.max(drift.unwrap_or(0.)));
                 } else {
-                    *a = Some(xz);
+                    *a = Some(v);
                 }
+            }
+            if let Some(series) = &mut report.trace {
+                let surface_gap_y_m = if !s.impacts.iter().any(|i| i.event.depth_m > 0.) {
+                    None
+                } else {
+                    let marks: Vec<_> = s.impacts.iter().map(|i| &i.event).filter(|e| e.depth_m > 0. && e.time_s <= t).collect();
+                    let p = lowest.0;
+                    s.terrain.as_ref().and_then(|land| land.marked_height(p.x, p.z, &marks)).map(|y| p.y - y)
+                };
+                series.push(ContactSample {
+                    surface_gap_y_m,
+                    time_s: t,
+                    gap_m: gap,
+                    drift_m: if gap.abs() <= EPS { drift } else { None },
+                    point_m: lowest.0.to_array(),
+                    local: lowest.1,
+                });
             }
             report.min_gap_m = report.min_gap_m.min(gap);
             report.max_gap_m = report.max_gap_m.max(gap);

@@ -1442,6 +1442,141 @@ fn e2e_ui_applies_a_clip_to_the_selected_part_and_undoes_it() {
     assert!(read().is_empty());
 }
 
+// Integrity: INV-025
+#[test]
+#[ignore = "e2e: GPU"]
+fn e2e_ui_bakes_a_contact_then_undoes_the_marks_and_keys() {
+    use serde_json::json;
+    let d = tempfile::tempdir().unwrap();
+    let kai = Kai::new(d.path().into(), "mcp");
+    let store = kai.create_project("画面").unwrap();
+    let call = |name: &str, v| kai_core::tools::call(&kai, name, v).unwrap().value;
+    let a = call(
+        "mesh_create_primitive",
+        json!({"project":"画面","name":"支柱","primitive":{"shape":"cylinder","height":0.9,"radius":0.04},
+        "material":{"name":"塗装","base_color":[0.65,0.11,0.04,1]}}),
+    );
+    let w = call("world_create", json!({"project":"画面","name":"斜面の接触"}))["world_id"].as_str().unwrap().to_string();
+    let placed = call(
+        "world_edit",
+        json!({"project":"画面","world_id":w,"base_generation":1,"operations":[
+            {"op":"place","asset_id":a["asset_id"],"location":[0,0.8,0]},
+            {"op":"set_terrain","terrain":{"size_m":10,"cells":128,"focus":0.08,"relief":{"kind":"slope","grade_percent":25,"direction_deg":90},"surface":{"snow":1}}}
+        ]}),
+    );
+    let id = placed["ids"][0].as_str().unwrap().to_string();
+    call(
+        "world_edit",
+        json!({"project":"画面","world_id":w,"base_generation":2,"operations":[
+            {"op":"update","node_id":id,"keyframes":[{"time":0,"location":[0,0.8,0]},{"time":0.5,"location":[0,0.46,0]},
+            {"time":1,"location":[0.2,0.51,0]},{"time":1.5,"location":[0.2,0.8,0]}]}
+        ]}),
+    );
+    let read = || kai.world(&store, &w).unwrap().1;
+    let original = read();
+    let mut h = open(d.path());
+    click(&mut h, "世界");
+    wait_world(&mut h);
+    h.state_mut().studio.pick = crate::world::Pick::Node(id);
+    h.state_mut().bottom = true;
+    h.state_mut().tab = crate::panels::Tab::Motion;
+    h.state_mut().studio.time = 0.55;
+    settle(&mut h);
+    reach(&mut h, "物理と VFX");
+    click(&mut h, "地形に合わせる");
+    click(&mut h, "この面で検査");
+    for _ in 0..40 {
+        if !h.state().production_pending {
+            break;
+        }
+        settle(&mut h);
+    }
+    assert!(h.query_all_by_label_contains("最大の滑りへ").next().is_some());
+    assert_eq!(read(), original);
+    h.get_by_label("雪").click();
+    settle(&mut h);
+    shoot(&mut h, "contact-effects.png");
+    click(&mut h, "接触をベイク");
+    wait_world(&mut h);
+    let baked = read();
+    assert_eq!(baked.impacts.len(), 1);
+    assert_eq!(baked.impacts[0].event.particles, 48);
+    assert!((baked.impacts[0].event.time_s - 0.5).abs() < 0.0001);
+    assert_eq!(baked.nodes[0].keyframes.len(), 46);
+    click(&mut h, "跡と粒をすべて外す");
+    wait_world(&mut h);
+    assert!(read().impacts.is_empty());
+    assert_eq!(read().nodes, baked.nodes);
+    click(&mut h, "元に戻す");
+    wait_world(&mut h);
+    assert_eq!(read(), baked);
+    click(&mut h, "元に戻す");
+    wait_world(&mut h);
+    assert_eq!(read(), original);
+    h.get_by_label("世界条件").click();
+    settle(&mut h);
+    click(&mut h, "雪と横風");
+    shoot(&mut h, "world-weather.png");
+    click(&mut h, "世界条件を適用");
+    wait_world(&mut h);
+    assert_eq!(read().weather.snowfall, 128);
+    click(&mut h, "元に戻す");
+    wait_world(&mut h);
+    assert_eq!(read(), original);
+}
+
+// Integrity: INV-025
+#[test]
+#[ignore = "e2e: GPU"]
+fn e2e_ui_bakes_rigid_translation_then_undoes_it() {
+    use serde_json::json;
+    let d = tempfile::tempdir().unwrap();
+    let kai = Kai::new(d.path().into(), "mcp");
+    let store = kai.create_project("画面").unwrap();
+    let call = |name: &str, v| kai_core::tools::call(&kai, name, v).unwrap().value;
+    let a = call("mesh_create_primitive", json!({"project":"画面","name":"荷箱","primitive":{"shape":"box","size":[0.5,0.5,0.5]}}));
+    let w = call("world_create", json!({"project":"画面","name":"落下試験"}))["world_id"].as_str().unwrap().to_string();
+    let placed = call(
+        "world_edit",
+        json!({"project":"画面","world_id":w,"base_generation":1,"operations":[
+            {"op":"place","asset_id":a["asset_id"],"location":[0,1.25,0]},
+            {"op":"set_terrain","terrain":{"size_m":10,"cells":64,"relief":{"kind":"flat"}}}
+        ]}),
+    );
+    let id = placed["ids"][0].as_str().unwrap().to_string();
+    let read = || kai.world(&store, &w).unwrap().1;
+    let before = read();
+    let mut h = open(d.path());
+    click(&mut h, "世界");
+    wait_world(&mut h);
+    h.state_mut().studio.pick = crate::world::Pick::Node(id.clone());
+    h.state_mut().bottom = true;
+    h.state_mut().tab = crate::panels::Tab::Motion;
+    settle(&mut h);
+    reach(&mut h, "物理と VFX");
+    h.get_by_label("落下と滑走").click();
+    settle(&mut h);
+    h.get_by_label("砂").click();
+    settle(&mut h);
+    shoot(&mut h, "rigid-translation.png");
+    click(&mut h, "落下と滑走をベイク");
+    wait_world(&mut h);
+    let baked = read();
+    let first = baked.bodies[&id].first_hit_s.unwrap();
+    assert!((first - (2.0_f32 / 9.81).sqrt()).abs() < 1e-5);
+    assert!(baked.nodes[0].keyframes.iter().any(|k| k.time == first && (k.transform.translation[1] - 0.25).abs() < 1e-6));
+    assert_eq!(baked.impacts.len(), 1);
+    assert_eq!(baked.impacts[0].event.time_s, first);
+    assert_eq!(baked.impacts[0].event.preset, kai_core::geom::impact::Preset::Sand);
+    assert!(h.query_all_by_label_contains("法線力積").next().is_some());
+    click(&mut h, "元に戻す");
+    wait_world(&mut h);
+    assert_eq!(read(), before);
+    click(&mut h, "やり直す");
+    wait_world(&mut h);
+    assert_eq!(read(), baked);
+}
+
 #[path = "../../../fixtures/screens/animated_plate.rs"]
 mod clip_fixture;
 

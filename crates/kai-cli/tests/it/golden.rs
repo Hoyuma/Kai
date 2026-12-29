@@ -107,3 +107,41 @@ fn golden_project_v3_keeps_how_the_camera_moves() {
         assert!((far(i as f32 / 10.0).length() - 9.0).abs() < 9.0 * 0.002, "{i}");
     }
 }
+
+// Integrity: INV-002, INV-025
+#[test]
+fn golden_project_v4_replays_the_same_impact_after_undo() {
+    let d = tempfile::tempdir().unwrap();
+    copy(&fixtures().join("project-v4"), &d.path().join("golden"));
+    let k = Kai::new(d.path().into(), "cli");
+    let s = Store::open(&d.path().join("golden")).unwrap();
+    let project = s.load().unwrap().project;
+    assert_eq!(project.format_version, 4);
+    let id = &project.worlds[0].id;
+    let (at, world, warnings) = k.world(&s, id).unwrap();
+    assert!(warnings.is_empty());
+    assert_eq!(world.weather.wind_m_s, [1., 0., 0.]);
+    assert_eq!(world.impacts.len(), 1);
+    let e = &world.impacts[0].event;
+    assert_eq!((e.time_s, e.depth_m, e.seed, e.particles), (0.5, 0.025, 42, 24));
+    let frame = |w: &kai_core::world::WorldState, t| k.frame(&s, w, Some(t)).unwrap();
+    let original = frame(&world, 0.4);
+    assert!(original.batches[0].key.starts_with("land:"));
+    assert!(!original.batches.iter().any(|b| b.is_particle()));
+    let after = frame(&world, 0.55);
+    let ground = &after.batches[0];
+    assert!(ground.key.starts_with("marked:"));
+    assert_ne!(ground.model.parts[1].mesh.positions, original.batches[0].model.parts[1].mesh.positions);
+    let grains = after.batches.iter().find(|b| b.is_particle()).unwrap();
+    assert!(!grains.worlds.is_empty() && grains.owners.iter().all(|o| !o.is_empty()));
+    let g = k.step_world(&s, id, Some(at.generation), false).unwrap();
+    assert!(k.world(&s, id).unwrap().1.impacts.is_empty());
+    assert_eq!(s.load().unwrap().project.format_version, 4);
+    k.step_world(&s, id, Some(g), true).unwrap();
+    let restored = k.world(&s, id).unwrap().1;
+    assert_eq!(restored, world);
+    let repeat = frame(&restored, 0.55);
+    assert_eq!(repeat.batches[0].key, ground.key);
+    assert_eq!(repeat.batches.iter().find(|b| b.is_particle()).unwrap().worlds, grains.worlds);
+    assert_eq!(original.batches[0].model.parts[1].mesh.positions, frame(&restored, 0.4).batches[0].model.parts[1].mesh.positions);
+}

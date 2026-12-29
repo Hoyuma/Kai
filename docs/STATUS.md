@@ -1,6 +1,15 @@
 # STATUS
 
-最終更新 2026-12-29。main は PR 28 (7da518c、0.9.0)、PC は 0.8.0 のまま。利用者の指定で PC 更新は保留。スマホへの再送・本番の変更なし。
+最終更新 2026-12-29。main は PR 29 (d8bdbf6、0.9.0)。PC は前回の記録で 0.8.0。利用者の指定で PC 更新は保留。スマホへの再送・本番の変更なし。
+
+## codex/contact-effects の世界・物理・VFX
+
+- [PR #30](https://github.com/Hoyuma/Kai/pull/30) の報告と引き継ぎ `c446440` を含む作業ブランチ。公開、配信、既存のインストールや元の作品の更新はしていない。[研究一覧](research/README.md) の KAI-CE01〜04 と [過去の台帳 KAI-R19](research/research-register.md) を参照。今後の報告と一覧の Git 保存を AGENTS.md に追加。
+- [物理と VFX の画面](design/README.md)・MCP の共通 Service で、水平面と斜面の計測、支点の拘束、地形の跡、雪・粉雪・砂・土、単体の落下・反発・摩擦、世界の風・降雪・植生、配置用途と観測範囲を扱う。[保存 §3](contracts/CONTRACTS.md) と [世界条件](contracts/world-conditions.md)、ADR 0049〜0051。形式 4 に移行すると旧版へ戻せない。新しい効果を使う試験は別の作品で行う。動画の再開・配信は従来どおり。動く効果を含む UE 交換は拒否。
+- [二方向の実機検証](research/contact-lab.md)　水平面で旧版と照合。斜面は 24 / 30 / 60 fps、計 228 点。拘束のみで最大滑り 220.964 mm → 1 µm 未満。夕方の別カットでは同じ世界 ID を使い、MCP 再起動後に状態と代表 PNG が一致。時間平均の二重像は採用保留。
+- [落下と Cycles](research/contact-effects.md)と[自作の山岳](research/contact-alpine.md)　実機 RTX 2070 SUPER、Blender 5.3.1。高さ計測の対角線が逆になる失敗を修正し 441 地点で実メッシュに照合。山岳で支点を保つ 38 コマの変形後鉛直差 −0.194 mm。通常の雪と粉雪を同じカメラで撮影。光・陰影の比較は 2 視点 × 4 条件の静止画。実写との一致は未検証。
+- 再現は `cargo xtask fast`、`cargo xtask full e2e` と、各報告の PowerShell 手順。画面の撮影は `$env:KAI_UI_SHOTS="$PWD\docs\design\screens"` を指定して `cargo xtask cargo test -p kai-app -- --ignored golden_world bakes_rigid bakes_a_contact applies_a_clip`。初回は編集中のビルド不整合と、その後の独立した格子検査で失敗した。修正後は full e2e に合格（通常 263 件、Blender・GPU・画面を含む E2E 66 件、不変条件 25 件、登録試験 210 件）。
+- 次は離脱時の大きな速度差、押し込みの時間経過、飛散の散乱と再堆積、多点接触を計測する。姿勢固定と一定斜面の制限があり、任意地形、相互衝突、IK、翼膜・布、煙・流体、車と路面、気温による融解、長尺、他機種、追加の UE 物理や途中復旧は未検証。未観測の裏面や既存の焼き込み光は申告にとどまる。
 
 ## docs/summit-study の研究記録
 

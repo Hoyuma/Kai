@@ -56,6 +56,7 @@ pub enum Cmd {
     AddPlane,
     Part,
     NewWorld,
+    Effects,
     Still,
     Movie,
     Play,
@@ -122,6 +123,7 @@ pub const LIST: &[Entry] = &[
     e(Cmd::AddPlane, Menu::Act, "平面を追加", None, "plane 板", false),
     e(Cmd::Part, Menu::Act, "Blender・SolidCraft で部品を作る…", None, "blender solidcraft cad 生成", false),
     e(Cmd::NewWorld, Menu::Act, "新しい世界…", None, "world 地形", true),
+    e(Cmd::Effects, Menu::Act, "物理と VFX…", None, "接地 斜面 拘束 飛散 雪 砂 土 風 重力 降雪 用途 遠景 植生", false),
     e(Cmd::Still, Menu::Act, "静止画を撮る", None, "render capture 写真 画像", false),
     e(Cmd::Movie, Menu::Act, "動画を書き出す", None, "movie video mp4 export 動き 録画", false),
     e(Cmd::Play, Menu::Act, "動きを再生・一時停止", Some((N, Key::Space)), "play stop アニメーション", false),
@@ -186,6 +188,7 @@ impl App {
                 if c == Undo { no(!undo, "これより前はありません") } else { no(!redo, "やり直すものはありません") }
             }
             History => no(!modeling && self.studio.loaded.is_none(), "世界を開くと使えます"),
+            Effects => no(modeling || self.studio.loaded.is_none(), "「世界」で世界を開いてください"),
             Measure => no(self.measured().is_none(), "3D ビューでモデルを選んでください"),
             Remove if modeling => no(o.selected.is_none(), "先に、外すものを選んでください"),
             Remove => no(self.picked().is_none(), "先に、外すものを選んでください"),
@@ -295,6 +298,11 @@ impl App {
             Cmd::NewWorld => {
                 self.stage = Stage::World;
                 self.studio.new_name = Some(String::new());
+            }
+            Cmd::Effects => {
+                use crate::motion::EffectsTab;
+                self.studio.effects =
+                    Some(if matches!(self.studio.pick, Pick::Node(_)) { EffectsTab::Contact } else { EffectsTab::Weather });
             }
             Cmd::Still => self.take_still(ctx),
             Cmd::Movie => self.make_movie(),

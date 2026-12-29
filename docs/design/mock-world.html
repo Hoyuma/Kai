@@ -7,9 +7,38 @@ main{position:relative;background:linear-gradient(#4a6288,#93a7bf 52%,#e4e7ea 53
 .sel{background:#2f4a55;color:#dff3f8;border-radius:4px}.r{padding:4px 8px}.k{color:#8e959e}.ok{color:#7fbf8f}.bad{color:#de7d72}.tag{border:1px solid #4a5058;border-radius:9px;padding:0 7px;font-size:11px}
 .bar{position:absolute;top:10px;left:10px;display:flex;gap:6px}.bar span,button{background:#2b2f34;border:1px solid #3d4249;border-radius:4px;color:inherit;padding:4px 9px}
 .cube{width:190px;height:130px;background:#9b4b3f;border:2px solid #57b3c9}.dlg{position:absolute;right:24px;bottom:24px;background:#262a2f;border:1px solid #3d4249;border-radius:8px;padding:12px 16px}.p{height:6px;background:#33383e}.p i{display:block;height:6px;width:62%;background:#57b3c9}
+dialog{background:#202327;color:inherit;border:1px solid #4a5058;border-radius:8px;width:min(490px,90vw);line-height:1.8}
+dialog h3{margin:0 0 12px}dialog summary{cursor:pointer;color:#dff3f8}dialog details{margin-top:8px;padding:6px;background:#262a2f}
+button[commandfor],dialog form button{cursor:pointer}
 </style>
 <header><b>界</b> 雪山の道 <span class="r">造形</span><span class="r sel">世界</span><span class="r">撮影</span> <button>元に戻す</button><span class="k" style="margin-left:auto">界エンジン ●　Blender 5.3 ●　Unreal 未実装</span></header>
 <aside><h4>世界</h4><button>雪山の道路 ▾</button> <button>新しい世界</button><h4>環境</h4><div class="r">空と太陽</div><div class="r">地形</div><div class="r">道路　峠道</div><div class="r">散布　森</div><button>道路を足す</button> <button>ライトを足す</button><h4>置いたもの</h4><div class="r sel">スポーツカー <span class="tag">r1 固定</span></div><h4>モデルの棚</h4><div class="r"><button>置く</button> <button>散らす</button> 針葉樹</div></aside>
 <main><div class="bar"><span>選択</span><span>移動</span><span>下書き</span><span class="sel">標準</span><span>高品質</span><span>寄せる</span></div><div class="cube"></div></main>
 <aside><h4>位置・回転・拡大</h4>-1.75　-0.10　2.00<h4>地面</h4>高さ -0.10 m　傾き 0.1°　道路の上<br><button>地面に載せる</button> <button>傾きにも合わせる</button><h4>使っている版 (固定)</h4><button>r1 最初の形 ▾</button><h4>材質 (この場所だけ)</h4>▸ 車体塗装　(差し替え中)<h4>撮影では</h4>焦点距離・位置・向き・露出</aside>
-<footer><h4>処理　動き　履歴　計測</h4>Cycles との比較 — レンダリング中<div class="p"><i></i></div><p class="k">キー 2 / 11　─┼──┃──┼──┼──┼─　このキーを削除<br>動きのライブラリ　前のキーへ　次のキーへ　水平面 Y 0.00 m　接地を検査<br>GLB の動き　羽ばたき ▾　長さ 2.00 秒　2 回　Z 軸 32°　動きを追加<br>▶ 0.00 秒 ───●─────────── 5.00 秒　「この時刻に、いまの姿勢を記録」</p>　撮影 → Unreal Engine と交換 → 動きも Sequencer に渡す</footer></html>
+<footer><h4>処理　動き　履歴　計測</h4>Cycles との比較 — レンダリング中<div class="p"><i></i></div><p class="k">キー 2 / 11　─┼──┃──┼──┼──┼─　このキーを削除<br>動きのライブラリ　前のキーへ　次のキーへ　水平面 Y 0.00 m　接地を検査　<button commandfor="effects" command="show-modal">物理と VFX</button><br>GLB の動き　羽ばたき ▾　長さ 2.00 秒　2 回　Z 軸 32°　動きを追加<br>▶ 0.00 秒 ───●─────────── 5.00 秒　「この時刻に、いまの姿勢を記録」</p>　撮影 → Unreal Engine と交換 → 動きも Sequencer に渡す</footer>
+<dialog id="effects">
+<form method="dialog" style="float:right"><button>閉じる</button></form><h3>物理と VFX</h3>
+<span class="k">入力例　支柱と 25 % の斜面　0 〜 1.5 秒　30 fps</span>
+<details name="fx" open><summary>接触と飛散</summary>
+原点 Y　0 m　　X 勾配　0.25　　Z 勾配　0<br>
+<button>水平に戻す</button> <button>地形に合わせる</button> <button>この面で検査</button>
+<p>接触時の反応　拘束のみ　<span class="r sel">雪</span>　粉雪　砂　土<br>
+☑ 支点を固定し、範囲内の動きを線形キーに置き換える<br>
+半径　0.14 m　　深さ　0.03 m　　飛散　48 粒<br>
+追加の風　X 0　Y 0　Z 0 m/s　　乱数シード　0</p>
+<button>接触をベイク</button></details>
+<details name="fx"><summary>落下と滑走</summary>
+<p>荷箱　姿勢を固定して 0 秒から 1/240 秒刻みで計算<br>
+時間　2 秒　　質量　1 kg　　空気抵抗　0 kg/s<br>
+初速　X 0　Y 0　Z 0 m/s<br>
+摩擦係数　0.45　　反発係数　0.25<br>
+初回衝突の飛散　雪　粉雪　<span class="r sel">砂</span>　土　32 粒　乱数シード　0</p>
+<button>落下と滑走をベイク</button></details>
+<details name="fx"><summary>世界条件</summary>
+<button>雪と横風</button> <button>既定値に戻す</button>
+<p>世界の風　X 1　Y 0　Z 0 m/s<br>重力　9.81 m/s²　気温（記録のみ）　−5 °C<br>降雪　128 粒　　乱数シード　0</p>
+<button>世界条件を適用</button></details>
+<details name="fx"><summary>配置の用途</summary>
+◉ 接触する物体　○ 遠景　○ 風で揺れる植生<br>
+☐ 未観測の部分がある<br>☐ 光や影が色に焼き込まれている<br><button>用途を適用</button></details>
+</dialog></html>

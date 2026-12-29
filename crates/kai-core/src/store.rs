@@ -528,6 +528,9 @@ impl Tx<'_> {
         self.need_format_2();
         let keys = state.nodes.iter().map(|n| &n.keyframes).chain(state.cameras.iter().map(|c| &c.keyframes));
         if keys.flatten().any(|k| !k.ease.is_linear()) {
+            self.need_format(EASE_VERSION);
+        }
+        if state.has_conditions() || state.terrain.as_ref().is_some_and(|t| t.generator == 2) {
             self.need_format(FORMAT_VERSION);
         }
         // 今の版が壊れていれば、読めた版を親にする
@@ -590,7 +593,7 @@ impl Tx<'_> {
             format = format.max(WORLD_VERSION);
         }
         if state.nodes.iter().flat_map(|n| &n.keyframes).any(|k| !k.ease.is_linear()) {
-            format = FORMAT_VERSION;
+            format = format.max(EASE_VERSION);
         }
         next.format_version = next.format_version.max(format);
         if self.snap.warnings.is_empty() {

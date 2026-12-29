@@ -52,7 +52,7 @@ fn terrain() -> Value {
     obj(
         &["size_m", "relief"],
         json!({
-            "generator": int("計算の版。省くと最新", 1, 1), "seed": {"type": "integer", "minimum": 0}, "size_m": num("1 辺 m。中心は原点", 10.0, 20000.0),
+            "generator": int("計算の版。既定1。平地・斜面で2は外側にも粒の法線を使用", 1, 2), "seed": {"type": "integer", "minimum": 0}, "size_m": num("1 辺 m。中心は原点", 10.0, 20000.0),
             "cells": int("1 辺の区切り。偶数。既定 512", 16, 1024), "focus": num("中心の細かさ。1 で等間隔、小さいほど中心に集める。既定 0.15", 0.05, 1.0),
             "relief": {"oneOf": [
                 obj(&["kind"], json!({"kind": {"const": "flat"}})),
@@ -77,6 +77,9 @@ fn rules() -> Value {
     )
 }
 
+fn contact_fields() -> Value {
+    json!({"node_id":s("対象の配置"),"start":num("開始秒",0.,86400.),"end":num("終了秒",0.,86400.),"fps":{"enum":crate::movie::FPS},"plane_y_m":num("原点での面の高さ m",-10000.,10000.),"slope_x":num("X の勾配。25% は 0.25。既定0",-2.,2.),"slope_z":num("Z の勾配。既定0",-2.,2.)})
+}
 fn operations() -> Value {
     let place = json!({"location": vec3("m。snap を使うなら y は地面からの高さ"), "rotation_deg": vec3("内在的 XYZ。度"), "scale": vec3("拡大率"),
         "snap": {"enum": ["ground", "align"], "description": "ground = 一番低い所を地面に合わせる。align = さらに地面の傾きに合わせる"}, "parent": s("まとまりの配置 ID")});
@@ -115,6 +118,21 @@ fn operations() -> Value {
         op("set_camera", &["name", "location"], json!({"id": s("直すときだけ"), "name": s(""), "location": vec3("m"), "rotation_deg": vec3("度。向きは look_at でも指定できる"), "look_at": vec3("見る点 m"),
             "focal_length_mm": num("既定 35", 1.0, 2000.0), "sensor_height_mm": num("既定 24", 1.0, 200.0), "near_m": num("既定 0.1", 0.001, 100.0), "exposure_ev": num("省くと環境の露出", -16.0, 24.0), "keyframes": key(json!({"look_at": vec3("見る点 m")}))})),
         op("use_camera", &["camera_id"], json!({"camera_id": s("")})),
+        op("simulate_body",&["node_id","seconds","velocity_m_s","mass_kg","drag_kg_s","friction","restitution","particles","seed","preset"],json!({
+            "node_id":s("親子とキーのない配置を地形上で並進。単独操作で時刻0から240Hz。回転固定"),"seconds":num("秒",0.1,10.),
+            "velocity_m_s":vec3("初速 XYZ 各 ±100 m/s"),"mass_kg":num("質量 kg",0.01,10000.),"drag_kg_s":num("線形抵抗 kg/s",0.,100.),
+            "friction":num("摩擦係数",0.,2.),"restitution":num("反発係数",0.,1.),"particles":int("最初の接触での飛散数",0,128),
+            "seed":int("固定乱数",0,u32::MAX),"preset":{"enum":["snow","powder","sand","soil"]}
+        })),
+        op("set_weather",&["wind_m_s","gravity_m_s2","temperature_c","snowfall","seed"],json!({
+        "wind_m_s":vec3("世界風 XYZ 各 ±30 m/s"),"gravity_m_s2":num("重力 m/s²",0.1,30.),"temperature_c":num("気温 °C 記録のみ",-100.,100.),"snowfall":int("原点周辺の降雪。0で停止",0,256),"seed":int("固定乱数",0,u32::MAX)})),
+        op("set_usage",&["node_id","role","partial","baked_light"],json!({"node_id":s("配置 ID"),"role":{"enum":["solid","backdrop","foliage"],"description":"接触可・遠景・風揺れ専用"},"partial":flag("未観測部分あり"),"baked_light":flag("照明焼込済み")})),
+        op("clear_impacts",&[],json!({})),
+        op("bake_contact",&["node_id","start","end","fps","plane_y_m","pin","preset","radius_m","depth_m","particles","seed"],with(contact_fields(),json!({
+            "pin":flag("単独操作。接触区間を拘束しキーを置換。計測・ベイクは600コマまで"),"preset":{"enum":["snow","powder","sand","soil"]},
+            "depth_m":num("押し込み m。0で変形なし",0.,0.2),"radius_m":num("跡の半径 m",0.02,2.),
+            "particles":int("飛散数。跡と飛散には同じ傾きの地形が必要",0,128),"seed":int("固定乱数",0,u32::MAX),"wind_m_s":vec3("世界風に足す局所風 各 ±30 m/s。既定0")
+        }))),
         op("apply_clip",CLIP_REQUIRED,clip_fields()),
         op("apply_motion", &["node_id","clip","seconds"], motion_fields()),
         op("move_camera", &["camera_id", "kind", "amount", "seconds"], json!({"camera_id": s(""), "kind": {"enum": ["dolly", "orbit", "truck"], "description": "寄る・回り込む・横に流す。直せるキーとして入り、重なる区間のキーを置き換える"},
@@ -148,7 +166,7 @@ pub(crate) fn all() -> Vec<Tool> {
         t(
             "world_inspect",
             true,
-            "世界の配置・固定している版・地面との隙間・地形・道路・散布・光・カメラと、編集に必要な generation。include_keyframes で、動きのキーの値も返す",
+            "世界の配置・固定している版・地面との隙間・地形・道路・散布・光・カメラと、編集に必要な generation。設定済みなら weather・usage・impacts・bodies と、include_keyframes で動きのキーも返す",
             obj(
                 &["project", "world_id"],
                 with(
@@ -171,12 +189,15 @@ pub(crate) fn all() -> Vec<Tool> {
         t(
             "world_contact",
             true,
-            "選んだ固定版の配置と水平面だけを動画のコマごとに検査。最低点が面の上下1 mm以内なら接触。drift_m は同一頂点の連続接触中の最大水平変位、測れなければ null。時刻は秒。地形と子部品を含まない",
+            "選んだ固定版の配置と指定平面（既定は水平）を動画のコマごとに検査。最低点が面の上下1 mm以内なら接触。drift_m は同一頂点の連続接触中の最大面内変位、測れなければ null。時刻は秒。地形と子部品を含まない",
             obj(
                 &["project", "world_id", "base_generation", "node_id", "start", "end", "fps", "plane_y_m"],
                 with(
                     with(with(project(), world()), world_base()),
-                    json!({"node_id":s("対象の配置"),"start":num("開始秒",0.,86400.),"end":num("終了秒",0.,86400.),"fps":{"enum":crate::movie::FPS},"plane_y_m":num("水平面の高さ m",-10000.,10000.)}),
+                    with(
+                        contact_fields(),
+                        json!({"trace":flag("時刻・隙間・最下点・最大変位の列。跡のある地形内では最下点と変形格子の鉛直差 surface_gap_y_m も返す。600コマまで")}),
+                    ),
                 ),
             ),
             |k, mut v| {

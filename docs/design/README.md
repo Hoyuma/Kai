@@ -8,11 +8,14 @@
 - [表面の生成](screens/surface.png) は造形で対象を選択して右の欄を開く。撮影で [映画用](screens/cine-lens.png) に切り替えると静止画のレンズ設定が開く。動画の設定は独立。
 - [GLB の動き](screens/clip.png)　モデルを取り込み、世界で適用先の部位を選ぶ。動きのライブラリ → GLB の動き → 転用元を選択 → 回転を読み込む。列と軸、秒数、キー数を確認して「回転を移す」。
 - [動きのライブラリ](screens/motion-library.png)　世界で部位を選択 → 動き → ライブラリ → 角度・回数 → 動きを追加。[キーの目盛り](screens/motion-strip.png) はクリック・ドラッグ、前後ボタンで移動。停止時は選択したキーだけを取り除ける。[接地の検査](screens/contact.png) は高さと範囲を選んで押す。撮影では「Unreal Engine と交換」から同じ動画範囲を渡す。
+- [物理と VFX](screens/contact-effects.png)　「操作」メニュー、Ctrl+K、またはモデルを選んで「動き」から開く。平地か一定斜面で「地形に合わせる」→「この面で検査」。600 コマ以内なら最小のすき間や最大の滑りの時刻へ移動できる。拘束のみ、雪、粉雪、砂、土から選び、接触をベイクする。跡と粒だけを外すと位置キーは残る。キーごと取り消す場合は「元に戻す」。地形の「外側にも細かな凹凸」は平地と斜面で切り替える。
+- [落下と滑走](screens/rigid-translation.png)　親子関係や動きのないモデルを平地か斜面の上に置く。「物理と VFX」から時間・初速・質量・抵抗・摩擦・反発を選び、初回の飛散を加える場合は雪、粉雪、砂、土を指定する。ベイク後は初回衝突の時刻と法線力積を確認できる。回転は固定。結果のキーは後から編集でき、元の条件はベイク時の記録に残る。
+- [世界条件](screens/world-weather.png)　「空と太陽」→「風・重力・降雪」からも開ける。雪と横風の例か、風・重力・気温・降雪粒数・乱数シードを入力し、世界条件を適用して再生する。「配置の用途」で接触、遠景、植生を区別し、未観測の部分や色への光の焼き込みを記録する。[世界条件の契約](../contracts/world-conditions.md)と[接触の制約](../contracts/motion.md)を参照。
 - 世界と撮影: [世界](screens/world.png)・[空と太陽](screens/world-sky.png)・[撮影](screens/cinema.png)・[動画を書き出した後](screens/movie.png)、モックは [mock-world.html](mock-world.html)
 - 画面は E2E テストが試作車 (`fixtures/screens/car.json`) を作って撮る。画面を変えたら撮り直す:
 
 ```powershell
-$env:KAI_UI_SHOTS="$PWD\docs\design\screens"; cargo xtask cargo test -p kai-app -- --ignored compares phone golden_world takes_works home_shows first_time smallest context_menu generates_and_undoes_surface
+$env:KAI_UI_SHOTS="$PWD\docs\design\screens"; cargo xtask cargo test -p kai-app -- --ignored compares phone golden_world takes_works home_shows first_time smallest context_menu generates_and_undoes_surface applies_a_clip bakes_a_contact bakes_rigid
 ```
 
 ## 方針

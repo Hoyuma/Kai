@@ -328,3 +328,46 @@ fn sky_colours_follow_from_the_colour_matching_functions() {
         assert!((solar[k] * sky[k] * scale / SOLAR_SKY[k] - 1.0).abs() < 0.01, "{k}");
     }
 }
+
+// Integrity: INV-025
+#[test]
+fn marked_height_matches_a_vertical_ray_on_both_diagonals() {
+    use kai_geom::{
+        impact::{Impact, Preset, deform},
+        pick,
+    };
+    let terrain = Terrain {
+        generator: 2,
+        seed: 1,
+        size_m: 10.,
+        cells: 32,
+        focus: 0.13,
+        relief: Relief::Slope { grade_percent: 25., direction_deg: 90. },
+        surface: Surface::default(),
+    };
+    let g = Ground::new(Some(&terrain), &[], None).unwrap();
+    let mut model = g.build().unwrap();
+    assert_eq!(model.parts[0].textures.normal, model.parts[1].textures.normal);
+    let hit = Impact {
+        time_s: 0.5,
+        point_m: [0.; 3],
+        normal: Vec3::new(-0.25, 1., 0.).normalize().into(),
+        speed_m_s: 1.,
+        depth_m: 0.04,
+        radius_m: 0.3,
+        seed: 2,
+        wind_m_s: [0.; 3],
+        particles: 0,
+        preset: Preset::Snow,
+    };
+    assert!(deform(&mut model, &[hit], 0.6));
+    for i in -10..=10 {
+        for j in -10..=10 {
+            let (x, z) = (i as f32 * 0.023 + 0.007, j as f32 * 0.019 - 0.005);
+            let y = terrain.marked_height(x, z, &[&hit]).unwrap();
+            let h = pick::raycast(&model, glam::Mat4::IDENTITY, Vec3::new(x, 2., z), Vec3::NEG_Y).unwrap();
+            assert!((2. - h - y).abs() < 1e-5, "{x} {z} {y} {h}");
+        }
+    }
+    assert!(terrain.marked_height(5.1, 0., &[&hit]).is_none());
+}
