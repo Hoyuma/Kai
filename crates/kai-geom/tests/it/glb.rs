@@ -185,3 +185,124 @@ fn ignored_features_are_reported() {
     let w = read(&glb(d, &bin)).unwrap().warnings.join("\n");
     assert!(w.contains("カメラ") && w.contains("KHR_materials_sheen"), "{w}");
 }
+
+fn clips_fixture() -> (serde_json::Value, Vec<u8>) {
+    let doc = serde_json::json!({
+        "asset":{"version":"2.0"},
+        "nodes":[{"name":"Wing.L","translation":[12,0,0],"scale":[3,3,3]},{}],
+        "animations":[{
+            "name":"Fly",
+            "channels":[{"sampler":0,"target":{"node":0,"path":"rotation"}}],
+            "samplers":[{"input":0,"output":1}]
+        }],
+        "buffers":[{"byteLength":40}],
+        "bufferViews":[{"buffer":0,"byteLength":8},{"buffer":0,"byteOffset":8,"byteLength":32}],
+        "accessors":[
+            {"bufferView":0,"componentType":5126,"count":2,"type":"SCALAR","min":[2],"max":[4]},
+            {"bufferView":1,"componentType":5126,"count":2,"type":"VEC4"}
+        ]
+    });
+    let bin = [2.0, 4.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0].into_iter().flat_map(f32::to_le_bytes).collect();
+    (doc, bin)
+}
+
+// Integrity: INV-005
+#[test]
+fn clips_keep_local_rotations_and_absolute_seconds() {
+    use serde_json::json;
+    let (mut doc, mut bin) = clips_fixture();
+    let mut second = doc["animations"][0].clone();
+    second.as_object_mut().unwrap().remove("name");
+    second["channels"][0]["target"]["node"] = json!(1);
+    second["samplers"][0]["interpolation"] = json!("LINEAR");
+    doc["animations"].as_array_mut().unwrap().push(second);
+    doc["animations"][0]["channels"].as_array_mut().unwrap().push(json!({"sampler":1,"target":{"node":0,"path":"translation"}}));
+    doc["animations"][0]["samplers"].as_array_mut().unwrap().push(json!({"input":0,"output":2}));
+    doc["accessors"].as_array_mut().unwrap().push(json!({"bufferView":2,"componentType":5126,"count":2,"type":"VEC3"}));
+    doc["bufferViews"].as_array_mut().unwrap().push(json!({"buffer":0,"byteOffset":40,"byteLength":24}));
+    doc["buffers"][0]["byteLength"] = json!(64);
+    bin.extend([1.0_f32; 6].into_iter().flat_map(f32::to_le_bytes));
+    let clips = clips::read(&glb(doc.clone(), &bin)).unwrap();
+    assert_eq!(clips.len(), 2);
+    let a = &clips[0];
+    assert_eq!((a.animation, a.node, a.name.as_str(), a.target.as_str()), (0, 0, "Fly", "Wing.L"));
+    let b = &clips[1];
+    assert_eq!((b.animation, b.node, b.name.as_str(), b.target.as_str()), (1, 1, "animation_1", "node_1"));
+    assert_eq!(a.keys, b.keys);
+    assert_eq!(a.keys.iter().map(|k| k.time).collect::<Vec<_>>(), [2.0, 4.0]);
+    assert!(a.keys.iter().all(|k| k.ease == Ease::Linear && k.transform.translation == [0.0; 3] && k.transform.scale == [1.0; 3]));
+    let middle = sample(&a.keys, 3.0).unwrap().quat() * Vec3::Z;
+    assert!(middle.distance(Vec3::X) < 1e-5);
+    doc["animations"] = json!([]);
+    assert!(clips::read(&glb(doc, &bin)).unwrap().is_empty());
+}
+
+// Integrity: INV-005
+#[test]
+fn clips_reject_invalid_and_unsupported_rotations() {
+    use serde_json::json;
+    let (doc, bin) = clips_fixture();
+    for (offset, value) in [(0, -1.0_f32), (4, 2.0), (4, 1.0), (4, 86401.0), (0, f32::NAN), (8, f32::INFINITY), (20, 0.0), (20, 1.1)] {
+        let mut data = bin.clone();
+        data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        assert_eq!(clips::read(&glb(doc.clone(), &data)).unwrap_err().code, "invalid_file");
+    }
+    for mode in ["STEP", "CUBICSPLINE"] {
+        let mut d = doc.clone();
+        d["animations"][0]["samplers"][0]["interpolation"] = json!(mode);
+        assert_eq!(clips::read(&glb(d, &bin)).unwrap_err().code, "unsupported");
+    }
+    for (ptr, value) in [
+        ("/animations/0/channels/0/target/node", json!(2)),
+        ("/animations/0/channels/0/target/path", json!("invalid")),
+        ("/animations/0/channels", json!([doc["animations"][0]["channels"][0], doc["animations"][0]["channels"][0]])),
+        ("/accessors/1/count", json!(1)),
+        ("/accessors/1/type", json!("VEC3")),
+        ("/bufferViews/1/byteOffset", json!(12)),
+        ("/buffers/0/byteLength", json!(39)),
+    ] {
+        let mut d = doc.clone();
+        *d.pointer_mut(ptr).unwrap() = value;
+        assert!(clips::read(&glb(d, &bin)).is_err(), "{ptr}");
+    }
+}
+
+// Integrity: INV-006
+#[test]
+fn clips_reject_external_references_and_oversized_inputs() {
+    use serde_json::json;
+    let (doc, bin) = clips_fixture();
+    let mut d = doc.clone();
+    d["buffers"][0]["uri"] = json!("../outside.bin");
+    assert_eq!(clips::read(&glb(d, &bin)).unwrap_err().code, "unsupported");
+    let mut d = doc.clone();
+    d["images"] = json!([{"uri":"../outside.png"}]);
+    assert_eq!(clips::read(&glb(d, &bin)).unwrap_err().code, "unsupported");
+    let mut d = doc.clone();
+    d["images"] = json!([{"uri":"../outside.png","bufferView":1,"mimeType":"image/png"}]);
+    assert_eq!(clips::read(&glb(d, &bin)).unwrap_err().code, "invalid_file");
+    let mut d = doc.clone();
+    d["nodes"][0]["name"] = json!("x".repeat(257));
+    assert_eq!(clips::read(&glb(d, &bin)).unwrap_err().code, "limit_exceeded");
+    let mut d = doc.clone();
+    d["animations"] = json!(vec![doc["animations"][0].clone(); 1025]);
+    assert_eq!(clips::read(&glb(d, &bin)).unwrap_err().code, "limit_exceeded");
+    // 同じ時刻と回転を共有していても、展開後の件数で制限する。
+    for (n, copies) in [(10_001, 1), (10_000, 11)] {
+        let mut d = doc.clone();
+        d["animations"] = json!(vec![doc["animations"][0].clone(); copies]);
+        d["buffers"][0]["byteLength"] = json!(20 * n);
+        d["bufferViews"] = json!([{"buffer":0,"byteLength":4*n},{"buffer":0,"byteOffset":4*n,"byteLength":16*n}]);
+        d["accessors"][0]["count"] = json!(n);
+        d["accessors"][0]["min"] = json!([0]);
+        d["accessors"][0]["max"] = json!([n - 1]);
+        d["accessors"][1]["count"] = json!(n);
+        let times = (0..n).map(|i| i as f32);
+        let rotations = (0..n).flat_map(|_| [0.0, 0.0, 0.0, 1.0]);
+        let data: Vec<_> = times.chain(rotations).flat_map(f32::to_le_bytes).collect();
+        assert_eq!(clips::read(&glb(d, &data)).unwrap_err().code, "limit_exceeded");
+    }
+    let mut bytes = glb(doc, &bin);
+    bytes.pop();
+    assert_eq!(clips::read(&bytes).unwrap_err().code, "invalid_file");
+}

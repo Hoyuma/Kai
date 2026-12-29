@@ -5,7 +5,7 @@ use crate::service::visible_nodes;
 use crate::store::{new_id, sha256, sha256_file};
 use crate::world::{Frame, WorldState};
 use crate::{Kai, KaiError, Result, Store};
-use glam::{Mat4, Vec3};
+use glam::Vec3;
 use kai_geom::{Transform, glb, measure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -46,6 +46,30 @@ fn expected(p: [f32; 3]) -> [f32; 3] {
     [-p[2] * 100.0, p[0] * 100.0, p[1] * 100.0]
 }
 
+fn actor_bounds(model: &kai_geom::Model) -> Result<measure::Bounds> {
+    // UE の Static Mesh は未使用の頂点を外形に含めない (ADR 0048)。
+    let invalid = || KaiError::invalid("面の外形を計測できません");
+    let (mut min, mut max) = (Vec3::MAX, Vec3::MIN);
+    for part in &model.parts {
+        let mesh = &part.mesh;
+        if !mesh.indices.len().is_multiple_of(3) {
+            return Err(invalid());
+        }
+        for &i in &mesh.indices {
+            let p = Vec3::from(*mesh.positions.get(i as usize).ok_or_else(invalid)?);
+            if !p.is_finite() {
+                return Err(invalid());
+            }
+            min = min.min(p);
+            max = max.max(p);
+        }
+    }
+    if min.x > max.x {
+        return Err(invalid());
+    }
+    Ok(measure::Bounds { min: min.to_array(), max: max.to_array() })
+}
+
 fn targets(frame: &Frame, cameras: &[glb::ExportCamera]) -> Result<Vec<Target>> {
     if frame.instances + cameras.len() > MAX_ACTORS {
         return Err(KaiError::new("limit_exceeded", "Unreal の測定対象が 60,000 件を超えます。世界を分けてください"));
@@ -53,7 +77,7 @@ fn targets(frame: &Frame, cameras: &[glb::ExportCamera]) -> Result<Vec<Target>> 
     let mut out = Vec::with_capacity(frame.instances + cameras.len());
     for b in &frame.batches {
         // UE の Actor Bounds との比較用。共有するメッシュの頂点は一度だけ調べる。
-        let base = measure::model_bounds(&b.model, Mat4::IDENTITY).ok_or_else(|| KaiError::invalid("外形を計測できません"))?;
+        let base = actor_bounds(&b.model)?;
         for (i, (m, owner)) in b.worlds.iter().zip(&b.owners).enumerate() {
             let (lo, hi) = base.corners().into_iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| {
                 let v = m.transform_point3(p);
@@ -372,4 +396,32 @@ fn discrepancies(source: &Source, report: Report) -> Result<Value> {
     Ok(json!({"generation":source.generation,"matched":rows.len(),"unmatched":source.actors.len()-rows.len(),
       "cameras":cameras,"cameras_unmeasured":source.actors.iter().filter(|t| t.size_cm.is_none()).count()-cameras.len(),
       "max_axis_delta_cm":rows.first().map(|v|v.0),"largest":worst,"limitations":"UE の報告値。カメラの画角は16:9基準。メッシュの回転・材質・光・キー・撮影画像は未確認です"}))
+}
+
+// Integrity: INV-013
+#[test]
+fn unreal_size_excludes_vertices_left_behind_by_a_cut() {
+    use kai_geom::{Mesh, Model, Part};
+    let face = |x| Part {
+        name: "斜面".into(),
+        parent: None,
+        object: None,
+        mesh: Mesh {
+            positions: vec![[0., -40., 10.], [x, 2., 3.], [x, 3., 5.], [x, 8., 4.], [30., 90., 50.]],
+            indices: vec![2, 3, 1],
+            ..Default::default()
+        },
+        material: Default::default(),
+        textures: Default::default(),
+    };
+    let mut model = Model { parts: vec![face(-1.), face(5.)], ..Default::default() };
+    let bounds = actor_bounds(&model).unwrap();
+    assert_eq!(bounds.min, [-1., 2., 3.]);
+    assert_eq!(bounds.max, [5., 8., 5.]);
+    model.parts[1].mesh.indices[1] = 5;
+    assert!(actor_bounds(&model).is_err());
+    model.parts[1].mesh.indices[1] = 3;
+    model.parts[1].mesh.positions[3][0] = f32::NAN;
+    assert!(actor_bounds(&model).is_err());
+    assert!(actor_bounds(&Model::default()).is_err());
 }

@@ -26,7 +26,11 @@ fn resolve_with(root: &Path, rel: &str, mut verify: impl FnMut(&Path, &Path) -> 
     if result.is_err() && out.extension().is_some_and(|ext| ext == "json" || ext == "bak") {
         let parent = out.parent().ok_or_else(|| KaiError::denied("親を確認できません"))?;
         inside(parent, &real_root)?;
-        let _pin = pin_record(&out)?;
+        let _pin = pin_record(&out, || {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            checked_path(root, &normalized)?;
+            inside(parent, &real_root)
+        })?;
         checked_path(root, &normalized)?;
         verify(&out, &real_root)?;
         return Ok(out);
@@ -49,14 +53,23 @@ fn checked_path(root: &Path, normalized: &str) -> Result<PathBuf> {
 }
 
 #[cfg(windows)]
-fn pin_record(path: &Path) -> Result<std::fs::File> {
+fn pin_record(path: &Path, mut before_retry: impl FnMut() -> Result<()>) -> Result<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
     use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE};
-    let file = std::fs::File::options()
-        .read(true)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)?;
+    let mut options = std::fs::File::options();
+    options.read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    // 差し替え側が先に削除権を取ると共有違反になる。共有違反のときだけ、削除共有を許さずに開き直す。
+    let mut retries = 0;
+    let file = loop {
+        match options.open(path) {
+            Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) && retries < 3 => {
+                retries += 1;
+                before_retry()?;
+            }
+            result => break result?,
+        }
+    };
     let meta = file.metadata()?;
     if !meta.is_file() || is_link(&meta) {
         return Err(KaiError::denied("通常の記録だけを扱えます"));
@@ -113,12 +126,31 @@ pub fn check_name(name: &str) -> Result<()> {
 #[cfg(windows)]
 #[test]
 fn pinned_record_cannot_move_until_its_location_is_checked() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::DELETE;
+
     let root = std::env::temp_dir().join(crate::store::new_id("kai_pin"));
     std::fs::create_dir(&root).unwrap();
     let path = root.join("job.json");
     let tmp = root.join("swap.tmp");
     std::fs::write(&path, b"before").unwrap();
     std::fs::write(&tmp, b"after").unwrap();
+    // 差し替え側の削除権と、名前を固定する側の削除共有なしが競合する。
+    let mut moving = Some(std::fs::File::options().access_mode(DELETE).open(&path).unwrap());
+    let mut retries = 0;
+    let busy = pin_record(&path, || {
+        retries += 1;
+        Ok(())
+    });
+    assert_eq!((busy.unwrap_err().code.as_str(), retries), ("io", 3));
+    let pin = pin_record(&path, || {
+        drop(moving.take().unwrap());
+        Ok(())
+    })
+    .unwrap();
+    assert!(moving.is_none());
+    assert_eq!(std::fs::rename(&tmp, &path).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+    drop(pin);
     let mut calls = 0;
     let resolved = resolve_with(&root, "job.json", |p, real| {
         calls += 1;

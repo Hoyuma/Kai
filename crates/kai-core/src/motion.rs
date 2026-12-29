@@ -1,6 +1,8 @@
 //! 部位ごとの動きを試算し、既存の編集可能なローカルキーへ変換する。
 mod contact;
+mod library;
 pub use contact::{Contact, ContactReport};
+pub use library::{Library, Transfer};
 
 use crate::{KaiError, Result, model::Node, world::WorldState};
 use glam::{Quat, Vec3};
@@ -130,37 +132,45 @@ impl Motion {
         if !n.keyframes.is_empty() && !self.overlay {
             return Err(KaiError::invalid("既に動きがあります。重ねる場合は overlay を指定してください"));
         }
-        let delta = self.deltas(state)?;
-        let end = self.start + self.seconds;
-        let mut out = n.keyframes.clone();
-        for d in &delta {
-            if n.keyframes.binary_search_by(|k| (k.time + 0.).total_cmp(&(d.time + 0.))).is_err() {
-                out.push(Keyframe { time: d.time, transform: sample(&n.keyframes, d.time).unwrap_or(n.transform), ease: d.ease });
-            }
-        }
-        if out.len() > 10000 {
-            return Err(KaiError::new("limit_exceeded", "合計 10000 キーを超えます"));
-        }
-        out.sort_by(|a, b| a.time.total_cmp(&b.time));
-        for k in &mut out {
-            if k.time >= self.start && k.time <= end {
-                let q = sample(&delta, k.time).ok_or_else(|| KaiError::invalid("動きにキーがありません"))?.quat();
-                if q != Quat::IDENTITY {
-                    k.transform.rotation = (k.transform.quat() * q).normalize().to_array();
-                }
-                k.transform.check()?;
-            }
-        }
-        Ok(out)
+        combine(n, &self.deltas(state)?)
     }
+}
+fn combine(n: &Node, delta: &[Keyframe]) -> Result<Vec<Keyframe>> {
+    let start = delta[0].time;
+    let end = delta[delta.len() - 1].time;
+    let mut out = n.keyframes.clone();
+    for d in delta {
+        if n.keyframes.binary_search_by(|k| (k.time + 0.).total_cmp(&(d.time + 0.))).is_err() {
+            out.push(Keyframe { time: d.time, transform: sample(&n.keyframes, d.time).unwrap_or(n.transform), ease: d.ease });
+        }
+    }
+    if out.len() > 10000 {
+        return Err(KaiError::new("limit_exceeded", "合計 10000 キーを超えます"));
+    }
+    out.sort_by(|a, b| a.time.total_cmp(&b.time));
+    for k in &mut out {
+        if k.time >= start && k.time <= end {
+            let q = sample(delta, k.time).ok_or_else(|| KaiError::invalid("動きにキーがありません"))?.quat();
+            if q != Quat::IDENTITY {
+                k.transform.rotation = (k.transform.quat() * q).normalize().to_array();
+            }
+            k.transform.check()?;
+        }
+    }
+    Ok(out)
+}
 
+impl Motion {
     pub fn preview(&self, state: &WorldState) -> Result<Value> {
         let n = node(state, &self.node_id)?;
         let keys = self.keys(state)?;
-        let within = keys.iter().filter(|k| k.time >= self.start && k.time <= self.start + self.seconds);
-        let preview:Vec<_>=within.map(|k|json!({"time":k.time,"rotation_deg":k.transform.euler_deg(),"location":k.transform.translation,"scale":k.transform.scale,"ease":k.ease})).collect();
-        Ok(json!({"node_id":n.id,"revision_id":n.revision,"before":n.keyframes.len(),"after":keys.len(),"keys":preview}))
+        Ok(summary(n, &keys, self.start, self.seconds))
     }
+}
+fn summary(n: &Node, keys: &[Keyframe], start: f32, seconds: f32) -> Value {
+    let within = keys.iter().filter(|k| k.time >= start && k.time <= start + seconds);
+    let preview:Vec<_>=within.map(|k|json!({"time":k.time,"rotation_deg":k.transform.euler_deg(),"location":k.transform.translation,"scale":k.transform.scale,"ease":k.ease})).collect();
+    json!({"node_id":n.id,"revision_id":n.revision,"before":n.keyframes.len(),"after":keys.len(),"keys":preview})
 }
 
 pub fn catalog(state: &WorldState) -> Value {

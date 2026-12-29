@@ -316,6 +316,14 @@
       "status": "enforced",
       "enforcedBy": [
         {
+          "file": "crates/kai-geom/tests/it/glb.rs",
+          "test": "clips_keep_local_rotations_and_absolute_seconds"
+        },
+        {
+          "file": "crates/kai-geom/tests/it/glb.rs",
+          "test": "clips_reject_invalid_and_unsupported_rotations"
+        },
+        {
           "file": "crates/kai-cli/tests/it/world.rs",
           "test": "e2e_glass_preview_reveals_the_iris",
           "layer": "e2e"
@@ -448,6 +456,10 @@
       "title": "MCP から許可したプロジェクトの外のファイルに触れない",
       "status": "enforced",
       "enforcedBy": [
+        {
+          "file": "crates/kai-geom/tests/it/glb.rs",
+          "test": "clips_reject_external_references_and_oversized_inputs"
+        },
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "unreal_check_refuses_paths_and_altered_packages"
@@ -886,6 +898,18 @@
       "title": "世界は、置いたモデルの版を固定し、頼まれずに変えない",
       "status": "enforced",
       "enforcedBy": [
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "glb_clip_preview_apply_and_undo_pin_the_source"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "glb_loop_preserves_direction_at_half_turns"
+        },
+        {
+          "file": "crates/kai-core/src/unreal.rs",
+          "test": "unreal_size_excludes_vertices_left_behind_by_a_cut"
+        },
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "sequencer_bakes_parent_motion_camera_and_positive_scale_in_the_same_frames"

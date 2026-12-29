@@ -32,6 +32,13 @@ fn op(name: &str, need: &[&str], props: Value) -> Value {
     obj(&all, with(json!({"op": {"const": name}}), props))
 }
 
+const CLIP_REQUIRED: &[&str] = &["node_id", "revision_id", "animation", "source_node", "seconds"];
+fn clip_fields() -> Value {
+    json!({"node_id":s("適用先の配置 ID"),"revision_id":s("元の GLB の版 ID"),"animation":int("アニメーション番号",0,u32::MAX),"source_node":int("元のノード番号",0,u32::MAX),
+ "seconds":num("全体の長さ",0.1,3600.),"start":num("開始秒",0.,86400.),"repeats":int("閉じた列の繰り返し回数",1,120),
+ "axis_deg":{"type":"array","minItems":3,"maxItems":3,"items":num("XYZ 軸の合わせ方、度",-360.,360.)},"overlay":flag("既存のキーに重ねる場合だけ true")})
+}
+
 fn motion_fields() -> Value {
     json!({"node_id":s("配置の ID"),"clip":{"enum":["flap","sweep","sway","reuse"],"description":"羽ばたき・尾振り・風揺れ・別の部位から相対回転を転用"},
         "seconds":num("全体の秒数",0.1,3600.), "start":num("開始秒",0.,86400.),
@@ -108,6 +115,7 @@ fn operations() -> Value {
         op("set_camera", &["name", "location"], json!({"id": s("直すときだけ"), "name": s(""), "location": vec3("m"), "rotation_deg": vec3("度。向きは look_at でも指定できる"), "look_at": vec3("見る点 m"),
             "focal_length_mm": num("既定 35", 1.0, 2000.0), "sensor_height_mm": num("既定 24", 1.0, 200.0), "near_m": num("既定 0.1", 0.001, 100.0), "exposure_ev": num("省くと環境の露出", -16.0, 24.0), "keyframes": key(json!({"look_at": vec3("見る点 m")}))})),
         op("use_camera", &["camera_id"], json!({"camera_id": s("")})),
+        op("apply_clip",CLIP_REQUIRED,clip_fields()),
         op("apply_motion", &["node_id","clip","seconds"], motion_fields()),
         op("move_camera", &["camera_id", "kind", "amount", "seconds"], json!({"camera_id": s(""), "kind": {"enum": ["dolly", "orbit", "truck"], "description": "寄る・回り込む・横に流す。直せるキーとして入り、重なる区間のキーを置き換える"},
             "amount": {"type": "number", "description": "dolly は進む m、orbit は度 (正なら真上から見て反時計回り)、truck は右へ m。負なら逆"}, "start": num("始まる時刻 (秒)。既定 0", 0.0, 80000.0), "seconds": num("動きの長さ", 0.1, 3600.0),
@@ -175,6 +183,35 @@ pub(crate) fn all() -> Vec<Tool> {
                 let project: String = args(v.as_object_mut().and_then(|o| o.remove("project")).unwrap_or(Value::Null))?;
                 let params: crate::motion::Contact = args(v)?;
                 Ok(json!(k.world_contact(&k.open_project(&project)?, &params)?).into())
+            },
+        ),
+        t(
+            "world_clips",
+            true,
+            "取り込んだ GLB の版から LINEAR のローカル回転を探す。preview で別の部位に試算。同じ引数と返された世代で world_edit の apply_clip に渡す。スキンや位置は移さない",
+            obj(
+                &["project", "world_id", "revision_id"],
+                with(with(project(), world()), json!({"revision_id":s("元の GLB の版 ID"),"preview":obj(CLIP_REQUIRED,clip_fields())})),
+            ),
+            |k, v| {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Query {
+                    project: String,
+                    world_id: String,
+                    revision_id: String,
+                    preview: Option<crate::motion::Transfer>,
+                }
+                let q: Query = args(v)?;
+                let store = k.open_project(&q.project)?;
+                let (at, state) = crate::Kai::shot_world(&store, &q.world_id)?;
+                let library = k.clip_library(&store, &q.revision_id)?;
+                let mut out = library.catalog();
+                out["generation"] = json!(at.generation);
+                if let Some(t) = q.preview {
+                    out["preview"] = library.preview(&state, &t)?;
+                }
+                Ok(out.into())
             },
         ),
         t(

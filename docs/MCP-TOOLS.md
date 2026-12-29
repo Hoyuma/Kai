@@ -2886,6 +2886,102 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 }
 ```
 
+## world_clips
+
+取り込んだ GLB の版から LINEAR のローカル回転を探す。preview で別の部位に試算。同じ引数と返された世代で world_edit の apply_clip に渡す。スキンや位置は移さない (読み取りのみ)
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "preview": {
+      "additionalProperties": false,
+      "properties": {
+        "animation": {
+          "description": "アニメーション番号",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "axis_deg": {
+          "items": {
+            "description": "XYZ 軸の合わせ方、度",
+            "maximum": 360.0,
+            "minimum": -360.0,
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "node_id": {
+          "description": "適用先の配置 ID",
+          "type": "string"
+        },
+        "overlay": {
+          "description": "既存のキーに重ねる場合だけ true",
+          "type": "boolean"
+        },
+        "repeats": {
+          "description": "閉じた列の繰り返し回数",
+          "maximum": 120,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "revision_id": {
+          "description": "元の GLB の版 ID",
+          "type": "string"
+        },
+        "seconds": {
+          "description": "全体の長さ",
+          "maximum": 3600.0,
+          "minimum": 0.1,
+          "type": "number"
+        },
+        "source_node": {
+          "description": "元のノード番号",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start": {
+          "description": "開始秒",
+          "maximum": 86400.0,
+          "minimum": 0.0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "node_id",
+        "revision_id",
+        "animation",
+        "source_node",
+        "seconds"
+      ],
+      "type": "object"
+    },
+    "project": {
+      "description": "作品名 (project_list で確認)",
+      "type": "string"
+    },
+    "revision_id": {
+      "description": "元の GLB の版 ID",
+      "type": "string"
+    },
+    "world_id": {
+      "description": "世界の ID (world_list で確認)",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "world_id",
+    "revision_id"
+  ],
+  "type": "object"
+}
+```
+
 ## world_motion
 
 部位の動きと転用元を探す。preview で変更後の区間を試算。返った世代で world_edit の apply_motion に同じ指定を渡す。複数操作は順に適用する (読み取りのみ)
@@ -4186,6 +4282,76 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
             "required": [
               "op",
               "camera_id"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "animation": {
+                "description": "アニメーション番号",
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "axis_deg": {
+                "items": {
+                  "description": "XYZ 軸の合わせ方、度",
+                  "maximum": 360.0,
+                  "minimum": -360.0,
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "node_id": {
+                "description": "適用先の配置 ID",
+                "type": "string"
+              },
+              "op": {
+                "const": "apply_clip"
+              },
+              "overlay": {
+                "description": "既存のキーに重ねる場合だけ true",
+                "type": "boolean"
+              },
+              "repeats": {
+                "description": "閉じた列の繰り返し回数",
+                "maximum": 120,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "revision_id": {
+                "description": "元の GLB の版 ID",
+                "type": "string"
+              },
+              "seconds": {
+                "description": "全体の長さ",
+                "maximum": 3600.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              "source_node": {
+                "description": "元のノード番号",
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "start": {
+                "description": "開始秒",
+                "maximum": 86400.0,
+                "minimum": 0.0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "op",
+              "node_id",
+              "revision_id",
+              "animation",
+              "source_node",
+              "seconds"
             ],
             "type": "object"
           },
