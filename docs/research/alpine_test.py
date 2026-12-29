@@ -6,6 +6,7 @@ from pathlib import Path
 
 import alpine as a
 import alpine_finish as finish
+import alpine_vault as vault
 
 
 class Safety(unittest.TestCase):
@@ -85,6 +86,44 @@ class Safety(unittest.TestCase):
         finish.render_movie(target,[img])
         self.assertFalse(stage.exists())
         self.assertTrue(target.with_suffix(".json").exists())
+
+    def test_wrong_cut_same_length(self):
+        rec = a.read(self.root/"sunrise.json")
+        meta = a.PROJECT/rec["path"]
+        tracks = self.root/"sunrise-tracks.json"
+        plan = a.read(self.root/"Take8/plan.json")
+        self.assertEqual(finish.FRAMES,505)
+        finish.verify_cut(plan,8,19,43,meta,tracks)
+        for changed in (dict(ranges={"8":[18,42]}),dict(cameras=[7]),
+                        dict(transfer="wrong"),dict(strip_sha="wrong")):
+            with self.assertRaises(ValueError):
+                finish.verify_cut(dict(plan,**changed),8,19,43,meta,tracks)
+
+    def test_old_archive_cannot_cover_new_delivery(self):
+        index = dict(files={})
+        vault.check_current(self.folder,index)
+        with self.assertRaisesRegex(ValueError,"Missing delivery"):
+            vault.require_delivery(self.folder)
+        path = self.folder/"Wind.mp4"
+        path.write_bytes(b"new")
+        with self.assertRaisesRegex(ValueError,"differs"):
+            vault.check_current(self.folder,index)
+        index["files"]["Probe/Wind.mp4"] = vault.digest(path)
+        vault.check_current(self.folder,index)
+        path.write_bytes(b"newer")
+        with self.assertRaisesRegex(ValueError,"differs"):
+            vault.check_current(self.folder,index)
+
+    def test_unselected_gallery_image_missing(self):
+        for page,var,rows in [("KAI-SM03.html","shots",[["",["preview.jpg"],"full.png"]]*6),
+                              ("Angles.html","items",[["","","","","full.png"]]*10)]:
+            html = '<a href="Angles.html#fx"></a><script>const '+var+'='+json.dumps(rows)+'</script>'
+            (self.folder/page).write_text(html,encoding="utf8")
+        (self.folder/"full.png").write_bytes(b"still")
+        with self.assertRaisesRegex(ValueError,"preview.jpg"):
+            vault.check_links(self.folder)
+        (self.folder/"preview.jpg").write_bytes(b"preview")
+        vault.check_links(self.folder)
 
 
 if __name__=="__main__":

@@ -62,18 +62,18 @@ cargo xtask alpine Detail:sunrise:master:1440:1440:64:6,8,7:still
 # 画像を見てから試写
 cargo xtask alpine Take8:sunrise:master:1440:1440:64:8:cut rush
 # 試写を確認してから各カットの順番を個別に取る
-foreach ($shot in 0,2,6,4,5,3,1) {
+foreach ($shot in 0,2,4,5,3,1) {
     cargo xtask alpine "Take${shot}:sunrise:master:1440:1440:64:${shot}:cut"
     if ($LASTEXITCODE -ne 0) { throw "Take$shot" }
 }
 cargo xtask alpine film
 ~~~
 
-カメラ番号は 0 始まり。採用区間は半開区間、0 [0,96)、2 [0,72)、6 [0,36)、8 [19,43)、4 [43,116)、5 [0,72)、3 [33,117)、1 [32,116)。正方形のセンサー高を基準にしたカット。モーションブラーや中間コマの合成は使わない。Cycles では近接 4 が 0.86 m、5 が 2.62 m、6 が 0.74 m、7 が 0.49 m、8 が 0.64 m。F8、7 と 9 は F14、遠景は被写界深度を切る。露出は界のカメラ値から朝は 2.95、昼は 2.65 を引く近似。色変換は AgX、Medium High Contrast。静止画とコマの原本は RGB 16 bit PNG。鑑賞用は 8 bit H.264、BT.709、4:2:0、CRF 15。組立後に全コマを復号し、個数、寸法、時刻を照合。
+カメラ番号は 0 始まり。採用区間は半開区間、0 [0,96)、2 [0,72)、8 [19,43)、4 [43,116)、5 [0,72)、3 [33,117)、1 [32,116)。正方形のセンサー高を基準にしたカット。モーションブラーや中間コマの合成は使わない。Cycles では近接 4 が 0.86 m、5 が 2.62 m、6 が 0.74 m、7 が 0.49 m、8 が 0.64 m。F8、7 と 9 は F14、遠景は被写界深度を切る。露出は界のカメラ値から朝は 2.95、昼は 2.65 を引く近似。色変換は AgX、Medium High Contrast。静止画とコマの原本は RGB 16 bit PNG。鑑賞用は 8 bit H.264、BT.709、4:2:0、CRF 15。組立後に全コマを復号し、個数、寸法、時刻を照合。
 
 ## 中断と失敗
 
-- 進捗は `& $python -B -X utf8 docs/research/alpine_progress.py Take8 Take0` など。予定時間はそのカットの確定時間の中央値による概算。台帳があるだけでは成功にせず、再開・組立時に各ファイルを SHA-256、PNG 形式、画素数、ビット深度、復号で検査する。
+- 進捗は `& $python -B -X utf8 docs/research/alpine_progress.py film` で未開始も含む 505 コマ。個別は末尾に film の代わりに Take8 Take0 など。予定時間はそのカットの確定時間の中央値による概算。台帳があるだけでは成功にせず、再開・組立時に各ファイルを SHA-256、PNG 形式、画素数、ビット深度、復号で検査する。
 - 自分の撮影の計画ディレクトリに STOP ファイルを作る。描画中なら当該コマを確定後、次の直前で停止して非ゼロ終了する。ログを保存し、STOP だけを別名に変え、同一コマンドを再実行。計画と装置、Blender、worker、元版、時系列を照合する。失敗コマの記録がなければ別名で再撮影し、残っている画像は消さない。破損した台帳がある場合だけ例として `cargo xtask alpine repair:Take8:08-0031` でその台帳を隔離してから、同じ計画を流す。正常時の隔離は拒否する。
 - 時系列を確かめ直す場合は Write-AlpineTracks 内の cargo コマンドの末尾に `--verify` を追加。欠けたハッシュを手で作らない。全時刻を界で再評価し、一致したときにだけ指紋を確定する。
 - 同じ絶対パス、改行コードまで同じ worker が再開の条件。別の場所、別ビルド、カメラ変更は新規計画とする。途中の動画は採用しない。確定したフレームから再エンコード可能。動画の改名後に対応表が未確定なら、同じ入力の組立で照合を経て確定処理を再開する。
@@ -83,6 +83,7 @@ cargo xtask alpine film
 ~~~powershell
 & $python -B -X utf8 -m doctest adapters/unreal/kai_import.py docs/research/dawn_fx.py
 & $python -B -X utf8 docs/research/alpine_test.py
+& $python -B -X utf8 docs/research/alpine_edge.py
 cargo xtask alpine gallery screen vault
 & $env:KAI_LAB_CLI takeover --check $root
 # 対象がこの新規作品だけで、作品棚に同名・同一 ID がないとき一度だけ
@@ -92,6 +93,6 @@ cargo xtask alpine readback
 cargo xtask full e2e
 ~~~
 
-閲覧は作品の exports/KAI-SM03.html。端末の参考画像は PC の非公開作品内に限り Reference.jpg、Goal.jpg の任意リンクを用意した。組立前に同名の HTML が既にあれば別の実験領域で行う。takeover は元を変更しない。作品棚と実験領域の全ファイル、二つの世界の head・キー・環境を再照合する。
+閲覧は作品の exports/KAI-SM03.html。端末の参考画像は PC の非公開作品内に限り Reference.jpg、Goal.jpg の任意リンクを用意した。組立前に同名の HTML が既にあれば別の実験領域で行う。takeover は元を変更しない。作品棚と実験領域の全ファイル、二つの世界の head・キー・環境を再照合する。screen は撮影設定と報告・再現手順のスナップショットを一緒に書く。その後の保管・配備結果は Git の STATUS を参照。vault は六景、比較ページ、各動画と台帳を必須とし、過去のアーカイブが有効でも作業側の作品が変わっていれば終了する。別版を確定するときに保護済み ZIP や protected.json を置き換えない。
 
 保存用 ZIP は protected.json の sha256 で識別し、names.json が相対名から objects/ 内の内容アドレスへの対応表。アーカイブを公開しない。復元時は空の専用領域に必要な相対名を選び、親ディレクトリを逸脱しないことと SHA-256 を確かめながら新規作成する。vault の再実行は既存のアーカイブから一つずつ実際のファイルへ戻して指紋を確認する。巨大なフレーム列は照合記録だけをアーカイブに含め、一次ファイルを別途保護する。UE の DerivedDataCache や Intermediate と撮影済みの Saved/MovieRenders を一括で扱わない。閲覧用の動画や画像は窓の送信対象外で、今回の送信は保留。

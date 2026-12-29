@@ -1,5 +1,6 @@
 """Local preservation and readback for KAI-SM03. No relay, network or user settings."""
 from pathlib import Path
+from html.parser import HTMLParser
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 import hashlib
@@ -8,6 +9,7 @@ import shutil
 import stat
 import time
 from dawn import read, save, session
+from alpine_cuts import FRAMES, MONTAGE
 
 
 def digest(path):
@@ -28,7 +30,7 @@ def include(root, project):
     for glob in ("Summit/Config/DefaultEngine.ini","Summit/Summit.uproject","worker-*.txt",
                  "old*.json","day.json","dawn.json","locked.json","summits.json","ridge*.json",
                  "horn*.json","pass*.json","saddle*.json","sunrise*.json","tracks.json",
-                 "*.sha256","*/plan.json","*/device.json","*/??-????.json","snow.glb","checkpoint-01.json",
+                 "*.sha256","*/plan.json","*/device.json","*/??-????.json","snow.glb","checkpoint-*.json",
                  "kai-*.png","*ue*.log","hashes.txt"):
         yield from root.glob(glob)
 
@@ -71,11 +73,77 @@ def validate_archive(root,path,index):
     print("Restored",len(index["files"]),"paths",len(set(index["files"].values())),"objects",index["sha256"])
 
 
+class Links(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.files = set()
+
+    def handle_starttag(self,tag,attrs):
+        for key,value in attrs:
+            if key in ("src","href") and value and not value.startswith("#"):
+                self.files.add(value.split("#",1)[0])
+
+
+def check_links(out):
+    links = Links()
+    for page,var,count in [("KAI-SM03.html","shots",6),("Angles.html","items",10)]:
+        html = (out/page).read_text(encoding="utf8")
+        links.feed(html)
+        # The viewer also supplies the selected full size and preview links from JSON.
+        rows,_ = json.JSONDecoder().raw_decode(html.split("const "+var+"=",1)[1])
+        if len(rows)!=count:
+            raise ValueError("Missing views: "+page)
+        for row in rows:
+            if var=="shots":
+                links.files.update(row[1])
+                links.files.add(row[2])
+            else:
+                links.files.add(row[4])
+    links.close()
+    for name in sorted(links.files):
+        path = out/name
+        if (path.name!=name or path.is_symlink() or not path.is_file() or not path.stat().st_size):
+            raise ValueError("Broken gallery link: "+name)
+    print("Verified gallery files",len(links.files))
+
+
+def require_delivery(project):
+    out = project/"exports"
+    for name in ["KAI-SM03.html","Angles.html","alpine.md","alpine-run.md","alpine-settings.json",
+                 *(f"Summit-{i:02}.png" for i in range(1,7))]:
+        p = out/name
+        if not p.is_file() or not p.stat().st_size:
+            raise ValueError("Missing delivery: "+name)
+    check_links(out)
+    for name,n in dict(Wind=FRAMES,Rush=24,Strike=24,MRQ=40,Motion=40,Spray=40).items():
+        row = read(out/(name+".json"))
+        if (row["file"]!=name+".mp4" or row["frames"]!=n or row["fps"]!=24 or
+                len(row["sources"])!=n or row["sha256"]!=digest(out/(name+".mp4"))):
+            raise ValueError("Movie receipt: "+name)
+        if name=="Wind":
+            expected = []
+            for i,start,end in MONTAGE:
+                for k in range(start,end):
+                    receipt = read(project.parent/f"Take{i}/{i:02}-{k:04}.json")
+                    expected.append(dict(file=f"Take{i}/"+receipt["file"],sha256=receipt["sha256"]))
+            if row["sources"]!=expected:
+                raise ValueError("Movie cut list changed")
+
+
+def check_current(project,index):
+    prefix = project.name+"/"
+    stored = {k[len(prefix):]:v for k,v in index["files"].items() if k.startswith(prefix)}
+    if records(project)!=stored:
+        raise ValueError("Staging project differs from archive. Preserve both versions.")
+
+
 def archive(root,project):
+    require_delivery(project)
     receipt = root/"protected.json"
     if receipt.exists():
         index = read(receipt)
         validate_archive(root,root/(index["sha256"]+".zip"),index)
+        check_current(project,index)
         return
     files = {}
     objects = {}
@@ -97,8 +165,15 @@ def archive(root,project):
         z.writestr("names.json",json.dumps(files,ensure_ascii=False))
     index = dict(sha256=digest(draft),files=files)
     target = root/(index["sha256"]+".zip")
-    draft.rename(target)
+    if target.exists():
+        if digest(target)!=index["sha256"]:
+            raise ValueError("Different archive at target")
+    else:
+        draft.rename(target)
     validate_archive(root,target,index)
+    check_current(project,index)
     target.chmod(stat.S_IREAD)
-    save(receipt,index)
+    pending = root/f"protected-{time.time_ns()}.partial"
+    save(pending,index)
+    pending.rename(receipt)
     receipt.chmod(stat.S_IREAD)

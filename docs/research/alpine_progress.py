@@ -5,15 +5,23 @@ import os
 import shutil
 import statistics
 import sys
+from alpine_cuts import SHOTS
 
 root = Path(os.environ["KAI_LAB"]).resolve()
 total = ready = failed = remaining = 0
-for name in sys.argv[1:]:
+film = sys.argv[1:]==["film"]
+for name in ([f"Take{i}" for i in SHOTS] if film else sys.argv[1:]):
     folder = root/name
     if not name.isalnum() or folder.resolve().parent!=root or not (folder/"plan.json").is_file():
+        if film:
+            start,end = SHOTS[int(name[4:])]
+            total += end-start
+            remaining += (end-start)*1440**2*8
         print(name,"no plan")
         continue
     plan = json.loads((folder/"plan.json").read_bytes())
+    if film and plan["ranges"]!={name[4:]:SHOTS[int(name[4:])]}:
+        raise ValueError("Unexpected cut: "+name)
     samples = []
     bad = []
     count = 0

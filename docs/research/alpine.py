@@ -199,7 +199,8 @@ def cycles(stage):
     cuts = {11:[0,96],9:[0,96],6:[0,22],8:[22,43],7:[43,64],12:[64,120],5:[0,84],10:[0,108]}
     if light in terrain:
         plans["arete"] = True
-        cuts = {0:[0,96],1:[32,116],2:[0,72],3:[33,117],4:[43,116],5:[0,72],6:[0,36],8:[19,43]}
+        from alpine_cuts import SHOTS
+        cuts = {**SHOTS,6:[0,36]}
     if not (64<=plans["width"]<=4096 and 64<=plans["height"]<=4096 and 1<=plans["samples"]<=4096):
         raise ValueError("scene limits")
     cams = plans["cameras"]

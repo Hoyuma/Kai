@@ -8,12 +8,12 @@ import os
 import time
 from dawn import read, save, sha, shutil
 from dawn_cut import write_video
+from alpine_cuts import MONTAGE, FRAMES
 
 ROOT = Path(os.environ["KAI_LAB"]).resolve()
 TITLE = "風刻の峠 KAI-SM03"
 EXPORTS = ROOT/TITLE/"exports"
 VIEWS = {13:"稜線・縦位置",4:"反対側",6:"赤い糸",7:"鋼",9:"岩陰",8:"雪面",12:"接点",11:"東の空",5:"霜の峰",10:"山の背"}
-MONTAGE = [0,2,6,8,4,5,3,1]
 SURVEY = ["連峰","風上から","峠の裏","稜線の朝","霜の刃","雪庇"]
 
 
@@ -67,29 +67,47 @@ def render_movie(target, paths):
     stage.rename(final)
 
 
-def movie(name, sources):
+def verify_cut(plan,i,start,end,meta,tracks):
+    if (plan["ranges"]!={str(i):[start,end]} or plan["cameras"]!=[i] or
+            plan["base"]!=str(meta) or plan["transfer"]!=sha(meta) or
+            plan["tracks"]!=str(tracks) or plan["strip_sha"]!=sha(tracks)):
+        raise ValueError(f"Wrong cut or source for camera {i}")
+
+
+def movie(name):
+    from alpine import check_frame, check_tracks
+    proof = name=="Strike"
+    record = read(ROOT/("dawn.json" if proof else "sunrise.json"))
+    meta = ROOT/TITLE/record["path"]
+    tracks = ROOT/("tracks.json" if proof else "sunrise-tracks.json")
+    assert record["generation"]==(6 if proof else 10) and sha(meta)==record["transfer_id"]
+    check_tracks(meta,tracks)
     paths = []
     master = None
-    for folder,i in sources:
-        root = ROOT/folder
+    for i,start,end in MONTAGE if name=="Wind" else [(8,19,43)]:
+        root = ROOT/("Proof" if proof else f"Take{i}")
         plan = read(root/"plan.json")
+        verify_cut(plan,i,start,end,meta,tracks)
+        device = read(root/"device.json")
+        if not proof:
+            assert (plan["width"],plan["height"],plan["samples"])==(1440,1440,64)
+            assert plan["arete"] and device==read(ROOT/"Print/device.json")
         signature = {a:b for a,b in plan.items() if a not in ("ranges","cameras")}
         if master is None:
             master = signature
         assert signature==master and plan["style"]=="master" and plan["tracks"]
-        paths.extend(receipt(root,i,k) for k in range(*plan["ranges"][str(i)]))
-    if name=="Wind":
-        assert len(paths)>=480
+        for k in range(start,end):
+            row = root/f"{i:02}-{k:04}.json"
+            assert read(row)["device"]==device["device"]
+            paths.append(check_frame(row,plan))
+    assert len(paths)==(FRAMES if name=="Wind" else 24)
     render_movie(EXPORTS/(name+".mp4"),paths)
 
 
 def still_pack():
     for i in VIEWS:
         path = still("North" if i==13 else "Quartz",i)
-        out = EXPORTS/("SM03-%02d.png"%i)
-        if not out.exists():
-            shutil.copyfile(path,out)
-        assert sha(out)==sha(path)
+        deliver(path,"SM03-%02d.png"%i)
 
 
 def transfer(folder,record="dawn"):
@@ -100,8 +118,11 @@ def transfer(folder,record="dawn"):
 def deliver(path,name):
     target = EXPORTS/name
     if not target.exists():
-        with path.open("rb") as src,target.open("xb") as dst:
+        draft = target.with_suffix(f".{time.time_ns()}.draft")
+        with path.open("rb") as src,draft.open("xb") as dst:
             shutil.copyfileobj(src,dst)
+        assert sha(path)==sha(draft)
+        draft.rename(target)
     assert sha(path)==sha(target)
     return name
 
@@ -147,8 +168,11 @@ def survey():
                 output = io.BytesIO()
                 im.convert("RGB").save(output,"JPEG",quality=95,subsampling=0)
                 if not dest.exists():
-                    with dest.open("xb") as f:
+                    draft = dest.with_suffix(f".{time.time_ns()}.draft")
+                    with draft.open("xb") as f:
                         f.write(output.getvalue())
+                    assert draft.read_bytes()==output.getvalue()
+                    draft.rename(dest)
                 assert dest.read_bytes()==output.getvalue()
             photos.append(preview)
         original = deliver(path,"Summit-%02d.png"%(i+1))
@@ -169,9 +193,22 @@ def survey():
     for mode,label in (("draft","界・軽量"),("high","界・高画質")):
         edit += plate(deliver(ROOT/("kai-ridge-3-"+mode+".png"),"Edit-"+mode+".png"),label)
     page = page.replace("<!--EDIT-->",edit+plate("Print-4.jpg","Cycles・本撮り"))
+    details = ""
+    for i,label in [(6,"赤い糸"),(7,"鋼と霜"),(8,"押し雪")]:
+        details += plate(deliver(still("Detail",i),f"Detail-{i}.png"),label)
+    page = page.replace("<!--DETAIL-->",details)
     page = page.replace("<!--UEFILM-->",'<a href="Motion.mp4">MRQ の連続描画</a>')
     for name in ("Wind","Motion","Rush","Strike","MRQ","Spray"):
         assert sha(EXPORTS/(name+".mp4"))==read(EXPORTS/(name+".json"))["sha256"]
+    for name in ("alpine.md","alpine-run.md"):
+        deliver(Path("docs/research")/name,name)
+    settings = {}
+    for folder in ("Shape","Skin","Cloud","Print","Detail",*(f"Take{i}" for i,_,_ in MONTAGE)):
+        source = ROOT/folder
+        plan = read(source/"plan.json")
+        settings[folder] = dict(plan={k:v for k,v in plan.items() if k not in ("base","tracks")},
+                                device=read(source/"device.json"),plan_sha256=sha(source/"plan.json"))
+    publish(json.dumps(settings,ensure_ascii=False,indent=2),"alpine-settings.json")
     publish(page,"KAI-SM03.html")
 
 
@@ -211,11 +248,11 @@ def comparison():
 
 def finish(action):
     if action=="proof":
-        movie("Strike",[("Proof",8)])
+        movie("Strike")
     elif action=="rush":
-        movie("Rush",[("Take8",8)])
+        movie("Rush")
     elif action=="film":
-        movie("Wind",[("Take%d"%i,i) for i in MONTAGE])
+        movie("Wind")
     elif action=="screen":
         survey()
     elif action=="gallery":

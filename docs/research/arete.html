@@ -32,7 +32,7 @@ section{border-top:1px solid var(--ice);margin-top:38px;padding-top:25px}
 #mode,footer{justify-content:center;margin:9px auto;gap:9px}
 input{accent-color:var(--dawn);width:min(52vw,430px)}
 video{max-height:79vh;background:#090d16}
-#ue,#editing{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr));gap:12px}
+#ue,#editing,#details{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr));gap:12px}
 @media(max-width:700px){main{padding-top:24px}#cuts{grid-template-columns:1fr 1fr}body,button{font-size:13px}#cuts span{padding:16px 7px 5px}button{padding:6px 8px}}
 </style>
 <main>
@@ -49,11 +49,13 @@ video{max-height:79vh;background:#090d16}
 <div class="row"><small id="note"></small><nav id="select"></nav></div>
 <p>最初の二段階は同じ光で形状と材質を比較。第三段階は雲、霧、朝日と飛雪をまとめて加えています。工程の左右は同じ画素数と標本数。本撮りとの比較では標本数と画素数も変わります。比較表示は JPEG、原寸画像は PNG です。</p>
 </section>
-<section id="movie"><small>FILM　 /　 24 FPS</small><h2>風刻の峠</h2>
+<section id="movie"><small>FILM　 /　 24 FPS</small><h2>暁の連峰　七つのカット</h2>
 <video controls playsinline preload="metadata" src="Wind.mp4"></video>
 <p>全コマをその時刻の世界から描画した無音のカット集です。ピッケルの打ち込みと直後の寄りを同じ時計でつなぎ、ほかのカメラでは同じ朝の別の時刻を選んでいます。</p>
 <nav><a href="Wind.mp4">映像を開く</a><a href="Rush.mp4">本撮りの試写</a><a href="Strike.mp4">初期版の試写</a></nav>
 </section>
+<section><small>DETAILS　 /　 1.500 S</small><h2>編地、鋼、押し雪</h2>
+<div id="details"><!--DETAIL--></div></section>
 <section><small>WORKBENCH　 /　 1.500 S</small><h2>編集と本撮り</h2>
 <div id="editing"><!--EDIT--></div>
 <p>「稜線の朝」の構図を共有しています。界の二段階は 1024 px。本撮りでは原本から撮影用の起伏と素材を作り、光と飛雪を加えています。</p></section>
@@ -62,6 +64,7 @@ video{max-height:79vh;background:#090d16}
 <p>中央の主峰とその手前の尾根に注目してください。既定の Path Tracer は代替形状で角張ります。詳細版では Nanite から光線用の形状を読み込みました。界の固定版でカメラ・太陽方向・接触時刻を共有し、撮影時に追加した削り込み、繊維や霜、霧の密度、露出はエンジン間で異なります。</p>
 <nav><!--UEFILM--><a href="Angles.html#fx">初期版の照明と飛散試験</a></nav>
 </section>
+<nav><a href="alpine.md" download>研究報告</a><a href="alpine-run.md" download>再現手順</a><a href="alpine-settings.json" download>撮影設定</a></nav>
 </main>
 <script>
 const shots=/*SHOTS*/[], q=s=>document.querySelector(s), modes=[...document.querySelectorAll('#mode button')]
