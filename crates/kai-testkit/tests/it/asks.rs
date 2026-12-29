@@ -92,8 +92,8 @@ impl Stage {
     }
     /// 今の世界を窓に出す。
     fn show(&mut self) {
-        let seen = self.r.ui.world(&self.r.b.store, &self.world).unwrap().0.generation;
-        let v = self.r.ui.send_world(&self.r.b.store, &self.world, seen, None).unwrap();
+        let seen = self.r.ui.world(&self.r.b.store, &self.world).unwrap().0;
+        let v = self.r.ui.send_world(&self.r.b.store, &seen, None).unwrap();
         self.up = v["shelf_id"].as_str().unwrap().into();
     }
     fn body(&self) -> Value {
@@ -336,8 +336,9 @@ fn a_pc_leaves_requests_for_windows_it_did_not_show() {
         .with_heavy_lock(far.path().join("heavy"));
     let store = other.create_project("別の作品").unwrap();
     let world = other.create_world(&store, &Edit::default(), "海").unwrap().world_id;
-    let seen = other.edit_world(&store, &Edit::default(), &world, &[camera("浜")]).unwrap().generation;
-    let up = other.send_world(&store, &world, seen, None).unwrap()["shelf_id"].clone();
+    other.edit_world(&store, &Edit::default(), &world, &[camera("浜")]).unwrap();
+    let seen = other.world(&store, &world).unwrap().0;
+    let up = other.send_world(&store, &seen, None).unwrap()["shelf_id"].clone();
 
     // 先に確かめに来ても、持っていない作品の依頼は受け取らず、失敗にもしない
     t.ok(1);
@@ -647,4 +648,58 @@ fn a_movie_and_a_request_from_the_phone_wait_for_each_other_and_stop_alone() {
     let m = done(&movie);
     assert_eq!((m.status, t.seen(3)), (JobStatus::Succeeded, s("cancelled", "")), "{m:?}");
     assert!(store.root().join(m.result.unwrap()["path"].as_str().unwrap()).is_file());
+}
+
+// Integrity: INV-018, INV-021
+#[test]
+fn recovered_world_is_never_published_or_drawn_for_a_phone() {
+    let t = Stage::new();
+    let store = &t.r.b.store;
+    let at = t.r.ui.world(store, &t.world).unwrap().0;
+    std::fs::write(store.root().join(format!("worlds/{}/{:06}.json", t.world, at.head.seq)), b"{").unwrap();
+    let sent = t.r.wire.sent.lock().unwrap().len();
+    assert_eq!(t.r.ui.send_world(store, &at, None).unwrap_err().code, "corrupt");
+    assert_eq!(t.r.wire.sent.lock().unwrap().len(), sent);
+    t.ok(1);
+    let news = t.finish(&t.r.ui);
+    assert_eq!(news.last().unwrap()["error"]["code"], "corrupt");
+    assert_eq!(t.seen(1).0, "failed");
+    assert_eq!(t.drawn(), 0);
+}
+
+// Integrity: INV-018, INV-021
+#[test]
+fn a_reused_generation_or_unpinned_window_cannot_authorize_a_different_picture() {
+    let mut t = Stage::new();
+    t.edit(&[camera("第三の位置")]);
+    t.show();
+    let store = &t.r.b.store;
+    let ui = &t.r.ui;
+    let at = ui.world(store, &t.world).unwrap().0;
+    let original = store.window(&t.up).unwrap().unwrap();
+    assert_eq!(original.head.as_ref(), Some(&at.head));
+    let local = store.root().join(format!("windows/{}.json", t.up));
+    let bytes = std::fs::read(&local).unwrap();
+    // 作品の控えから編集すると、公開した世界と同じ世代番号に戻る。
+    std::fs::write(store.root().join("project.json"), b"{").unwrap();
+    t.edit(&[camera("別の位置")]);
+    let (now, _, warnings) = ui.world(store, &t.world).unwrap();
+    assert!(warnings.is_empty());
+    assert_eq!(now.generation, at.generation);
+    assert_ne!(now.head, at.head);
+    assert_eq!(ui.send_world(store, &at, None).unwrap_err().code, "conflict");
+    t.ok(1);
+    t.finish(ui);
+    assert_eq!((t.seen(1), t.drawn()), (s("failed", "changed"), 0));
+    assert_eq!(std::fs::read(&local).unwrap(), bytes);
+
+    // 旧記録に現在の head を暗黙に補わない。
+    let mut legacy = serde_json::to_value(original).unwrap();
+    legacy["version"] = json!(1);
+    legacy.as_object_mut().unwrap().remove("head");
+    std::fs::write(&local, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    assert!(store.window(&t.up).unwrap().unwrap().head.is_none());
+    t.ok(2);
+    t.finish(ui);
+    assert_eq!((t.seen(2), t.drawn()), (s("failed", "changed"), 0));
 }

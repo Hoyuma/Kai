@@ -25,7 +25,7 @@
 | KAI-R13　12/29 | [雪山の引き継ぎ](summit-handoff.md) `c446440` | 復元と照合、別視点、導入順を記録。参照映像の実寸は不明。PR #30 |
 | KAI-R14　12/29 | [原資料台帳](archive-catalog.md) `c446440` | 冬の峠 3 組、旧案、非公開成果の対応。保管が確認できても再生成可能とは限らない。PR #30 |
 
-R09・R10・R11 が直接リンクを補った 3 件。R05 と R06 の比較図計 4 点は各報告の付属資料として数えた。
+R09・R10・R11 が基準版の一覧から抜けていた 3 件。R09・R11 は一覧とこの表、R10 はこの表から原文へ進める。R05 と R06 の比較図計 4 点は各報告の付属資料として数えた。
 
 ## 別の履歴で公開済みの原文
 
@@ -39,6 +39,12 @@ R09・R10・R11 が直接リンクを補った 3 件。R05 と R06 の比較図�
 | KAI-R18 | [外部エンジンと AI](https://github.com/Hoyuma/Kai/blob/a1deef9241a277e12b520752853dacee5c1526d8/docs/research/external-engines.md) | 修正後の伸びと色の丸めを検出。分割数を揃えた比較は未実施。ADR 0004・0005・0008、§6・7 |
 
 同じコミットの追補は、[R01 の車体と曲率](https://github.com/Hoyuma/Kai/blob/a1deef9241a277e12b520752853dacee5c1526d8/docs/research/surfaces.md)、[R08 の GPU 停止](https://github.com/Hoyuma/Kai/blob/a1deef9241a277e12b520752853dacee5c1526d8/docs/research/quality-gates.md)、[R09 の三方式の明るさ](https://github.com/Hoyuma/Kai/blob/a1deef9241a277e12b520752853dacee5c1526d8/docs/research/cinematic-study.md)、[R11 の動きを保ったまま急さを減らす試行](https://github.com/Hoyuma/Kai/blob/a1deef9241a277e12b520752853dacee5c1526d8/docs/research/asset-study.md)。翼と尾で主因が違い、尾の変化が悪化した 48 版も記録されている。追補を読むには、当該オブジェクトのある複製で `git show a1deef9:docs/research/asset-study.md` のように指定する。
+
+## 統合時の照合（2026-12-29、PR #31）
+
+- #30 の c446440 は #31 の祖先。R12〜14 の本文を同じパス、同じ内容で一度だけ引き継ぐ。別の原稿を作らない。
+- 研究専用の a1deef9 は別履歴として保つ。当初の仮マージで競合したのは一覧だけ。制作欄の R09・R11 を専用ブランチと同じ順序・見出しにし、R10 はこの表で案内する。専用ブランチの統合時にはその表に R10 が加わる。R15〜18 の ID は上の 4 件に割り当て済み。追補 4 件は元の ID に含め、別の研究として増やさない。
+- 司令塔での照合は `git merge-tree --write-tree --name-only HEAD origin/docs/research-records` を使用する。報告本体 4 件と追補 4 件の比較先を上記のコミットに固定し、研究専用ブランチの更新や公開は行わない。
 
 ## 棚卸しの再現と限界
 

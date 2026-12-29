@@ -96,7 +96,8 @@ impl Kai {
         if r.id != id || Some(&r.asset_id) != n.asset.as_ref() {
             return Err(KaiError::corrupt("計測するモデルと版が一致しません"));
         }
-        let model = self.model(store, &r)?;
+        // 表示のキャッシュがあっても、ベイクの入力は固定した版から再照合する。
+        let model = store.load_model(&r)?;
         let vertices = model.parts.iter().map(|p| p.mesh.positions.len()).sum::<usize>();
         if vertices > 1_000_000 || vertices > 20_000_000 / frames as usize || s.nodes.len() > 2_000_000 / frames as usize {
             return Err(KaiError::new("limit_exceeded", "計測する区間を短くするか、100 万頂点以内の部位を選んでください"));

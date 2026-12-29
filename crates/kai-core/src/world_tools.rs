@@ -179,11 +179,7 @@ pub(crate) fn all() -> Vec<Tool> {
                 let keys: bool = keys.map_or(Ok(false), args)?;
                 let a: WorldArg = args(v)?;
                 let store = k.open_project(&a.project)?;
-                let mut out = k.inspect_world(&store, &a.world_id)?;
-                if keys {
-                    out["motions"] = k.world(&store, &a.world_id)?.1.motions();
-                }
-                Ok(out.into())
+                Ok(k.inspect_world_with_keys(&store, &a.world_id, keys)?.into())
             },
         ),
         t(

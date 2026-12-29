@@ -798,7 +798,14 @@ impl Kai {
     }
 
     pub fn world(&self, store: &Store, id: &str) -> Result<(WorldRef, WorldState, Vec<String>)> {
-        store.load_world(&store.load()?.project, id)
+        let snap = store.load()?;
+        Self::world_from_snapshot(store, &snap, id)
+    }
+
+    fn world_from_snapshot(store: &Store, snap: &crate::store::Snapshot, id: &str) -> Result<(WorldRef, WorldState, Vec<String>)> {
+        let (at, state, mut warnings) = store.load_world(&snap.project, id)?;
+        warnings.extend(snap.warnings.iter().cloned());
+        Ok((at, state, warnings))
     }
 
     // 復旧時の generation は編集の競合を避けるための値。撮影する内容の世代としては使えない。
@@ -1470,8 +1477,13 @@ impl Kai {
     // ---- 見る ----
 
     pub fn inspect_world(&self, store: &Store, id: &str) -> Result<Value> {
-        let (r, s, mut warnings) = self.world(store, id)?;
-        let scene = store.load()?.state;
+        self.inspect_world_with_keys(store, id, false)
+    }
+
+    pub(crate) fn inspect_world_with_keys(&self, store: &Store, id: &str, keys: bool) -> Result<Value> {
+        let snap = store.load()?;
+        let (r, s, mut warnings) = Self::world_from_snapshot(store, &snap, id)?;
+        let scene = snap.state;
         let land = self.land(store, &s)?;
         let current = |asset: &str| scene.assets.iter().find(|a| a.id == asset).map(|a| a.current.as_str());
         let mut nodes = Vec::new();
@@ -1531,6 +1543,9 @@ impl Kai {
             "light": {"sun_elevation_deg": elevation, "sun_azimuth_deg": azimuth, "sun_irradiance_kw_m2": air.sun.irradiance, "sky_irradiance_kw_m2": air.light_source.irradiance_up()},
             "terrain": s.terrain, "roads": roads, "scatters": scatters, "nodes": nodes, "lights": s.lights, "cameras": cameras, "active_camera": s.active_camera, "warnings": warnings,
         });
+        if keys {
+            view["motions"] = s.motions();
+        }
         if s.has_conditions() {
             view["weather"] = json!(s.weather);
             view["usage"] = json!(s.usage);

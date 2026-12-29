@@ -249,7 +249,7 @@ impl App {
                     .size(12.0),
             );
             let (Some(loaded), Some(open)) = (self.studio.loaded.as_ref(), self.open.as_ref()) else { return };
-            let (id, generation, t) = (loaded.at.id.clone(), loaded.at.generation, (self.studio.time > 0.).then_some(self.studio.time));
+            let (id, generation, t) = (loaded.at.id.clone(), loaded.at.generation, self.studio.sample_time());
             let ready = self.studio.can_print() && !self.production_pending;
             let store = open.store.clone();
             let still = ui.add_enabled(ready, egui::Button::new("Unreal 向けに書き出す")).clicked();

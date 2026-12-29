@@ -1523,6 +1523,27 @@ fn e2e_ui_bakes_a_contact_then_undoes_the_marks_and_keys() {
     click(&mut h, "元に戻す");
     wait_world(&mut h);
     assert_eq!(read(), original);
+    // 短い検査区間で先頭標本を選ぶ。表示用の小数桁数に丸めず、0 秒と原形も区別する。
+    h.get_by_label("接触と飛散").click();
+    for start in [1. / 30., 0.] {
+        h.state_mut().studio.range = Some([start, start + 1. / 30.]);
+        settle(&mut h);
+        click(&mut h, "この面で検査");
+        for _ in 0..40 {
+            if !h.state().production_pending {
+                break;
+            }
+            settle(&mut h);
+        }
+        click(&mut h, &format!("最小のすき間へ　{start:.3} 秒"));
+        settle(&mut h);
+        assert_eq!(h.state().studio.sample_time(), Some(start));
+        assert_eq!(h.state().studio.compared("w", "c").time, Some(start));
+    }
+    shoot(&mut h, "contact-zero.png");
+    click(&mut h, "原形へ");
+    assert_eq!(h.state().studio.sample_time(), None);
+    assert_eq!(read(), original);
 }
 
 // Integrity: INV-025

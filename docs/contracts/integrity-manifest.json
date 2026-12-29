@@ -88,6 +88,10 @@
       "enforcedBy": [
         {
           "file": "crates/kai-cli/tests/it/golden.rs",
+          "test": "migrating_world_conditions_preserves_prior_versions_and_history"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/golden.rs",
           "test": "golden_project_v1_opens_with_the_same_content"
         },
         {
@@ -1076,6 +1080,14 @@
       "status": "enforced",
       "enforcedBy": [
         {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "recovered_world_is_never_published_or_drawn_for_a_phone"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "a_reused_generation_or_unpinned_window_cannot_authorize_a_different_picture"
+        },
+        {
           "file": "crates/kai-core/src/window.rs",
           "test": "the_window_faces_the_way_the_camera_does_and_covers_every_direction"
         },
@@ -1192,6 +1204,14 @@
       "enforcedBy": [
         {
           "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "recovered_world_is_never_published_or_drawn_for_a_phone"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
+          "test": "a_reused_generation_or_unpinned_window_cannot_authorize_a_different_picture"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/asks.rs",
           "test": "a_picture_asked_from_the_phone_is_the_same_on_both_sides"
         },
         {
@@ -1255,6 +1275,10 @@
       "title": "動画は、頼んだ版を、頼んだ時刻の順に描いたもの",
       "status": "enforced",
       "enforcedBy": [
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "recovered_conditions_are_reported_and_cannot_start_a_new_movie"
+        },
         {
           "file": "crates/kai-testkit/tests/it/movie.rs",
           "test": "a_movie_is_the_requested_version_at_the_requested_times_and_is_made_once"
@@ -1339,6 +1363,14 @@
       "status": "enforced",
       "enforcedBy": [
         {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "recovered_conditions_are_reported_and_cannot_start_a_new_movie"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/golden.rs",
+          "test": "migrating_world_conditions_preserves_prior_versions_and_history"
+        },
+        {
           "file": "crates/kai-cli/tests/it/golden.rs",
           "test": "golden_project_v4_replays_the_same_impact_after_undo"
         },
@@ -1349,6 +1381,10 @@
         {
           "file": "crates/kai-geom/src/impact.rs",
           "test": "seeded_grains_are_seekable_and_stop_at_the_plane"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "contact_rechecks_the_pinned_display_even_after_preview"
         },
         {
           "file": "crates/kai-testkit/tests/it/world.rs",

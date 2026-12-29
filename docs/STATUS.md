@@ -1,10 +1,19 @@
 # STATUS
 
-最終更新 2026-12-29。main は PR 29 (d8bdbf6、0.9.0)。PC は前回の記録で 0.8.0。利用者の指定で PC 更新は保留。スマホへの再送・本番の変更なし。
+最終更新 2026-12-29。PR #31 の統合基準は main の PR #29 (d8bdbf6、0.9.0)。PC は前回の記録で 0.8.0。利用者の指定で PC 更新は保留。スマホへの再送・本番の変更なし。
 
-## codex/contact-effects の世界・物理・VFX
+## [PR #31](https://github.com/Hoyuma/Kai/pull/31) の統合と引き継ぎ
 
-- [PR #30](https://github.com/Hoyuma/Kai/pull/30) の報告と引き継ぎ `c446440` を含む作業ブランチ。公開、配信、既存のインストールや元の作品の更新はしていない。[研究一覧](research/README.md) の KAI-CE01〜04 と [過去の台帳 KAI-R19](research/research-register.md) を参照。今後の報告と一覧の Git 保存を AGENTS.md に追加。
+次のセッションは [世界構築と Unreal への引き継ぎ](spec/WORLD-HANDOFF.md) から始める。#30 の文書は同じコミットのまま含む。研究文書専用ブランチとの索引の調整は [KAI-R19](research/research-register.md) を参照。
+
+- [統合時の追試](research/contact-effects.md)　旧版 CLI は、形式 3 の控えが残る形式 4 の読込と編集を拒否。合成作品 1〜3 からの移行、Undo・Redo と旧版保護を検査した。試験は複製のみ。固定版の GLB、0 秒と端数の標本時刻、復旧警告と描画・送信を独立レビューで再点検。
+- [ADR 0052](adr/0052-recovered-movie.md)　復旧中の新規動画、窓の作成と静止画は拒否。窓のローカル記録は版 2 から世界の head も固定する。版 1 の窓から新たに撮るには再度出す必要がある。実際のスマホ送信・配備は行っていない。
+- 回帰検査は `cargo xtask fast`、`cargo xtask full e2e`。窓に版の照合を追加する前の段階で通常 268 件、実機 E2E 66 件に合格。最終コミットの品質ゲートと独立レビューの結果は [PR #31](https://github.com/Hoyuma/Kai/pull/31) に記録する。依存の変更なし。
+- 未達　雪面の凹みは指定深さで、荷重・圧密から求めていない。押し込み時間と離脱速度、粒の散乱と再堆積、任意地形、多点接触、物体間衝突、骨格・布・流体は今後の研究。動的 VFX と変形地形を含む Unreal 交換は現在拒否し、次のセッションで接続契約を拡張する。PC 配備、スマホ実機、長尺、他機種での動作は未検証。
+
+## codex/contact-effects の世界・物理・VFX（初版 bd41245）
+
+- [PR #30](https://github.com/Hoyuma/Kai/pull/30) の報告と引き継ぎ `c446440` を含む作業ブランチ。配信、既存のインストールや元の作品の更新はしていない。[研究一覧](research/README.md) の KAI-CE01〜04 と [過去の台帳 KAI-R19](research/research-register.md) を参照。今後の報告と一覧の Git 保存を AGENTS.md に追加。
 - [物理と VFX の画面](design/README.md)・MCP の共通 Service で、水平面と斜面の計測、支点の拘束、地形の跡、雪・粉雪・砂・土、単体の落下・反発・摩擦、世界の風・降雪・植生、配置用途と観測範囲を扱う。[保存 §3](contracts/CONTRACTS.md) と [世界条件](contracts/world-conditions.md)、ADR 0049〜0051。形式 4 に移行すると旧版へ戻せない。新しい効果を使う試験は別の作品で行う。動画の再開・配信は従来どおり。動く効果を含む UE 交換は拒否。
 - [二方向の実機検証](research/contact-lab.md)　水平面で旧版と照合。斜面は 24 / 30 / 60 fps、計 228 点。拘束のみで最大滑り 220.964 mm → 1 µm 未満。夕方の別カットでは同じ世界 ID を使い、MCP 再起動後に状態と代表 PNG が一致。時間平均の二重像は採用保留。
 - [落下と Cycles](research/contact-effects.md)と[自作の山岳](research/contact-alpine.md)　実機 RTX 2070 SUPER、Blender 5.3.1。高さ計測の対角線が逆になる失敗を修正し 441 地点で実メッシュに照合。山岳で支点を保つ 38 コマの変形後鉛直差 −0.194 mm。通常の雪と粉雪を同じカメラで撮影。光・陰影の比較は 2 視点 × 4 条件の静止画。実写との一致は未検証。

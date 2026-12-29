@@ -98,11 +98,21 @@ pub struct Shown {
     pub shelf_id: String,
     pub world_id: String,
     pub generation: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<crate::model::HeadRef>,
     pub cameras: Vec<String>,
 }
 impl Shown {
-    pub fn new(shelf_id: &str, world_id: &str, generation: u64, cameras: Vec<String>) -> Self {
-        Self { format: "kai.window".into(), version: 1, shelf_id: shelf_id.into(), world_id: world_id.into(), generation, cameras }
+    pub fn new(shelf_id: &str, at: &crate::model::WorldRef, cameras: Vec<String>) -> Self {
+        Self {
+            format: "kai.window".into(),
+            version: 2,
+            shelf_id: shelf_id.into(),
+            world_id: at.id.clone(),
+            generation: at.generation,
+            head: Some(at.head.clone()),
+            cameras,
+        }
     }
 }
 
@@ -126,7 +136,7 @@ impl Store {
     pub fn window(&self, shelf_id: &str) -> Result<Option<Shown>> {
         let Ok(bytes) = std::fs::read(self.window_file(shelf_id)?) else { return Ok(None) };
         let w: Option<Shown> = serde_json::from_slice(&bytes).ok();
-        w.filter(|w| w.format == "kai.window" && w.version == 1 && w.shelf_id == shelf_id)
+        w.filter(|w| w.format == "kai.window" && matches!((w.version, &w.head), (1, None) | (2, Some(_))) && w.shelf_id == shelf_id)
             .map(Some)
             .ok_or_else(|| KaiError::corrupt("窓の記録が壊れています。もう一度「スマホの窓に出す」と直ります"))
     }

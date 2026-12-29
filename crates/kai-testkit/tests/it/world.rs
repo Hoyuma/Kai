@@ -1431,3 +1431,73 @@ fn simulated_body_bakes_the_first_hit_and_rejects_replacing_keys() {
     k.step_world(&b.store, &w, Some(4), true).unwrap();
     assert_eq!(k.world(&b.store, &w).unwrap().1, state);
 }
+
+// Integrity: INV-025
+#[test]
+fn contact_rechecks_the_pinned_display_even_after_preview() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    clip_fixture::prepare_import(b.store.root());
+    let src = call(k, "asset_import", json!({"project":"試作","path":"imports/fold.glb","name":"板"})).unwrap();
+    let rev = b.store.revision(src["revision_id"].as_str().unwrap()).unwrap();
+    let placed = edit(
+        k,
+        &w,
+        1,
+        json!([
+            {"op":"place","asset_id":src["asset_id"]},
+            {"op":"set_terrain","terrain":{"size_m":10,"cells":32,"relief":{"kind":"flat"}}}
+        ]),
+    )
+    .unwrap();
+    let node = &placed["ids"][0];
+    let measure = || {
+        call(
+            k,
+            "world_contact",
+            json!({"project":"試作","world_id":w,"base_generation":2,"node_id":node,
+        "start":0.,"end":0.1,"fps":30,"plane_y_m":0.}),
+        )
+    };
+    k.model(&b.store, &rev).unwrap();
+    assert_eq!(measure().unwrap()["contact_frames"], 3);
+    let file = b.store.revision_file(&rev, kai_core::model::FileRole::Display).unwrap();
+    let mut bytes = std::fs::read(&file).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::write(file, bytes).unwrap();
+    let header = b.store.root().join("project.json");
+    let before = std::fs::read(&header).unwrap();
+    let bake = json!({"op":"bake_contact","node_id":node,"plane_y_m":0.,"start":0.,"end":0.1,"fps":30,
+        "preset":"snow","radius_m":0.4,"depth_m":0.03,"particles":8,"pin":true,"seed":3});
+    let body = json!({"op":"simulate_body","node_id":node,"seconds":1,"velocity_m_s":[0,0,0],"mass_kg":2,
+        "drag_kg_s":0,"friction":0.2,"restitution":0.5,"preset":"soil","particles":16,"seed":456});
+    for op in [bake, body] {
+        assert_eq!(edit(k, &w, 2, json!([op])).unwrap_err().code, "corrupt");
+        assert_eq!(std::fs::read(&header).unwrap(), before);
+    }
+    assert_eq!(measure().unwrap_err().code, "corrupt");
+}
+
+// Integrity: INV-022, INV-025
+#[test]
+fn recovered_conditions_are_reported_and_cannot_start_a_new_movie() {
+    for header in [false, true] {
+        let b = bench();
+        let kai = b.kai.clone().with_renderer(Arc::new(Recorder::default()));
+        let w = new_world(&kai);
+        edit(&kai, &w, 1, json!([{"op":"set_camera","name":"峠","location":[1,3,8]}])).unwrap();
+        let weather = json!({"op":"set_weather","gravity_m_s2":10,"temperature_c":-1,"wind_m_s":[1,0,0],"snowfall":24,"seed":6});
+        edit(&kai, &w, 2, json!([weather])).unwrap();
+        let (at, _, _) = kai.world(&b.store, &w).unwrap();
+        let path = if header { "project.json".to_string() } else { format!("worlds/{w}/{:06}.json", at.head.seq) };
+        std::fs::write(b.store.root().join(path), b"{").unwrap();
+        let view = look(&kai, &w);
+        assert!(!view["warnings"].as_array().unwrap().is_empty());
+        assert!(view.get("weather").is_none());
+        assert_eq!(edit(&kai, &w, view["generation"].as_u64().unwrap(), json!([weather])).unwrap_err().code, "corrupt");
+        let p = json!({"project":"試作","world_id":w,"width":64,"height":64,"fps":24,"end":1});
+        assert_eq!(call(&kai, "world_movie", p).unwrap_err().code, "corrupt");
+        assert!(b.store.jobs().unwrap().is_empty());
+    }
+}

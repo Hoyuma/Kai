@@ -155,11 +155,14 @@ impl App {
     /// 画面で見ている世界を描いて窓に出し、棚の一覧を読み直す。
     pub fn show_world(&mut self, ctx: &egui::Context) {
         let Some(store) = self.open.as_ref().map(|o| o.store.clone()) else { return };
-        let (Some(id), Some(seen)) = (self.studio.id.clone(), self.studio.loaded.as_ref().map(|l| l.at.generation)) else { return };
+        let Some(seen) = self.studio.loaded.as_ref().map(|l| l.at.clone()) else { return };
+        if self.studio.id.as_ref() != Some(&seen.id) {
+            return;
+        }
         let request = kai_core::store::new_id("req");
         self.phone.showing = true;
         self.phone_task(ctx, move |k| {
-            News::Shelved(k.send_world(&store, &id, seen, Some(&request)).and_then(|v| {
+            News::Shelved(k.send_world(&store, &seen, Some(&request)).and_then(|v| {
                 let name = v["title"].as_str().unwrap_or("世界");
                 let title = match v["left_out"].as_u64() {
                     Some(n) if n > 0 => format!("「{name}」(場所は 8 か所まで。{n} か所は入れていません)"),

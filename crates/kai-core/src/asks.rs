@@ -57,6 +57,8 @@ struct StillParams {
     world_id: String,
     /// 窓に出したときの世代。違えば描かない
     generation: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    head: Option<crate::model::HeadRef>,
     camera_id: String,
     shape: Shape,
     quality: Quality,
@@ -187,6 +189,7 @@ impl Kai {
         let params = json!(StillParams {
             world_id: shown.world_id,
             generation: shown.generation,
+            head: shown.head,
             camera_id: camera.clone(),
             shape: ask.shape,
             quality: ask.quality
@@ -247,7 +250,8 @@ impl Kai {
         let listed = listed.iter().filter_map(|v| self.open_project(v["project"].as_str()?).ok());
         let mut all: Vec<_> = opened.iter().cloned().chain(listed).filter_map(|s| s.window(up).ok().flatten().map(|w| (s, w))).collect();
         all.sort_by_cached_key(|(s, w)| {
-            let same = self.world(s, &w.world_id).is_ok_and(|(at, ..)| at.generation == w.generation);
+            let same =
+                Self::shot_world(s, &w.world_id).is_ok_and(|(at, ..)| at.generation == w.generation && Some(&at.head) == w.head.as_ref());
             // 記録を読めないものも、描き始めたものとして扱う。ほかの複製で 2 枚目を描かない
             (s.asked(ask).is_ok_and(|j| j.is_none()), !same, s.root().to_path_buf())
         });
@@ -259,8 +263,8 @@ impl Kai {
         let p: StillParams = from_params(&job.params)?;
         let r = self.renderer.clone().ok_or_else(|| KaiError::new("unsupported", "この起動方法では、世界を描けません"))?;
         owner.progress(Some(0.1), "世界を読み込んでいます");
-        let (at, s, _) = self.world(store, &p.world_id)?;
-        if at.generation != p.generation {
+        let (at, s) = Self::shot_world(store, &p.world_id)?;
+        if at.generation != p.generation || p.head.as_ref() != Some(&at.head) {
             return Err(KaiError::conflict("窓に出した後に世界が変わったので、描きませんでした。もう一度「スマホの窓に出す」と頼めます"));
         }
         let camera = s.camera(Some(&p.camera_id))?;

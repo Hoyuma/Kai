@@ -51,11 +51,11 @@ impl Stage {
     fn edit(&self, ops: &[WorldOp]) {
         self.r.ui.edit_world(&self.r.b.store, &Edit::default(), &self.world, ops).unwrap();
     }
-    fn generation(&self) -> u64 {
-        self.r.ui.world(&self.r.b.store, &self.world).unwrap().0.generation
+    fn version(&self) -> kai_core::model::WorldRef {
+        self.r.ui.world(&self.r.b.store, &self.world).unwrap().0
     }
     fn send(&self, k: &Kai) -> Result<Value> {
-        k.send_world(&self.r.b.store, &self.world, self.generation(), None)
+        k.send_world(&self.r.b.store, &self.version(), None)
     }
     fn list(&self, cookie: &str) -> Vec<Value> {
         self.r.phone("GET", "/api/shelf", cookie, &json!({})).json()["items"].as_array().unwrap().clone()
@@ -93,9 +93,9 @@ fn only_a_person_puts_a_world_out_and_only_pictures_leave() {
         },
     ]);
     // 見ていた後に変わった世界は出さない
-    let seen = s.generation();
+    let seen = s.version();
     s.edit(&[camera("後から")]);
-    assert_eq!(r.ui.send_world(&r.b.store, &s.world, seen, None).unwrap_err().code, "conflict");
+    assert_eq!(r.ui.send_world(&r.b.store, &seen, None).unwrap_err().code, "conflict");
     assert_eq!((sent(), s.painter.0.lock().unwrap().len()), (0, 0), "断るまでに、送りも描きもしない");
 
     let before = r.b.store.load().unwrap();
@@ -158,7 +158,7 @@ fn a_world_taken_off_does_not_come_back_from_an_older_upload() {
     std::thread::sleep(std::time::Duration::from_millis(1100));
     let resumed = s.send(&r.ui).unwrap();
     assert_eq!(s.list(&cookie)[0]["id"], resumed["shelf_id"]);
-    let two = r.ui.send_world(&r.b.store, &s.world, s.generation(), Some("もう一度")).unwrap();
+    let two = r.ui.send_world(&r.b.store, &s.version(), Some("もう一度")).unwrap();
     let now = s.list(&cookie);
     assert_eq!((now.len(), &now[0]["id"], now[0]["about"]["model"].as_str()), (1, &two["shelf_id"], Some("春の峠")));
 
@@ -170,10 +170,10 @@ fn a_world_taken_off_does_not_come_back_from_an_older_upload() {
     let h = [("Authorization", key.as_str()), ("Content-Type", "application/json")];
     let late = http(r.port, "PUT", &format!("/api/pc/shelf/shf_{}", "1".repeat(32)), &h, &old);
     assert_eq!((late.status, late.json()["error"]["code"].as_str()), (409, Some("conflict")));
-    assert_eq!(r.ui.send_world(&r.b.store, &s.world, s.generation(), Some("もう一度")).unwrap_err().code, "gone");
+    assert_eq!(r.ui.send_world(&r.b.store, &s.version(), Some("もう一度")).unwrap_err().code, "gone");
     assert_eq!((s.list(&cookie).len(), r.advance(0)["objects"].as_u64()), (0, Some(0)));
     // 人がもう一度押せば置ける
-    r.ui.send_world(&r.b.store, &s.world, s.generation(), Some("新しい依頼")).unwrap();
+    r.ui.send_world(&r.b.store, &s.version(), Some("新しい依頼")).unwrap();
     assert_eq!((s.list(&cookie).len(), s.painter.0.lock().unwrap().len()), (1, drawn + 2));
 }
 

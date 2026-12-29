@@ -306,8 +306,12 @@ impl App {
         if !expanded && ui.button("物理と VFX").clicked() {
             self.studio.effects = Some(EffectsTab::Contact);
         }
-        if ready && let Some(report) = ui.data_mut(|d| d.get_temp::<Arc<ContactReport>>(result)) {
-            show_report(ui, &report, expanded, &mut self.studio.time);
+        if ready
+            && let Some(report) = ui.data_mut(|d| d.get_temp::<Arc<ContactReport>>(result))
+            && let Some(time) = show_report(ui, &report, expanded)
+        {
+            self.studio.time = time;
+            self.studio.inspect_first_frame = time == 0.;
         }
         let apply = expanded && bake_ui(ui, s, &mut b, ready, trace);
         ui.data_mut(|d| d.insert_temp(id, b.clone()));
@@ -375,7 +379,8 @@ fn plane_ui(ui: &mut Ui, s: &WorldState, b: &mut BakeContact) {
     });
 }
 
-fn show_report(ui: &mut Ui, r: &ContactReport, expanded: bool, time: &mut f32) {
+fn show_report(ui: &mut Ui, r: &ContactReport, expanded: bool) -> Option<f32> {
+    let mut jump = None;
     let first = r.first_contact_s.map_or_else(|| "なし".to_string(), |t| format!("{t:.3} 秒"));
     let mm = |v: f32| format!("{:.2} mm", if v.abs() < 0.000005 { 0. } else { v * 1000. });
     let drift = r.drift_m.map_or_else(|| "測定不可".to_string(), mm);
@@ -396,15 +401,16 @@ fn show_report(ui: &mut Ui, r: &ContactReport, expanded: bool, time: &mut f32) {
             if let Some(f) = trace.iter().min_by(|a, b| a.gap_m.total_cmp(&b.gap_m))
                 && ui.button(format!("最小のすき間へ　{:.3} 秒", f.time_s)).clicked()
             {
-                *time = f.time_s;
+                jump = Some(f.time_s);
             }
             if let Some(t) = r.drift_at_s
                 && ui.button(format!("最大の滑りへ　{t:.3} 秒")).clicked()
             {
-                *time = t;
+                jump = Some(t);
             }
         });
     }
+    jump
 }
 
 fn bake_ui(ui: &mut Ui, s: &WorldState, b: &mut BakeContact, ready: bool, trace: bool) -> bool {

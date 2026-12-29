@@ -145,3 +145,56 @@ fn golden_project_v4_replays_the_same_impact_after_undo() {
     assert_eq!(repeat.batches.iter().find(|b| b.is_particle()).unwrap().worlds, grains.worlds);
     assert_eq!(original.batches[0].model.parts[1].mesh.positions, frame(&restored, 0.4).batches[0].model.parts[1].mesh.positions);
 }
+
+// Integrity: INV-002, INV-025
+#[test]
+fn migrating_world_conditions_preserves_prior_versions_and_history() {
+    use kai_core::world::{Weather, WorldOp};
+    for version in 1..=3 {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("golden");
+        copy(&fixtures().join(format!("project-v{version}")), &path);
+        let kai = Kai::new(d.path().into(), "cli");
+        let s = Store::open(&path).unwrap();
+        let initial = s.load().unwrap();
+        assert_eq!(initial.project.format_version, version);
+        let id = if version == 1 {
+            kai.create_world(&s, &Default::default(), "峠").unwrap().world_id
+        } else {
+            initial.project.worlds[0].id.clone()
+        };
+        let (old, original, warnings) = kai.world(&s, &id).unwrap();
+        assert!(warnings.is_empty());
+        let save = |g, weather| {
+            kai.edit_world(&s, &kai_core::Edit { base_generation: Some(g), ..Default::default() }, &id, &[WorldOp::SetWeather(weather)])
+                .unwrap()
+                .generation
+        };
+        let g = save(old.generation, Weather::default());
+        let prev = Store::open(&path).unwrap().load().unwrap();
+        assert_eq!(prev.project.format_version, version.max(2));
+        let before = kai.world(&s, &id).unwrap().1;
+        assert_eq!((&before.nodes, &before.cameras), (&original.nodes, &original.cameras));
+        let prior_file = path.join(format!("worlds/{id}/{:06}.json", before.seq));
+        let bytes = std::fs::read(&prior_file).unwrap();
+        let weather = Weather { wind_m_s: [2., 0., 0.], snowfall: 10, ..Default::default() };
+        let g = save(g, weather);
+        let reopen = || Store::open(&path).unwrap();
+        let new = || {
+            let snap = reopen().load().unwrap();
+            assert_eq!(snap.project.format_version, 4);
+            assert_eq!(snap.project.head, initial.project.head);
+            let (_, state, warnings) = kai.world(&reopen(), &id).unwrap();
+            assert!(warnings.is_empty());
+            state
+        };
+        let after = new();
+        assert_eq!(after.weather, weather);
+        assert_eq!((&after.nodes, &after.cameras), (&original.nodes, &original.cameras));
+        let g = kai.step_world(&reopen(), &id, Some(g), false).unwrap();
+        assert_eq!(new(), before);
+        kai.step_world(&reopen(), &id, Some(g), true).unwrap();
+        assert_eq!(new(), after);
+        assert_eq!(std::fs::read(prior_file).unwrap(), bytes);
+    }
+}
