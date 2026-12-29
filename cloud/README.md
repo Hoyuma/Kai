@@ -9,7 +9,14 @@
 | `app.mjs`・`sw.mjs` | 窓・棚・依頼・設定の画面と、圏外用の部品 ([ADR 0017](../docs/adr/0017-phone-shelf.md)・[0021](../docs/adr/0021-phone-window.md)、契約 §13・§16・§19) |
 | `icon.mjs` | ホーム画面のアイコン。登録していない端末にも見せる |
 | `wrangler.toml` | 配置の設定。アカウントや実際の宛先は書かない |
-| `local.mjs` | 試験用。Cloudflare に触れず、`worker.mjs` を Node で動かす (`cargo test -p kai-testkit relay`) |
+| `local.mjs` | 試験用。Cloudflare に触れず、`worker.mjs` を Node で動かす (`cargo xtask cargo test -p kai-testkit relay`) |
+| `windows.mjs`・`inbox.mjs` | [本人からの一回の依頼](../docs/contracts/delegated-window.md)と[受信箱](../docs/design/phone-app/README.md) |
+
+## 窓の受信箱の試験
+
+Node で `node --test cloud/windows.test.mjs`。端末の登録・時計・分割本文は合成データ。登録済み端末の Cookie で `/api/windows` を取得し、`POST /api/windows/preview` で内容を確かめる。本人が確定するときだけ `POST /api/windows` に同じ依頼文を渡す。閲覧・取消は `GET`・`DELETE /api/windows/{grant_id}`。PC の経路では発行・閲覧・取消できない。実際の送信と配置は試験に含まない。
+
+新規の SQLite 表 `inbox`・`inbox_parts` は棚・レビューと独立。全端末合計 10 件まで、1 件 15 MiB まで。確認中の再発行を防ぐため同じ依頼文で再度頼むときは先に受信箱で取り消す。失効・取消時は時刻、依頼番号、端末番号、宛先、指紋、状態を監査に残し、名前と本文は消す。[CSP sandbox](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/sandbox) で窓の表示にスクリプトのみ許可し、登録 Cookie を使う通信と保存を防ぐ。旧版へ戻す前に本人が受信箱内の依頼と窓を取り消す。旧 Worker ではこの表の期限処理を実行できない。
 
 ## 配置の手順
 

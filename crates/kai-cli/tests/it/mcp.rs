@@ -7,6 +7,11 @@ fn protocol_basics_and_errors() {
     let mut c = Client::start(d.path());
     let tools = c.ask("tools/list", json!({}))["result"]["tools"].clone();
     assert_eq!(tools.as_array().unwrap().len(), kai_core::tools::all().len());
+    let annotations = |name: &str| &tools.as_array().unwrap().iter().find(|t| t["name"] == name).unwrap()["annotations"];
+    assert_eq!(annotations("world_window_send")["openWorldHint"], true);
+    assert_eq!(annotations("world_window_send")["readOnlyHint"], false);
+    assert_eq!(annotations("world_window_plan")["openWorldHint"], false);
+    assert_eq!(annotations("world_window_plan")["readOnlyHint"], true);
     assert!(c.ask("ping", json!({}))["result"].is_object());
     assert_eq!(c.ask("resources/list", json!({}))["error"]["code"], -32601);
     c.raw("{ broken");
@@ -17,6 +22,38 @@ fn protocol_basics_and_errors() {
     assert!(err && v["error"]["code"] == "unknown_tool");
     // 壊れた入力のあとも使える
     c.ok("project_list", json!({}));
+}
+
+// Integrity: INV-009
+#[test]
+fn shot_plan_round_trips_from_mcp_to_cli_without_null_arguments() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Client::start(d.path());
+    c.ok("project_create", json!({"project":"測定"}));
+    let w = c.ok("world_create", json!({"project":"測定","name":"谷"}))["world_id"].clone();
+    c.ok(
+        "world_edit",
+        json!({"project":"測定","world_id":w,"base_generation":1,
+        "operations":[{"op":"set_camera","name":"俯瞰","location":[0,2,0],"look_at":[0,0,0]}]}),
+    );
+    let info = c.ok("world_inspect", json!({"project":"測定","world_id":w}));
+    let shot = c.ok(
+        "world_plan_shot",
+        json!({"project":"測定","world_id":w,"camera_id":info["active_camera"],
+        "base_generation":info["generation"],"target_m":[0,0,0],"width":640,"height":360,
+        "fps":24,"shutter_deg":180,"lens":{"f_stop":4,"focus_distance_m":2}}),
+    );
+    let mut plan = shot["plan"].clone();
+    assert!(plan.get("time").is_none() && plan.get("rack").is_none());
+    plan["project"] = json!("測定");
+    let cli = std::process::Command::new(env!("CARGO_BIN_EXE_kai-cli"))
+        .arg("--workspace")
+        .arg(d.path())
+        .args(["call", "world_plan_shot", &plan.to_string()])
+        .output()
+        .unwrap();
+    assert!(cli.status.success(), "{}", String::from_utf8_lossy(&cli.stderr));
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&cli.stdout).unwrap(), shot);
 }
 
 // Integrity: INV-009

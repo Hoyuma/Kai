@@ -2743,6 +2743,113 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 }
 ```
 
+## world_window_plan
+
+通信せずに窓の対象を固定。本人が指定した端末と視点だけを指定し、本人に ticket と照合用の target を提示。scope は PC 内に留める。本人がその端末で内容を確認して依頼するまで送れない (読み取りのみ)
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "base_generation": {
+      "description": "world_inspect で見た、この世界の generation (造形の generation とは別)。違えば conflict になる",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "camera_ids": {
+      "items": {
+        "description": "本人が指定したカメラ ID",
+        "type": "string"
+      },
+      "maxItems": 8,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "device_id": {
+      "description": "本人の受信端末 ID",
+      "pattern": "^dev_[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "project": {
+      "description": "作品名 (project_list で確認)",
+      "type": "string"
+    },
+    "world_id": {
+      "description": "世界の ID (world_list で確認)",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "world_id",
+    "base_generation",
+    "camera_ids",
+    "device_id"
+  ],
+  "type": "object"
+}
+```
+
+## world_window_send
+
+本人が明示依頼し、指定端末で確認して発行した未使用の番号がある場合に限り、その端末に指定した窓だけを送る。PC の AI 送信許可も必要。代理操作・独断の送信・再送は禁止。棚や他端末への追加、原本・動画送信は不可
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "base_generation": {
+      "description": "world_inspect で見た、この世界の generation (造形の generation とは別)。違えば conflict になる",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "camera_ids": {
+      "items": {
+        "description": "本人が指定したカメラ ID",
+        "type": "string"
+      },
+      "maxItems": 8,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "device_id": {
+      "description": "本人の受信端末 ID",
+      "pattern": "^dev_[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "grant_id": {
+      "description": "本人の端末で発行した一回の依頼番号",
+      "pattern": "^win_[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "project": {
+      "description": "作品名 (project_list で確認)",
+      "type": "string"
+    },
+    "ticket": {
+      "description": "world_window_plan の依頼文そのまま",
+      "type": "string"
+    },
+    "world_id": {
+      "description": "世界の ID (world_list で確認)",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "world_id",
+    "base_generation",
+    "camera_ids",
+    "device_id",
+    "ticket",
+    "grant_id"
+  ],
+  "type": "object"
+}
+```
+
 ## world_create
 
 作品の中に、新しい世界 (モデルを並べ、地形・空・光・カメラを持つシーン) を作る。造形のモデルと履歴は変わらない
@@ -4986,6 +5093,162 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
   "required": [
     "project",
     "world_id"
+  ],
+  "type": "object"
+}
+```
+
+## world_plan_shot
+
+world_inspect で見たカメラと世界の一点で構図を試算。寄りや別角度の候補を横縦画角・画枠内の位置・ぼけ径で選ぶ。遮蔽は world_capture の絵で確認。ピント送りは time ごとの結果 lens を同じ版・カメラ・時刻・サイズの world_render に渡す。シャッターは計画のみ (読み取りのみ)
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "base_generation": {
+      "description": "world_inspect で見た、この世界の generation (造形の generation とは別)。違えば conflict になる",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "camera_id": {
+      "description": "撮影カメラ ID",
+      "type": "string"
+    },
+    "fps": {
+      "enum": [
+        24,
+        30,
+        60
+      ]
+    },
+    "height": {
+      "description": "px",
+      "maximum": 4096,
+      "minimum": 64,
+      "type": "integer"
+    },
+    "lens": {
+      "additionalProperties": false,
+      "properties": {
+        "aperture_blades": {
+          "description": "絞り羽根の枚数。0 または省略で円形",
+          "enum": [
+            0,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ],
+          "type": "integer"
+        },
+        "f_stop": {
+          "description": "絞り値。小さいほどぼけが強い",
+          "maximum": 64.0,
+          "minimum": 0.5,
+          "type": "number"
+        },
+        "focus_distance_m": {
+          "description": "光軸に沿った合焦距離 m。近面と焦点距離より遠く",
+          "maximum": 100000.0,
+          "minimum": 0.001,
+          "type": "number"
+        }
+      },
+      "required": [
+        "f_stop",
+        "focus_distance_m"
+      ],
+      "type": "object"
+    },
+    "project": {
+      "description": "作品名 (project_list で確認)",
+      "type": "string"
+    },
+    "rack": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "description": "終了秒",
+          "maximum": 86400.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "start": {
+          "description": "開始秒。time 必須",
+          "maximum": 86400.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "to_m": {
+          "description": "送り先の合焦距離 m",
+          "maximum": 100000.0,
+          "minimum": 0.001,
+          "type": "number"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "to_m"
+      ],
+      "type": "object"
+    },
+    "shutter_deg": {
+      "description": "シャッター角。180度で1コマの半分",
+      "maximum": 360.0,
+      "minimum": 1.0,
+      "type": "number"
+    },
+    "target_m": {
+      "items": {
+        "description": "世界座標 XYZ m",
+        "maximum": 100000.0,
+        "minimum": -100000.0,
+        "type": "number"
+      },
+      "maxItems": 3,
+      "minItems": 3,
+      "type": "array"
+    },
+    "time": {
+      "description": "動きの時刻 (秒)",
+      "maximum": 86400.0,
+      "minimum": 0.0,
+      "type": "number"
+    },
+    "width": {
+      "description": "px",
+      "maximum": 4096,
+      "minimum": 64,
+      "type": "integer"
+    },
+    "world_id": {
+      "description": "世界の ID (world_list で確認)",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "world_id",
+    "base_generation",
+    "camera_id",
+    "width",
+    "height",
+    "lens",
+    "target_m",
+    "fps",
+    "shutter_deg"
   ],
   "type": "object"
 }

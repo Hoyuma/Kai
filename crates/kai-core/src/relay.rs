@@ -12,6 +12,9 @@ use crate::{Kai, KaiError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+mod delegated;
+pub use delegated::WindowChoice;
+
 pub(crate) const CHUNK: usize = 1024 * 1024;
 /// 棚の一覧に出す説明の長さ。全文は中身の HTML にある
 const NOTE: usize = 200;

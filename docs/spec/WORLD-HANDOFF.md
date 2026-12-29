@@ -1,5 +1,11 @@
 # 世界構築と Unreal 連携への引き継ぎ
 
+## KAI-SM02 の再開
+
+[制作と測定の記録](../research/dawn.md)と非公開台帳を先に照合する。旧研究 KAI-R12、KAI-SM01 世代 7、朝焼けの固定版は別に保護。作品棚から project_list、world_list、world_inspect(include_keyframes=true) で取り違えを検査する。VFX の連続検証は合成試験に限定し、通常の動的 sequence を受け付けない。
+
+本人が依頼した版と視点だけを [ADR 0056](../adr/0056-delegated-window.md) の端末別受信箱に一度届けられる。端末で本人が依頼を確定する。一般許可だけで送らず、PC 画面や端末の操作を代行しない。旧版に代替経路はない。動画は PC 保管。
+
 ## 第2セッション終了後の再開手順
 
 [作品棚の登録結果と検証範囲](../research/summit-exchange.md#pc-作品棚への引き継ぎ)を読む。Unreal では [ADR 0053](../adr/0053-unreal-sample.md) により時刻指定の 1 コマまで交換できる。連続する動的 VFX は引き続き拒否する。

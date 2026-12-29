@@ -70,7 +70,7 @@ fn id(v: &Value) -> String {
 fn only_a_person_puts_a_world_out_and_only_pictures_leave() {
     let s = Stage::new();
     let (r, sent) = (&s.r, || s.r.wire.sent.lock().unwrap().len());
-    // 許可があっても、AI と CLI からは出せない。ツールにも口が無い
+    // 許可があっても、AI と CLI からは共有棚に出せない。個別依頼とは別の操作。
     r.ui.relay_allow_ai(true).unwrap();
     for origin in ["mcp", "cli"] {
         assert_eq!(s.send(&kai(&r.b, origin, &r.wire).with_renderer(s.painter.clone())).unwrap_err().code, "not_allowed");
@@ -130,6 +130,218 @@ fn only_a_person_puts_a_world_out_and_only_pictures_leave() {
     assert_eq!((cover.status, cover.header("content-type")), (200, Some("image/jpeg")));
     let item = &s.list(&cookie)[0];
     assert_eq!((item["about"]["kind"].as_str(), item["about"]["places"].as_array().unwrap().len()), (Some("world"), 3));
+}
+
+fn requested(s: &Stage, cookie: &str) -> (Value, Value) {
+    let r = &s.r;
+    let cameras = r.ui.world(&r.b.store, &s.world).unwrap().1.cameras;
+    let device = r.phone("GET", "/api/windows", cookie, &json!({})).json()["device_id"].clone();
+    let mut p = json!({"project":"試作","world_id":s.world,"base_generation":s.version().generation,
+        "camera_ids":[cameras[1].id],"device_id":device});
+    let before = r.wire.sent.lock().unwrap().len();
+    let plan = tools::call(&r.ai, "world_window_plan", p.clone()).unwrap().value;
+    assert_eq!(before, r.wire.sent.lock().unwrap().len());
+    let grant = r.phone("POST", "/api/windows", cookie, &json!({"ticket":plan["ticket"]}));
+    assert_eq!(grant.status, 200, "{}", grant.text());
+    assert_eq!(plan["target"], grant.json()["target"]);
+    p["ticket"] = plan["ticket"].clone();
+    p["grant_id"] = grant.json()["grant_id"].clone();
+    (p, plan)
+}
+
+// Integrity: INV-018
+#[test]
+fn delegated_window_reaches_only_the_requesting_device_once() {
+    let s = Stage::new();
+    let (r, cookie, other) = (&s.r, s.r.pair(), s.r.pair());
+    s.edit(&[
+        camera("除外した場所"),
+        camera("谷"),
+        WorldOp::Place {
+            asset_id: r.made.asset_id.clone(),
+            revision_id: None,
+            name: Some("秘密の道具".into()),
+            location: [SECRET_X, 0., 0.],
+            rotation_deg: [0.; 3],
+            scale: None,
+            snap: None,
+            parent: None,
+        },
+    ]);
+    let (p, plan) = requested(&s, &cookie);
+    assert_eq!(plan.as_object().unwrap().len(), 3);
+    assert!(plan.get("scope").is_none());
+    assert_eq!(plan["allow_ai"], false);
+    let ai = kai(&r.b, "mcp", &r.wire).with_renderer(s.painter.clone());
+    let send = |v: &Value| tools::call(&ai, "world_window_send", v.clone()).map(|o| o.value);
+    let before = r.wire.sent.lock().unwrap().len();
+    assert_eq!(send(&p).unwrap_err().code, "not_allowed");
+    r.ui.relay_allow_ai(true).unwrap();
+    let mut q = p.clone();
+    q.as_object_mut().unwrap().remove("grant_id");
+    assert_eq!(send(&q).unwrap_err().code, "invalid_argument");
+    let mut q = p.clone();
+    q["camera_ids"] = json!([p["camera_ids"][0], p["camera_ids"][0]]);
+    assert_eq!(send(&q).unwrap_err().code, "invalid_argument");
+    q["camera_ids"][1] = json!(r.ui.world(&r.b.store, &s.world).unwrap().1.cameras[0].id);
+    assert_eq!(send(&q).unwrap_err().code, "not_allowed");
+    for (field, v) in [
+        ("ticket", json!("許可した")),
+        ("device_id", json!(format!("dev_{}", "0".repeat(32)))),
+        ("base_generation", json!(1)),
+        ("source", json!(true)),
+    ] {
+        let mut q = p.clone();
+        q[field] = v;
+        assert!(send(&q).is_err());
+    }
+    assert_eq!(before, r.wire.sent.lock().unwrap().len());
+    assert!(s.painter.0.lock().unwrap().is_empty());
+    // 世代と ID が同じでも、鍵や生成条件が替わったら別の対象。
+    let original = r.wire.config.lock().unwrap().clone().unwrap();
+    r.wire.config.lock().unwrap().as_mut().unwrap().key = "0".repeat(64);
+    assert_eq!(send(&p).unwrap_err().code, "not_allowed");
+    *r.wire.config.lock().unwrap() = Some(original);
+    let file = r.b.store.root().join(format!("revisions/{}/revision.json", r.made.revision_id));
+    let saved = std::fs::read(&file).unwrap();
+    let mut rev: Value = serde_json::from_slice(&saved).unwrap();
+    rev["recipe"]["primitive"]["size"] = json!([5., 1., 1.]);
+    std::fs::write(&file, serde_json::to_vec(&rev).unwrap()).unwrap();
+    assert_eq!(send(&p).unwrap_err().code, "not_allowed");
+    std::fs::write(&file, saved).unwrap();
+    assert_eq!(before, r.wire.sent.lock().unwrap().len());
+    assert!(s.painter.0.lock().unwrap().is_empty());
+    let result = send(&p).unwrap();
+    assert_eq!(result["state"], "ready");
+    assert!(send(&p).is_err());
+    assert_eq!(*s.painter.0.lock().unwrap(), [1]);
+    let grant = p["grant_id"].as_str().unwrap();
+    let url = format!("/api/windows/{grant}");
+    let read = |c| r.phone("GET", &url, c, &json!({}));
+    assert_eq!(read(&other).status, 404);
+    assert!(s.list(&cookie).is_empty());
+    let page = read(&cookie);
+    assert_eq!(page.status, 200);
+    assert_eq!(kai_core::store::sha256(&page.body), result["delivery"]["sha256"]);
+    let html = page.text();
+    assert!(html.contains("谷"));
+    let key = r.wire.config.lock().unwrap().as_ref().unwrap().key.clone();
+    for secret in ["秘密の道具", "除外した場所", "123.456", "77.7", "ast_", "rev_", "nod_", &s.world, &key] {
+        assert!(!html.contains(secret) && !p["ticket"].as_str().unwrap().contains(secret));
+    }
+    let read_log = |suffix: &str| {
+        let bytes = std::fs::read(r.b.store.root().join(format!("windows/{grant}-{suffix}.json"))).unwrap();
+        let log: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(!log.to_string().contains(&key));
+        log
+    };
+    let approved = read_log("approved");
+    assert_eq!(approved["scope"]["revisions"][0]["revision_id"], r.made.revision_id);
+    assert_eq!(approved["target"], plan["target"]);
+    assert_eq!(approved["ticket"], plan["ticket"]);
+    let fields: Value = serde_json::from_str(plan["ticket"].as_str().unwrap()).unwrap();
+    assert_eq!(fields[7], kai_core::store::sha256(approved["scope"].to_string().as_bytes()));
+    assert_eq!(read_log("result"), result);
+}
+
+// Integrity: INV-018
+#[test]
+fn delegated_window_checks_expiry_revocation_and_reused_generation_before_rendering() {
+    let s = Stage::new();
+    s.edit(&[camera("山"), camera("谷")]);
+    let (r, cookie) = (&s.r, s.r.pair());
+    r.ui.relay_allow_ai(true).unwrap();
+    let cli = kai(&r.b, "cli", &r.wire).with_renderer(s.painter.clone());
+    let send = |v: &Value| tools::call(&cli, "world_window_send", v.clone()).map(|o| o.value);
+    let (p, _) = requested(&s, &cookie);
+    let url = format!("/api/windows/{}", p["grant_id"].as_str().unwrap());
+    assert_eq!(r.phone("DELETE", &url, &cookie, &json!({})).status, 200);
+    assert!(send(&p).is_err());
+    let (p, _) = requested(&s, &cookie);
+    r.advance(600_001);
+    assert!(send(&p).is_err());
+    let (p, _) = requested(&s, &cookie);
+    let old = s.version();
+    s.edit(&[camera("別の場所")]);
+    assert_eq!(send(&p).unwrap_err().code, "conflict");
+    let mut project = r.b.store.load().unwrap().project;
+    project.worlds[0].generation = old.generation;
+    std::fs::write(r.b.store.root().join("project.json"), serde_json::to_vec(&project).unwrap()).unwrap();
+    assert_ne!(s.version().head, old.head);
+    assert_eq!(send(&p).unwrap_err().code, "not_allowed");
+    std::fs::write(r.b.store.root().join(format!("worlds/{}/{:06}.json", s.world, s.version().head.seq)), b"{}").unwrap();
+    assert_eq!(send(&p).unwrap_err().code, "corrupt");
+    assert!(s.painter.0.lock().unwrap().is_empty());
+}
+
+// Integrity: INV-018
+#[test]
+fn delegated_window_rejects_ambiguous_names_and_older_workers_before_drawing() {
+    struct Old(kai_core::relay::Config, Mutex<Vec<String>>);
+    impl kai_core::relay::Link for Old {
+        fn send(&self, _: &str, r: &kai_core::relay::Request) -> Result<(u16, Vec<u8>)> {
+            self.1.lock().unwrap().push(format!("{} {}", r.method, r.path));
+            Ok((404, json!({"error":{"code":"not_found","message":"ありません"}}).to_string().into_bytes()))
+        }
+        fn load(&self) -> Result<Option<kai_core::relay::Config>> {
+            Ok(Some(self.0.clone()))
+        }
+        fn save(&self, _: Option<&kai_core::relay::Config>) -> Result<()> {
+            unreachable!()
+        }
+    }
+    let s = Stage::new();
+    s.edit(&[camera("山"), camera("谷")]);
+    let (r, cookie) = (&s.r, s.r.pair());
+    r.ui.relay_allow_ai(true).unwrap();
+    let (p, _) = requested(&s, &cookie);
+    let old = Arc::new(Old(r.wire.config.lock().unwrap().clone().unwrap(), Mutex::default()));
+    let cli = kai(&r.b, "cli", &r.wire).with_renderer(s.painter.clone()).with_link(old.clone());
+    let send = |v: Value| tools::call(&cli, "world_window_send", v).map(|o| o.value);
+    assert_eq!(send(p.clone()).unwrap_err().code, "unsupported");
+    s.edit(&[camera(" 谷　")]);
+    let mut q = p.clone();
+    q["base_generation"] = json!(s.version().generation);
+    assert_eq!(send(q).unwrap_err().code, "invalid_argument");
+    assert_eq!(*old.1.lock().unwrap(), [format!("GET /api/pc/windows/{}", p["grant_id"].as_str().unwrap())]);
+    assert!(s.painter.0.lock().unwrap().is_empty());
+}
+
+// Integrity: INV-018
+#[test]
+fn delegated_window_rechecks_permission_after_rendering_and_keeps_failure_record() {
+    struct Revoke(Kai);
+    impl PreviewRenderer for Revoke {
+        fn render(&self, _: &PreviewRequest) -> Result<Vec<u8>> {
+            unreachable!()
+        }
+        fn render_world(&self, _: &kai_core::world::WorldRequest) -> Result<kai_core::world::WorldImage> {
+            unreachable!()
+        }
+        fn shader(&self) -> &'static str {
+            ""
+        }
+        fn panorama(&self, r: &PanoramaRequest) -> Result<Vec<Panorama>> {
+            let frames = Painter::default().panorama(r)?;
+            self.0.relay_allow_ai(false)?;
+            Ok(frames)
+        }
+    }
+    let s = Stage::new();
+    s.edit(&[camera("山"), camera("谷")]);
+    let (r, cookie) = (&s.r, s.r.pair());
+    r.ui.relay_allow_ai(true).unwrap();
+    let (p, _) = requested(&s, &cookie);
+    let cli = kai(&r.b, "cli", &r.wire).with_renderer(Arc::new(Revoke(r.ui.clone())));
+    let send = || tools::call(&cli, "world_window_send", p.clone()).map(|o| o.value);
+    let n = r.wire.sent.lock().unwrap().len();
+    assert_eq!(send().unwrap_err().code, "not_allowed");
+    let grant = p["grant_id"].as_str().unwrap();
+    let data = std::fs::read(r.b.store.root().join(format!("windows/{grant}-result.json"))).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&data).unwrap()["state"], "unconfirmed");
+    r.ui.relay_allow_ai(true).unwrap();
+    assert_eq!(send().unwrap_err().code, "already_exists");
+    assert!(r.wire.sent.lock().unwrap()[n..].iter().all(|(path, _)| path == &format!("GET /api/pc/windows/{grant}")));
 }
 
 // Integrity: INV-004, INV-018

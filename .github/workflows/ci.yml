@@ -38,6 +38,9 @@ jobs:
       - name: Fetch test dependencies
         if: matrix.mode == 'test'
         run: cargo fetch --locked --target host-tuple
+      - name: Check delegated window approvals
+        if: matrix.mode == 'test'
+        run: node --test cloud/windows.test.mjs
       - run: cargo xtask ${{ matrix.mode }}
         env:
           KAI_TEST_TIMINGS: "1"

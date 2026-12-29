@@ -1,4 +1,5 @@
 // 窓・棚・依頼・設定の画面 (ADR 0016・0017・0021)。作品の名前や説明は、必ず文字として入れる
+import {inbox} from './inbox.mjs';
 export const style=`:root{color-scheme:dark;--bg:#141b2b;--up:#202a40;--line:#36425c;--ink:#f1efec;--dim:#b3bbcb;--red:#d9322f;--snow:#e9e6e1;--l:max(env(safe-area-inset-left),16px);--r:max(env(safe-area-inset-right),16px);--nav:0px}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 body{margin:0;min-height:100dvh;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif;-webkit-text-size-adjust:100%}
@@ -27,10 +28,12 @@ input{width:100%;min-height:48px;padding:0 14px;border-radius:10px;border:1px so
 .wait{background:linear-gradient(100deg,#202a40 40%,#2c3853 50%,#202a40 60%) 0 0/300% 100%;animation:wait 1.4s linear infinite}@keyframes wait{from{background-position:100% 0}to{background-position:0 0}}
 @media (orientation:landscape) and (max-height:520px){:root{--nav:76px}nav{inset:0 auto 0 0;width:calc(var(--nav) + env(safe-area-inset-left));grid-template:repeat(3,1fr)/1fr;border:0;border-right:1px solid var(--line);padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left)}nav button[aria-current=true]{box-shadow:inset 3px 0 var(--red)}
 main{max-width:none;margin:0;padding-left:calc(var(--nav) + env(safe-area-inset-left) + 16px);padding-bottom:calc(env(safe-area-inset-bottom) + 20px);--l:16px}.grid{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}.wide{grid-column:auto/span 2}.wide .pic{aspect-ratio:24/8.4}.hall,.hall:only-of-type{aspect-ratio:auto;height:calc(100dvh - 90px)}.hall>span{background:linear-gradient(90deg,#141b2be0,#141b2b00 75%);inset:0;align-content:end}#card:has(>.pic){display:grid;grid-template-columns:38% minmax(0,1fr);column-gap:18px;align-items:start}#card>*{grid-column:2}#card>.pic{grid-area:1/1/span 30;aspect-ratio:4/3}#card>h2{margin-top:0}#card>.shut{grid-column:1/-1}}
+.code{font:14px/1.5 monospace;user-select:all;-webkit-user-select:all}
+#card textarea{font:16px/1.5 monospace;color:inherit;background:var(--bg);border:1px solid var(--line);padding:10px;border-radius:8px;width:100%;height:28dvh;margin-top:12px}
 @media (prefers-reduced-motion:reduce){.wait{animation:none}}`;
 
 export const script=String.raw`"use strict";
-const $=i=>document.getElementById(i),KEEP="kai-keep",SHELL="kai-shell",VERSION="2026-12-28 依頼";
+const $=i=>document.getElementById(i),KEEP="kai-keep",SHELL="kai-shell",VERSION="2026-12-29 窓の受信箱";
 const el=(t,text,cls,...kids)=>{const e=document.createElement(t);if(text!=null)e.textContent=text;if(cls)e.className=cls;e.append(...kids);return e};
 const btn=(text,cls,f)=>{const b=el("button",text,cls);b.onclick=f;return b};
 const li=(a,b,f)=>{const x=f?btn(null,"li",f):el("div",null,"li");x.append(el("span",a),el("span",b));return x};
@@ -220,6 +223,7 @@ function result(a){
 // 窓の「この場所を頼む」から来たとき
 function jump(){const m=/^#irai\/(shf_[0-9a-f]{32})\/([0-7])$/.exec(location.hash);if(!m)return;history.replaceState(null,"","/");go("irai");if(live&&D.pc!=="refusing")form({up:m[1],place:Number(m[2])})}
 
+${inbox}
 // ---- 設定 ----
 const gl=(()=>{let v;return()=>v??=!!document.createElement("canvas").getContext("webgl2")})();
 function settei(){
@@ -231,6 +235,7 @@ function settei(){
   (navigator.storage?.estimate?.()??Promise.reject()).then(e=>room.lastChild.textContent="界が使えるのは、あと約 "+mb(Math.max(0,e.quota-e.usage))).catch(()=>room.lastChild.textContent="この端末では分かりません");
   return [head("設定"),
     el("h3","この端末"),mine,
+    li("窓の受信箱",live?"AI に 1 回だけ頼む":"接続すると使えます",live?openInbox:null),
     el("h3","接続"),li("預かり先",location.host),li("状態",live?"つながっています":"つながっていません"),li("PC の界",!live?"つながると分かります":{open:"開いています",closed:"閉じています",refusing:"依頼を受け取らない設定です"}[D.pc]||"分かりません"),...(read?[li("一覧を読んだ時刻",day(read))]:[]),again(),
     el("h3","圏外で見るための保存"),...(can?[li("保存したもの",all.length+" 個 ・ "+mb(used)),room,...all.map(x=>twice(x.about.model,mb(x.size)+" ・ 押すと消す","もう一度押すと、端末から消します",async()=>{await forget(x.item);draw()})),
       ...(all.length?[twice("全部消す","棚には残ります","もう一度押すと、"+all.length+" 個を消します",async()=>{for(const x of all)await forget(x.item);draw()})]:[el("p","棚のものを開いて「圏外でも見る」を押すと、ここに並びます。","dim")])]:[el("p","この端末では、圏外用の保存を使えません。","dim")]),
