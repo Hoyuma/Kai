@@ -1,6 +1,6 @@
 # ADR 0007: Unreal Engine は拡張点だけを用意する
 
-- 状態: 計画 (未実装・未検証)
+- 状態: 受け渡しの順序は [ADR 0035](0035-unreal-exchange.md) で変更。以下は当初の計画。
 
 `engine_list` では `not_implemented` として出し、ジョブは受け付けない。巨大な SDK を初期版の前提にしない。
 

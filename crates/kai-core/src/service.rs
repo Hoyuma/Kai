@@ -438,6 +438,11 @@ impl Kai {
 
     /// すべてのエンジン共通の登録。リビジョンを公開してから、シーンを 1 回で差し替える。
     pub(crate) fn register(&self, store: &Store, edit: &Edit, inc: Incoming) -> Result<Created> {
+        self.register_on(store, edit, inc, None)
+    }
+
+    /// 配置先の版の照合も、モデルの公開も同じトランザクションで行う。
+    pub(crate) fn register_on(&self, store: &Store, edit: &Edit, inc: Incoming, source: Option<(&str, &str)>) -> Result<Created> {
         let mut tx = store.begin()?;
         if let Some(done) = tx.replay::<Created>(edit)? {
             return Ok(done);
@@ -483,10 +488,14 @@ impl Kai {
         if inc.asset_id.is_none() {
             assets.push(Asset { id: asset_id.clone(), name: inc.name.clone(), current: rev.id.clone() });
             let id = new_id("nod");
+            let parent = source.and_then(|(asset_id, rev)| {
+                assets.iter().find(|a| a.id == asset_id && a.current == rev)?;
+                nodes.iter().find(|n| n.asset.as_deref() == Some(asset_id)).map(|n| n.id.clone())
+            });
             nodes.push(Node {
                 id: id.clone(),
                 name: inc.name,
-                parent: None,
+                parent,
                 asset: Some(asset_id.clone()),
                 revision: None,
                 transform: inc.transform,
@@ -1527,7 +1536,9 @@ impl Kai {
              "capabilities": {"primitives": ["box", "sphere", "cylinder", "plane", "conifer", "rock"], "measure": true, "validate": true, "import": ["glb"], "export": ["glb"], "preview": self.renderer.is_some(), "keyframes": true, "world": crate::world::capabilities(), "aero_comparison": self.flow.is_some()}},
             blender,
             cad,
-            {"id": "unreal", "name": "Unreal Engine", "status": "not_implemented", "reason": "ADR 0007 の計画の段階です", "capabilities": {}},
+            {"id": "unreal", "name": "Unreal Engine", "status": "not_implemented",
+             "reason": "GLB と台帳の受け渡しと検査に対応。Editor の自動起動・撮影は未実装。導入状態は検出しません",
+             "capabilities": {"exchange": ["world_unreal_export", "world_unreal_inspect"], "launch": false, "render": false}},
         ])
     }
 }

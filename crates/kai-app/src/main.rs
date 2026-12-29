@@ -8,6 +8,7 @@ mod home;
 mod movie;
 mod panels;
 mod phone;
+mod production;
 mod settings;
 mod takeover;
 #[cfg(test)]

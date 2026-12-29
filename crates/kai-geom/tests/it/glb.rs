@@ -62,6 +62,79 @@ fn round_trip_keeps_geometry_material_and_hierarchy() {
     assert!((r.bounds.unwrap().center() - Vec3::new(1.0, 2.0, 3.0)).length() < 1e-5);
 }
 
+fn write_box(model: &Model) -> Vec<u8> {
+    write(&[ExportNode { name: "a".into(), parent: None, transform: Transform::default(), model: Some(model) }]).unwrap()
+}
+
+// Integrity: INV-005
+#[test]
+fn transmission_preserves_source_alpha_and_glb_constants() {
+    use serde_json::json;
+    let original = sample_model();
+    let plain = write_box(&original);
+    let (mut doc, bin) = json_of(&plain);
+    assert!(doc.get("extensionsUsed").is_none());
+    doc["extensionsUsed"] = json!(["KHR_materials_clearcoat", "KHR_materials_transmission", "KHR_materials_ior"]);
+    doc["materials"][0]["extensions"] = json!({
+        "KHR_materials_clearcoat":{"clearcoatFactor":0.2},
+        "KHR_materials_transmission":{"transmissionFactor":1},
+        "KHR_materials_ior":{"ior":1.376}
+    });
+    for mode in [AlphaMode::Opaque, AlphaMode::Blend, AlphaMode::Mask] {
+        doc["materials"][0]["alphaMode"] = json!(match mode {
+            AlphaMode::Opaque => "OPAQUE",
+            AlphaMode::Blend => "BLEND",
+            AlphaMode::Mask => "MASK",
+        });
+        doc["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"][3] = json!(0.22);
+        let first = read(&glb(doc.clone(), &bin)).unwrap();
+        let material = &first.parts[0].material;
+        assert_eq!(material.alpha_mode, mode);
+        assert_eq!(material.base_color[3], 0.22);
+        assert_eq!((material.transmission, material.ior), (Some(1.0), Some(1.376)));
+        if mode == AlphaMode::Opaque {
+            assert_eq!(material.world_alpha_mode(), AlphaMode::Blend);
+            assert!((material.world_opacity().unwrap() - 0.18).abs() < 1e-6);
+        } else {
+            assert_eq!(material.world_alpha_mode(), mode);
+            assert_eq!(material.world_opacity(), None);
+        }
+        let exported = write_box(&first);
+        assert_eq!(json_of(&exported).0["extensionsUsed"], doc["extensionsUsed"]);
+        let back = read(&exported).unwrap();
+        assert_eq!(&back.parts[0].material, material);
+        let saved = json!(material);
+        assert!(saved.get("ior").is_none() && saved.get("transmission").is_none());
+    }
+    assert_eq!(write_box(&read(&plain).unwrap()), plain);
+}
+
+// Integrity: INV-005
+#[test]
+fn transmission_rejects_invalid_coefficients_and_warns_on_textures() {
+    use serde_json::json;
+    let (mut doc, bin) = json_of(&write_box(&sample_model()));
+    doc["extensionsUsed"] = json!(["KHR_materials_transmission", "KHR_materials_ior"]);
+    let mut parse = |t, i| {
+        doc["materials"][0]["extensions"] = json!({"KHR_materials_transmission":t, "KHR_materials_ior":i});
+        read(&glb(doc.clone(), &bin))
+    };
+    let defaults = parse(json!({}), json!({})).unwrap();
+    let m = &defaults.parts[0].material;
+    assert_eq!((m.transmission, m.ior, m.world_alpha_mode()), (Some(0.0), Some(1.5), AlphaMode::Opaque));
+    let textured = parse(json!({"transmissionFactor":0.7, "transmissionTexture":{"index":0}}), json!({"ior":0})).unwrap();
+    assert_eq!(textured.parts[0].material.transmission, Some(0.7));
+    assert!(textured.warnings.iter().any(|w| w.contains("透過のテクスチャ")));
+    assert!(textured.warnings.iter().any(|w| w.contains("屈折率 0")));
+    for invalid in [json!(-0.1), json!(1.00000001), json!(null), json!("1")] {
+        assert!(parse(json!({"transmissionFactor":invalid}), json!({})).is_err());
+    }
+    for invalid in [json!(-1), json!(0.99999999), json!(1e50), json!([])] {
+        assert!(parse(json!({}), json!({"ior":invalid})).is_err());
+    }
+    assert!(parse(json!(false), json!({})).is_err());
+}
+
 #[test]
 fn mirrored_nodes_keep_outward_faces() {
     let m = sample_model();

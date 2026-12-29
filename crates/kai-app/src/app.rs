@@ -33,6 +33,7 @@ pub enum Msg {
     /// 作品の場所と表紙
     Cover(PathBuf, Option<egui::IconData>),
     Done(Result<String, KaiError>),
+    Production(PathBuf, crate::production::Answer),
     Phone(crate::phone::News),
     World(crate::world::News),
     Takeover(crate::takeover::News),
@@ -51,6 +52,7 @@ pub struct Open {
     pub snap: Snapshot,
     pub watch: Watch,
     pub history: Option<crate::history::Panel>,
+    pub surface: crate::production::Surface,
     pub revisions: HashMap<String, Vec<Revision>>,
     pub models: HashMap<String, Result<Arc<Model>, KaiError>>,
     pub jobs: Vec<Job>,
@@ -86,6 +88,7 @@ pub struct App {
     pub new_name: Option<String>,
     /// 見本を作っている
     pub making: bool,
+    pub production_pending: bool,
     /// ホームを出している。作品は開いたままのことがある
     pub home: bool,
     /// ホームに並べる作品。読み終わるまで None
@@ -137,6 +140,7 @@ impl App {
             rx,
             new_name: None,
             making: false,
+            production_pending: false,
             home: true,
             works: None,
             round: 0,
@@ -219,6 +223,7 @@ impl App {
                     finals: HashMap::new(),
                     selected: None,
                     history: None,
+                    surface: Default::default(),
                     draft: None,
                     draft_name: None,
                     draft_recipe: None,
@@ -283,6 +288,10 @@ impl App {
                         ctx.load_texture(format!("cover {}", at.display()), image, egui::TextureOptions::LINEAR)
                     });
                     self.covers.insert(at, texture);
+                }
+                Msg::Production(root, answer) => {
+                    let same = self.open.as_ref().is_some_and(|o| o.store.root() == root);
+                    self.production_result(if same { answer } else { None });
                 }
                 Msg::Done(Ok(s)) => self.say(s, GOOD),
                 Msg::Done(Err(e)) => self.say(e.message, BAD),
@@ -423,7 +432,7 @@ impl App {
 
     /// 自分が始めた処理は、閉じると止まる。黙って止めない。
     fn before_closing(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.viewport().close_requested()) && !self.leave && self.kai.working() {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.leave && (self.production_pending || self.kai.working()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.closing = true;
         }

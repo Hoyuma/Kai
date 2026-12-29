@@ -398,17 +398,19 @@ def use_gpu():
     return None
 
 
-def use_cycles(scene, samples):
+def use_cycles(scene, samples, cpu=False):
     scene.render.engine = "CYCLES"
     scene.cycles.samples = samples
     scene.cycles.use_denoising = True
-    device = use_gpu()
+    device = None if cpu else use_gpu()
     scene.cycles.device = "GPU" if device else "CPU"
     if device:
         # ノイズ除去を CPU で行うと、1 枚に数秒の固定費が掛かる
         scene.cycles.denoising_use_gpu = True
         if "OPTIX" in device:
             scene.cycles.denoiser = "OPTIX"
+    elif cpu:
+        scene.cycles.denoising_use_gpu = False
     return device
 
 
@@ -428,7 +430,26 @@ def world(req):
     c = req["camera"]
     x, y, z, w = c["rotation"]
     cam = add("camera", bpy.data.cameras.new("camera"), TO_BLENDER @ Matrix.LocRotScale(Vector(c["location"]), Quaternion((w, x, y, z)), None))
-    cam.data.sensor_fit, cam.data.angle = "VERTICAL", c["yfov"]
+    cam.data.sensor_fit = "VERTICAL"
+    lens = req.get("lens")
+    if lens is None:
+        cam.data.angle = c["yfov"]
+    else:
+        # 画角だけ合わせてもレンズの口径が変わる。センサー高と焦点距離を mm で渡す。
+        cam.data.sensor_height = c["sensor_height_mm"]
+        cam.data.lens = c["focal_length_mm"]
+        dof = cam.data.dof
+        dof.use_dof = True
+        dof.aperture_fstop = lens["f_stop"]
+        dof.aperture_blades = lens["aperture_blades"]
+        dof.focus_distance = lens["focus_distance_m"]
+        for actual, wanted in ((cam.data.sensor_height, c["sensor_height_mm"]),
+                               (cam.data.lens, c["focal_length_mm"]),
+                               (dof.aperture_fstop, lens["f_stop"]),
+                               (dof.aperture_blades, lens["aperture_blades"]),
+                               (dof.focus_distance, lens["focus_distance_m"])):
+            if not math.isclose(actual, wanted, rel_tol=1e-6):
+                raise ValueError("この Blender では指定したレンズの値を使えません")
     cam.data.clip_start, cam.data.clip_end = c["near"], 100000
     scene.camera = cam
 
@@ -466,7 +487,9 @@ def world(req):
 
     r = scene.render
     r.resolution_x, r.resolution_y, r.resolution_percentage = req["width"], req["height"], 100
-    device = use_cycles(scene, req["samples"])
+    device = use_cycles(scene, req["samples"], req.get("cpu", False))
+    if lens is not None:
+        scene.cycles.use_adaptive_sampling = False
     # 針葉の重なりで、切り抜きが黒くつぶれないようにする
     scene.cycles.transparent_max_bounces = 32
     view = scene.view_settings
@@ -474,10 +497,17 @@ def world(req):
     progress(0.2, "レンダリング中 (%s)" % (device or "CPU"))
     r.image_settings.file_format = "PNG"
     r.filepath = os.path.abspath("render.png")
-    bpy.ops.render.render(write_still=True)
-    # 同じ結果を、露出と色の変換を通さない値でも書く
-    r.image_settings.file_format = "HDR"
-    bpy.data.images["Render Result"].save_render(os.path.abspath("linear.hdr"), scene=scene)
+    try:
+        bpy.ops.render.render(write_still=True)
+    except RuntimeError as exc:
+        message = str(exc).lower()
+        if device and ("out of memory" in message or "out of gpu memory" in message):
+            raise RuntimeError("Cycles のメモリー不足です。CPU を指定するか、別の処理が終わってから再試行してください。 " + str(exc)) from exc
+        raise
+    # 絞りを指定した撮影では界との比較をしない。比較時だけ露出前の値を書く。
+    if lens is None:
+        r.image_settings.file_format = "HDR"
+        bpy.data.images["Render Result"].save_render(os.path.abspath("linear.hdr"), scene=scene)
     return {"blender": bpy.app.version_string, "device": device or "CPU", "warnings": []}
 
 

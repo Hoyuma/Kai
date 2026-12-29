@@ -393,6 +393,8 @@ pub fn capabilities() -> Value {
     json!({
         "generate": {"shapes": ["box", "sphere", "cylinder", "cone", "torus", "loft"], "cuts": true, "bevel": ["box", "sphere", "cylinder", "cone", "torus"], "edit_existing": true},
         "render": {"engine": "cycles", "max_width": 4096, "max_height": 4096, "max_samples": 1024},
+        "world_render": {"engine": "cycles", "max_width": 4096, "max_height": 4096, "max_samples": 4096,
+            "lens": ["f_stop", "focus_distance_m", "aperture_blades"], "cpu": true, "haze": false, "motion_blur": false},
         "import": ["blend"], "open_gui": true, "arbitrary_python": false
     })
 }

@@ -101,7 +101,7 @@ impl App {
         section(ui, "世界の描画の品質");
         ui.horizontal(|ui| self.quality_ui(ui));
         ui.label(
-            RichText::new("影の細かさと、物の隙間の暗がり (AO) が変わります。撮る静止画は、いつも高品質です。").color(MUTED).size(12.0),
+            RichText::new("影の細かさと、物の隙間の暗がり (AO) が変わります。静止画の品質は撮影の画面で選びます。").color(MUTED).size(12.0),
         );
         section(ui, "造形の表示");
         if ui.checkbox(&mut self.view.grid, "グリッドを出す").changed() {

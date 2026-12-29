@@ -9,6 +9,14 @@
       "status": "enforced",
       "enforcedBy": [
         {
+          "file": "crates/kai-testkit/tests/it/tools.rs",
+          "test": "mesh_detail_is_an_undoable_replayable_layer_with_a_saved_rule"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "unreal_transfer_pins_the_pose_and_measures_without_changing_the_world"
+        },
+        {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "history_bounds_and_checks_the_records_it_reads"
         },
@@ -156,6 +164,10 @@
       "status": "enforced",
       "enforcedBy": [
         {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "unreal_transfer_pins_the_pose_and_measures_without_changing_the_world"
+        },
+        {
           "file": "crates/kai-testkit/tests/it/jobs.rs",
           "test": "a_late_ai_result_does_not_replace_a_newer_human_edit"
         },
@@ -199,6 +211,10 @@
         },
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "cine_frame_pins_the_world_and_replays_only_the_same_shot"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "world_edits_do_not_make_modeling_edits_conflict"
         },
         {
@@ -216,6 +232,10 @@
       "title": "同じ依頼の再送で、同じ変更を二重に適用しない",
       "status": "enforced",
       "enforcedBy": [
+        {
+          "file": "crates/kai-testkit/tests/it/tools.rs",
+          "test": "mesh_detail_is_an_undoable_replayable_layer_with_a_saved_rule"
+        },
         {
           "file": "crates/kai-testkit/tests/it/jobs.rs",
           "test": "resending_a_job_does_not_run_it_twice"
@@ -265,6 +285,10 @@
           "test": "a_cycles_render_uses_the_version_it_was_asked_for"
         },
         {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "cine_frame_pins_the_world_and_replays_only_the_same_shot"
+        },
+        {
           "file": "crates/kai-testkit/tests/it/shelf.rs",
           "test": "a_new_final_replaces_the_old_one_only_when_it_has_all_arrived"
         },
@@ -291,6 +315,10 @@
       "title": "単位・座標・寸法を仕様どおりに変換し、情報の損失を隠さない",
       "status": "enforced",
       "enforcedBy": [
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "unreal_transfer_pins_the_pose_and_measures_without_changing_the_world"
+        },
         {
           "file": "crates/kai-cli/tests/it/e2e.rs",
           "test": "e2e_four_views_use_one_revision_and_one_scale",
@@ -375,6 +403,11 @@
           "layer": "e2e"
         },
         {
+          "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_world_cycles_focus_changes_the_edge_on_the_same_camera",
+          "layer": "e2e"
+        },
+        {
           "file": "crates/kai-geom/tests/it/world.rs",
           "test": "textures_and_coat_survive_a_glb_round_trip"
         },
@@ -390,6 +423,14 @@
           "file": "crates/kai-cli/tests/it/world.rs",
           "test": "e2e_world_reflections_agree_with_cycles",
           "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-geom/tests/it/glb.rs",
+          "test": "transmission_preserves_source_alpha_and_glb_constants"
+        },
+        {
+          "file": "crates/kai-geom/tests/it/glb.rs",
+          "test": "transmission_rejects_invalid_coefficients_and_warns_on_textures"
         }
       ]
     },
@@ -398,6 +439,10 @@
       "title": "MCP から許可したプロジェクトの外のファイルに触れない",
       "status": "enforced",
       "enforcedBy": [
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "unreal_check_refuses_paths_and_altered_packages"
+        },
         {
           "file": "crates/kai-geom/tests/it/glb.rs",
           "test": "malformed_and_external_files_are_rejected"
@@ -454,6 +499,10 @@
       "status": "enforced",
       "enforcedBy": [
         {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "unreal_transfer_pins_the_pose_and_measures_without_changing_the_world"
+        },
+        {
           "guard": "AG-DEP-01"
         },
         {
@@ -479,7 +528,19 @@
       "status": "enforced",
       "enforcedBy": [
         {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "cine_frame_rechecks_cached_geometry_before_publishing"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "unreal_check_refuses_paths_and_altered_packages"
+        },
+        {
           "guard": "AG-TEST-01"
+        },
+        {
+          "file": "crates/kai-core/src/world/lens.rs",
+          "test": "only_a_decodable_png_of_the_requested_dimensions_can_be_published"
         },
         {
           "file": "crates/kai-cli/tests/it/e2e.rs",
@@ -563,6 +624,11 @@
         },
         {
           "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_world_cycles_focus_changes_the_edge_on_the_same_camera",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-cli/tests/it/world.rs",
           "test": "e2e_world_reports_what_does_not_fit_and_keeps_the_work",
           "layer": "e2e"
         },
@@ -590,6 +656,15 @@
       "title": "UI・MCP・CLI は同じ Application Service とデータを使う",
       "status": "enforced",
       "enforcedBy": [
+        {
+          "file": "crates/kai-app/src/ui_test.rs",
+          "test": "e2e_ui_generates_and_undoes_surface_detail",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/tools.rs",
+          "test": "mesh_detail_is_an_undoable_replayable_layer_with_a_saved_rule"
+        },
         {
           "file": "crates/kai-app/src/ui_test.rs",
           "test": "e2e_ui_context_menu_shows_the_pinned_model_and_each_edit_history",
@@ -752,6 +827,9 @@
       "status": "enforced",
       "enforcedBy": [
         {
+          "guard": "AG-UE-01"
+        },
+        {
           "guard": "AG-PY-01"
         },
         {
@@ -799,6 +877,10 @@
       "title": "世界は、置いたモデルの版を固定し、頼まれずに変えない",
       "status": "enforced",
       "enforcedBy": [
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "unreal_transfer_pins_the_pose_and_measures_without_changing_the_world"
+        },
         {
           "file": "crates/kai-app/src/ui_test.rs",
           "test": "e2e_ui_context_menu_shows_the_pinned_model_and_each_edit_history",
@@ -1176,6 +1258,21 @@
           "file": "crates/kai-cli/tests/it/world.rs",
           "test": "e2e_lamp_shadows_follow_the_light_and_stop_at_the_projected_tip",
           "layer": "e2e"
+        }
+      ]
+    },
+    {
+      "id": "INV-024",
+      "title": "静止画は指定した世界の世代を照合し、そのカメラと時刻を返す",
+      "status": "enforced",
+      "enforcedBy": [
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "new_shots_reject_recovered_worlds_in_both_renderers"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "still_quality_preserves_camera_time_and_refuses_stale_world"
         }
       ]
     }

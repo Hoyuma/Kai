@@ -871,7 +871,7 @@ fn mip_chain(img: &Image, how: Use) -> Vec<(u32, u32, Vec<u8>)> {
 }
 
 fn material_data(m: &Material, t: Option<&PartTextures>) -> MaterialData {
-    let alpha = match m.alpha_mode {
+    let alpha = match m.world_alpha_mode() {
         AlphaMode::Opaque => 0.0,
         AlphaMode::Mask => 1.0,
         AlphaMode::Blend => 2.0,
@@ -881,7 +881,7 @@ fn material_data(m: &Material, t: Option<&PartTextures>) -> MaterialData {
         base: m.base_color,
         emissive: [m.emissive[0], m.emissive[1], m.emissive[2], alpha],
         params: [m.metallic, m.roughness, m.clearcoat, m.clearcoat_roughness],
-        maps: [maps[0], maps[1], 0.0, 0.0],
+        maps: [maps[0], maps[1], m.world_opacity().unwrap_or(0.0), m.transmission.unwrap_or(0.0)],
         sets: [sets[0], sets[1], 0, 0],
     }
 }
@@ -1653,7 +1653,7 @@ impl Renderer {
                         let to = visible.len() as u32;
                         if to > from {
                             for (part, m) in resolved.iter().enumerate() {
-                                if m.alpha_mode == AlphaMode::Blend {
+                                if m.world_alpha_mode() == AlphaMode::Blend {
                                     continue;
                                 }
                                 let pipeline = if m.double_sided { 2 } else { usize::from(mirrored) };
@@ -1663,7 +1663,7 @@ impl Renderer {
                                     part,
                                     material: start + part as u32,
                                     pipeline,
-                                    alpha: m.alpha_mode,
+                                    alpha: m.world_alpha_mode(),
                                     from,
                                     to,
                                 });
@@ -1710,17 +1710,19 @@ impl Renderer {
                             });
                         }
                     }
-                    if *what != What::Lamp && resolved.iter().any(|m| m.alpha_mode == AlphaMode::Blend) {
+                    if *what != What::Lamp && resolved.iter().any(|m| m.world_alpha_mode() == AlphaMode::Blend) {
                         // 半透明は 1 つずつ、奥から描く
                         for i in range.clone().filter(|i| mine(i) && seen(*i)) {
                             let d = (w.spheres[i as usize].truncate() - eye.at).length();
                             let from = out.visible.len() as u32;
                             out.visible.push(mark(i));
-                            glass.extend(resolved.iter().enumerate().filter(|(_, m)| m.alpha_mode == AlphaMode::Blend).map(|(part, m)| {
-                                let pipeline = if m.double_sided { 2 } else { usize::from(mirrored) };
-                                let material = start + part as u32;
-                                (d, Draw { key: bi, level, part, material, pipeline, alpha: m.alpha_mode, from, to: from + 1 })
-                            }));
+                            glass.extend(resolved.iter().enumerate().filter(|(_, m)| m.world_alpha_mode() == AlphaMode::Blend).map(
+                                |(part, m)| {
+                                    let pipeline = if m.double_sided { 2 } else { usize::from(mirrored) };
+                                    let material = start + part as u32;
+                                    (d, Draw { key: bi, level, part, material, pipeline, alpha: m.world_alpha_mode(), from, to: from + 1 })
+                                },
+                            ));
                         }
                     }
                 }

@@ -30,6 +30,14 @@ fn main() {
     if req["mode"] == "world" {
         assert!(req["sun"]["irradiance"][0].as_f64().unwrap() > 0.0 && req["camera"]["yfov"].as_f64().unwrap() > 0.0);
         glb::read(&fs::read("base.glb").unwrap()).unwrap();
+        if req["lens"].is_object() {
+            let w = req["width"].as_u64().unwrap() as u32;
+            let h = req["height"].as_u64().unwrap() as u32;
+            let image = kai_core::geom::Image::new(w, h, vec![80; (w * h * 4) as usize]);
+            fs::write("render.png", image.encode().unwrap().1).unwrap();
+            fs::write("report.json", json!({"ok": true, "device": "fake"}).to_string()).unwrap();
+            return;
+        }
         // 渡された空を、そのまま結果の画像として返す
         fs::write("render.png", b"\x89PNG fake").unwrap();
         fs::copy("sky.hdr", "linear.hdr").unwrap();

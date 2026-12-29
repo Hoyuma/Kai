@@ -771,6 +771,17 @@ fn e2e_ui_shows_the_golden_world_in_each_stage() {
     h.state_mut().studio.time = 2.5;
     settle(&mut h);
     shoot(&mut h, "cinema.png");
+    h.get_by_label("映画用").click();
+    settle(&mut h);
+    h.get_by_label("Cycles で撮影").scroll_to_me();
+    settle(&mut h);
+    assert!(h.query_by_label("合焦距離").is_some());
+    shoot(&mut h, "cine-lens.png");
+    h.get_by_label("プレビュー").scroll_to_me();
+    settle(&mut h);
+    h.get_by_label("プレビュー").click();
+    settle(&mut h);
+    assert!(h.query_by_label("静止画を撮る").is_some());
     // 出来た動画が、処理の欄に並ぶ
     h.state_mut().studio.movie.size = [1280, 720];
     h.state_mut().studio.range = Some([1.0, 1.5]);
@@ -1335,4 +1346,44 @@ fn e2e_ui_context_menu_shows_the_pinned_model_and_each_edit_history() {
     assert!(h.state().open.as_ref().unwrap().revisions.is_empty());
     assert_eq!(h.state().measured().unwrap().1.id, first);
     assert!(h.query_by_label("石の台座　r1（世界に固定）").is_some());
+}
+
+// Integrity: INV-009
+#[test]
+#[ignore = "e2e: GPU が要る"]
+fn e2e_ui_generates_and_undoes_surface_detail() {
+    let d = tempfile::tempdir().unwrap();
+    let kai = Kai::new(d.path().into(), "mcp");
+    let _store = kai.create_project("画面").unwrap();
+    kai_core::tools::call(
+        &kai,
+        "mesh_create_primitive",
+        serde_json::json!({"project":"画面","name":"石の台座","primitive":{"shape":"box","size":[2,1,3]}}),
+    )
+    .unwrap();
+    let mut h = open(d.path());
+    let p = h.state().view.rect.center();
+    secondary(&mut h, p, p);
+    h.key_press(Key::Escape);
+    settle(&mut h);
+    h.get_by_label("表面のディテール").scroll_to_me();
+    settle(&mut h);
+    h.get_by_label("表面のディテール").click();
+    settle(&mut h);
+    h.get_by_label("表面を生成").scroll_to_me();
+    settle(&mut h);
+    h.get_by_label("石").click();
+    settle(&mut h);
+    shoot(&mut h, "surface.png");
+    click(&mut h, "表面を生成");
+    for _ in 0..40 {
+        if !h.state().production_pending && generation(&h) == 3 {
+            break;
+        }
+        settle(&mut h);
+    }
+    assert_eq!(generation(&h), 3);
+    assert_eq!(h.state().open.as_ref().unwrap().snap.state.nodes.len(), 2);
+    click(&mut h, "元に戻す");
+    assert_eq!(h.state().open.as_ref().unwrap().snap.state.nodes.len(), 1);
 }

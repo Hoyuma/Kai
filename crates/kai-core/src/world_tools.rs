@@ -216,7 +216,7 @@ pub(crate) fn all() -> Vec<Tool> {
                 with(
                     with(project(), world()),
                     with(
-                        size.clone(),
+                        with(size.clone(), world_base()),
                         json!({"camera_id": s(""), "eye": vec3("見る位置 m"), "look_at": vec3("見る点 m"), "quality": {"enum": ["draft", "standard", "high"]}}),
                     ),
                 ),
@@ -231,12 +231,23 @@ pub(crate) fn all() -> Vec<Tool> {
         t(
             "world_render",
             false,
-            "同じ世界を Blender の Cycles で描き、界の描画と数値で比べる処理。形・材質・空・太陽・カメラ・露出を揃え、揃えられないものは結果に書く。2 枚の画像は derived/ に置く",
+            "世界を Blender の Cycles で描く。lens 指定時はカメラの焦点距離とセンサー高を使い、被写界深度を付けた PNG 1 枚を exports/ へ。絞りと露出は独立。霞は未対応。省略時は界と同条件で比べて 2 枚を derived/ へ置く。時刻を変えて連続撮影する時は毎回同じ base_generation と camera_id を指定",
             obj(
                 &["project", "world_id"],
                 with(
                     with(with(project(), world()), with(request(), wait())),
-                    with(size, json!({"camera_id": s(""), "samples": int("既定 128", 1, 4096)})),
+                    with(
+                        with(size, world_base()),
+                        json!({
+                            "camera_id": s("省くと使用中のカメラ"), "samples": int("既定 128", 1, 4096),
+                            "cpu": flag("Cycles を CPU で動かす。省略時は GPU 優先。比較時の界の描画には GPU が要る"),
+                            "lens": obj(&["f_stop", "focus_distance_m"], json!({
+                                "f_stop": num("絞り値。小さいほどぼけが強い", 0.5, 64.0),
+                                "focus_distance_m": num("光軸に沿った合焦距離 m。近面と焦点距離より遠く", 0.001, 100000.0),
+                                "aperture_blades": {"type": "integer", "enum": [0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], "description": "絞り羽根の枚数。0 または省略で円形"}
+                            }))
+                        }),
+                    ),
                 ),
             ),
             |k, mut v| {
@@ -271,6 +282,32 @@ pub(crate) fn all() -> Vec<Tool> {
                 }
                 let j = k.export_movie(&store, p, JobOptions { request_id, retry_of: None })?;
                 Ok(job_view(k.wait_job(&store, &j.id, wait)?).into())
+            },
+        ),
+        t(
+            "world_unreal_export",
+            false,
+            "Unreal 用に世代を固定し GLB と台帳を新規出力。指定時刻の姿勢を描き、キーは台帳に残す。Editor の起動・送信はしない。transfer_id は検査に使う",
+            obj(
+                &["project", "world_id", "base_generation"],
+                with(with(with(project(), world()), world_base()), json!({"time": num("秒。省くと静止姿勢", 0.0, 86400.0)})),
+            ),
+            |k, v| {
+                let a: ExportUnreal = args(v)?;
+                Ok(k.export_unreal(&k.open_project(&a.project)?, &a.world_id, a.base_generation, a.time)?.into())
+            },
+        ),
+        t(
+            "world_unreal_inspect",
+            true,
+            "Unreal 側の result.json と元の世界を照合し、位置・外接箱の差と未照合数を返す。作品には反映しない",
+            obj(
+                &["project", "world_id", "transfer_id"],
+                with(with(project(), world()), json!({"transfer_id": s("world_unreal_export で返った ID")})),
+            ),
+            |k, v| {
+                let a: InspectUnreal = args(v)?;
+                Ok(k.inspect_unreal(&k.open_project(&a.project)?, &a.world_id, &a.transfer_id)?.into())
             },
         ),
         t(
@@ -357,6 +394,21 @@ struct ProbeWorld {
     project: String,
     world_id: String,
     points: Vec<[f32; 2]>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportUnreal {
+    project: String,
+    world_id: String,
+    base_generation: u64,
+    time: Option<f32>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InspectUnreal {
+    project: String,
+    world_id: String,
+    transfer_id: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -94,6 +94,7 @@ pub(crate) fn wait() -> Value {
 
 pub fn all() -> Vec<Tool> {
     let mut list = modeling();
+    list.push(crate::detail::tool());
     list.extend(crate::world_tools::all());
     list
 }
