@@ -2,6 +2,11 @@
 
 最終更新 2026-12-29。main は PR 28 (7da518c、0.9.0)、PC は 0.8.0 のまま。利用者の指定で PC 更新は保留。スマホへの再送・本番の変更なし。
 
+## docs/summit-study の研究記録
+
+- d8bdbf6 を基準に [雪山の実験](research/summit.md)、[引き継ぎ](research/summit-handoff.md)、[過去の見本の台帳](research/archive-catalog.md) を追加。界の実装・作品・配信に変更なし。非公開の Git と固定シーンだけから本編を再描画し SHA-256 が一致。別視点は無音の 660 コマ。自由視点の裏面、再照明、荷重、雪の物理は未解決。
+- 次は水平面との接触計測を基準に、斜面の支点と滑りを比較する。再現は引き継ぎの「復元と照合」、界は `cargo xtask fast` と `cargo xtask full e2e` に合格（通常 250 件、Blender・GPU の E2E 64 件）。
+
 ## codex/asset-studio の検証
 
 - 42 版は 2304 × 960、60 fps で 6 秒、182.767 秒で出力。Edge の再生で 360 コマ中の脱落 0。43 版は HDRI を外した複製で 1280 × 720、30 fps。UE 5.9.0 で再起動後に 3,420 姿勢を照合。地中の未使用頂点による雪山の寸法差を再現し、照合目標を修正。[条件と実測](research/unreal-exchange.md)。
