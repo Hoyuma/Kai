@@ -4,6 +4,9 @@
 
 ## codex/asset-studio の検証
 
+- 42 版は 2304 × 960、60 fps で 6 秒、182.767 秒で出力。Edge の再生で 360 コマ中の脱落 0。43 版は HDRI を外した複製で 1280 × 720、30 fps。UE 5.9.0 で再起動後に 3,420 姿勢を照合。地中の未使用頂点による雪山の寸法差を再現し、照合目標を修正。[条件と実測](research/unreal-exchange.md)。
+- 29d70d4 の段階で cargo xtask full e2e は通常 249、E2E 64 件、cargo deny check、CI と独立レビューを通過。CLI が研究映像を作成中に再ビルドし、実行ファイルの置き換えを拒否された回は無効とし、終了後に全工程を再実行した。寸法修正後は上記の再現試験と lint が成功。最終 SHA の検証は PR の記録を参照。
+
 - A・C4・C7　[GLB の部位回転](contracts/motion.md) を世界の「動き」と world_clips / world_edit で共用。[冬の峠の手順と計測](research/asset-study.md)。自作のプリセットを読み、左右の翼と尾に適用して Undo・Redo を確認。第三者のサンプルでは 50 キーの抽出と試算を実施。独立レビューで指摘された半回転の反転を再現し、元の経路を保つ中間点を加えた。画面は egui_kittest でモデル選択、転写、Undo を検査。人による初見評価や IME は未確認。
 - C2・3・5　ローカルの複製で石・木・雪と天空光を使った 3 本を界で撮影。Edge で同時刻への切り替え、コマ送り、¼ 速、6 秒の再生を確認。骨格・IK と翼膜、傾斜地の接地、Claude Code での再現、今回の作品の UE / Cycles との同条件比較は残る。スマホの動画依頼や実機試験も残る。
 - D　統合中に Windows の共有違反とローカル接続の失敗が各 1 件。削除権を保持すると記録の固定が共有違反になることを再現。固定に失敗した場合だけリンクと親を再検査し、削除共有は許さない。発生した失敗と同じ呼び出しだったかは未確定。relay.rs の 10060 は HTTP 送信前のループバック TCP 接続。個別実行では再現せず、再送や期限延長は加えていない。再現には `cargo xtask cargo test -p kai-core pinned_record` と `cargo xtask cargo test -p kai-testkit --test it -- storage::a_file_being_replaced_is_still_inside_the_project asks::a_lost_answer_or_a_crash_never_draws_twice`。次の失敗で接続時刻とサーバー状態を照合する。

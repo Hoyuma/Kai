@@ -907,6 +907,10 @@
           "test": "glb_loop_preserves_direction_at_half_turns"
         },
         {
+          "file": "crates/kai-core/src/unreal.rs",
+          "test": "unreal_size_excludes_vertices_left_behind_by_a_cut"
+        },
+        {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "sequencer_bakes_parent_motion_camera_and_positive_scale_in_the_same_frames"
         },
