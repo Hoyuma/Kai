@@ -1,10 +1,20 @@
 # STATUS
 
+## 2026-12-29　0.11.0 への更新
+
+[PR #35](https://github.com/Hoyuma/Kai/pull/35) は main 351c824 に統合し、[main CI](https://github.com/Hoyuma/Kai/actions/runs/52481331617) の lint・test・security・integrity が成功。PC は [ADR 0018](adr/0018-installer-and-workspace.md) に従ってその上で版番号だけを変更した 38265c4 を使用。依存先、保存形式の変更なし。
+
+- **準備と復元**　0.10.0 のインストーラーを保存。更新前の作品棚を KAI-SM02 の固定版と重複しない控えに取り、両方から 707 ファイルを一件ずつ一時ファイルに実復元して SHA-256 を照合。既存の作品棚に復旧データを書き戻す操作はしていない。
+- **ビルド**　`cargo xtask full e2e installer` で Guard・不変条件・整形・clippy・通常 277 件・Blender と GPU の E2E 66 件・梱包が成功。手元の kai-setup-0.11.0.exe の SHA-256 は `981ef0f356bcdcba4ee4fbd94e4240be1a98f489a51b795e4563acb266d90dca`。同じ番号で再梱包しない。追試は `cargo xtask full e2e`、`node --test cloud/windows.test.mjs`（11 件）、次の未使用版で梱包する。
+- **インストールと起動**　保存済みの界を通常終了して更新。両 exe と梱包元の SHA-256 一致。`kai-cli version` は 0.11.0 (38265c4)。作品棚 7 作品を再表示。KAI-SM02 → 撮影 → カメラから見る → 山の背で稜線を目視。起動後も更新前 707 ファイルが一致。既に他のアプリで動いていた CLI は強制終了しない。新機能は新しいプロセスで確認。
+- **読込と撮影**　インストール版の `kai-cli call project_list`、作品ごとの world_list、world_inspect（include_keyframes=true）で SM02 世代 17、旧研究 5、基準 7、比較 20 を照合。新規 MCP から world_plan_shot で山の背を 1920 × 1080、1.5 秒、F8、合焦 150 m、標点 [-90,62,-180] で試算。水平画角は 48.827°、標点は画枠外。lens や target_m の欠落は invalid_argument。
+- **本番**　本人了承後に [配置手順](../cloud/README.md) に沿って Worker を更新。R2 管理情報の単独読取は権限不足で未確認。現行と新しい Worker のバインドを照合し、鍵・宛先を変更せず、配置前後に認証済みの `kai-cli call review_shares` で棚・レビューと登録が維持されることを確認。実端末へ送る前に [本人による個別依頼](contracts/delegated-window.md) が必要。PC 更新の検査では世代 17 の 1 視点で CLI と MCP の world_window_plan の指紋一致までを確認。配達と実機での閲覧は別判定。次は本人が端末で確定した対象を再照合して一度だけ送り、作品の windows 内の記録と本人の閲覧結果を照合する。
+
 ## 2026-12-29　KAI-SM02　薄明の雪稜
 
 [研究報告・再現手順](research/dawn.md) と [分担](spec/UPLIFT.md)。#34（9c31a80）を起点に、インストール済み 0.10.0 の別作品として登録。世界世代 17 の 309 ファイルを別領域へ復元し、SHA-256 と MCP の読み戻しを照合。再起動した作品棚で「薄明の雪稜 KAI-SM02」→ 世界 → 撮影 → カメラから見る、山の背を確認。基準の世代 7、比較用の世代 20、旧研究の世代 5 は維持。21.75 秒の試作と比較は作品内 exports/KAI-SM02.html から。次は露岩と雪の境界、樹木の輪郭、連続カットの実描画を検証する。
 
-- 開発版に [撮影試算](research/dawn-camera.md) と [端末別の窓の依頼](contracts/delegated-window.md)。§16・INV-018 と ADR 0054〜0056 を参照。PC の出荷版・本番 Worker は未更新。本人の個別依頼なし。スマホへの送信と実機確認は未実施。原本、動画はこの経路の対象外。
+- 開発版に [撮影試算](research/dawn-camera.md) と [端末別の窓の依頼](contracts/delegated-window.md)。§16・INV-018 と ADR 0054〜0056 を参照。研究版の登録時点では PC の出荷版・本番 Worker は未更新。以後の確認は上記の更新記録を参照。原本、動画はこの経路の対象外。
 - `cargo xtask fast`、`cargo xtask full e2e`（通常 277 件、E2E 66 件）、`node --test cloud/windows.test.mjs`（11 件）、`python -B -X utf8 -m doctest docs/research/dawn_fx.py adapters/unreal/kai_import.py` 成功。GPU と Blender はこの PC の結果。Lumen・VSM の効果と Path Tracer、動的な雪稜の Unreal 再生は未確認。
 
 ## 0.10.0 への更新
