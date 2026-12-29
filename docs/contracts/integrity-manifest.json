@@ -316,6 +316,15 @@
       "status": "enforced",
       "enforcedBy": [
         {
+          "file": "crates/kai-cli/tests/it/world.rs",
+          "test": "e2e_glass_preview_reveals_the_iris",
+          "layer": "e2e"
+        },
+        {
+          "file": "crates/kai-core/src/review.rs",
+          "test": "review_glass_keeps_the_v1_fingerprint"
+        },
+        {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "unreal_transfer_pins_the_pose_and_measures_without_changing_the_world"
         },
@@ -877,6 +886,26 @@
       "title": "世界は、置いたモデルの版を固定し、頼まれずに変えない",
       "status": "enforced",
       "enforcedBy": [
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "sequencer_bakes_parent_motion_camera_and_positive_scale_in_the_same_frames"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "recovered_world_is_never_used_for_motion_preview_or_apply"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "motion_preview_and_reuse_are_atomic_and_keep_pinned_models"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "contact_follows_parent_and_releases_each_sliding_vertex"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "contact_ignores_unreferenced_positions_in_imported_glb"
+        },
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "unreal_transfer_pins_the_pose_and_measures_without_changing_the_world"

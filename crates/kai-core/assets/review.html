@@ -135,9 +135,13 @@ async function start(){
   const blend={color:{srcFactor:"src-alpha",dstFactor:"one-minus-src-alpha"},alpha:{srcFactor:"one",dstFactor:"one-minus-src-alpha"}};
   const pipe=(vs,fs,topology,cullMode,buf,write,bl)=>d.createRenderPipeline({layout:d.createPipelineLayout({bindGroupLayouts:[fs?lg:ls,lo]}),
     vertex:{module:m,entryPoint:vs,buffers:[buf]},primitive:{topology,cullMode},depthStencil:{format:"depth32float",depthWriteEnabled:write,depthCompare:"less-equal"},
-    ...(fs?{multisample:{count:4},fragment:{module:m,entryPoint:fs,targets:[{format:srgb,...(bl?{blend}:{})}]}}:{})});
+    ...(fs?{multisample:{count:4},fragment:{module:m,entryPoint:fs,targets:[{format:srgb,...(bl?{blend:bl===2?{...blend,color:{...blend.color,srcFactor:"one"}}:blend}:{})}]}}:{})});
   const T="triangle-list",L="line-list", P={solid:pipe("vs_mesh","fs_mesh",T,"back",mesh,true),both:pipe("vs_mesh","fs_mesh",T,"none",mesh,true),wire:pipe("vs_wire","fs_wire",L,"none",mesh,true,1),
     line:pipe("vs_line","fs_line",L,"none",line,false,1),floor:pipe("vs_line","fs_floor",T,"none",line,false,1),shadow:pipe("vs_shadow",null,T,"none",mesh,true)};
+  if(D.revisions.some(r=>r.parts.some(p=>p.glass))){
+    P.glass=pipe("vs_mesh","fs_mesh",T,"back",mesh,false,2);
+    P.glassBoth=pipe("vs_mesh","fs_mesh",T,"none",mesh,false,2);
+  }
   const U=GPUBufferUsage, buf=(size,usage)=>d.createBuffer({size,usage:usage|U.COPY_DST}), fill=(data,usage)=>{const b=buf((data.byteLength+3)&~3,usage);q.writeBuffer(b,0,data);return b};
   const globals=buf(192,U.UNIFORM), shadow=d.createTexture({size:[2048,2048],format:"depth32float",usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING}).createView();
   const bg=d.createBindGroup({layout:lg,entries:[{binding:0,resource:{buffer:globals}},{binding:1,resource:shadow},{binding:2,resource:d.createSampler({compare:"less-equal",magFilter:"linear",minFilter:"linear"})}]});
@@ -145,7 +149,8 @@ async function start(){
   const I=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
   for(const r of D.revisions){
     const o=new Float32Array(Math.max(1,r.parts.length)*2*64);
-    r.parts.forEach((p,i)=>{const c=p.material;[c.base_color,[.55,.6,.66,.9]].forEach((col,k)=>o.set([...I,...I,...col,c.metallic,c.roughness,0,0,...c.emissive,0],(i*2+k)*64));
+    r.glass=r.parts.map((x,i)=>({x,i})).filter(({x})=>x.glass);
+    r.parts.forEach((p,i)=>{const c=p.material;[c.base_color,[.55,.6,.66,.9]].forEach((col,k)=>o.set([...I,...I,...col,c.metallic,c.roughness,...(p.glass?.optics??[0,0]),...c.emissive,0],(i*2+k)*64));
       p.vb=fill(p.vertex,U.VERTEX);p.ib=fill(p.index,U.INDEX)});
     const b=fill(o,U.UNIFORM); r.objects=d.createBindGroup({layout:lo,entries:[{binding:0,resource:{buffer:b,size:176}}]});
   }
@@ -164,15 +169,20 @@ async function start(){
       seg([X*step,0,cz*step-E],[X*step,0,cz*step+E],X===0?[.12,.26,.62,.95]:s(X));seg([cx*step-E,0,Z*step],[cx*step+E,0,Z*step],Z===0?[.55,.09,.08,.95]:s(Z))}
     const n=v.length/7,fr=r.radius*5;for(const [x,z] of [[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]])v.push(r.center[0]+x*fr,0,r.center[2]+z*fr,0,0,0,0);
     q.writeBuffer(lines,0,new Float32Array(v));
-    const enc=d.createCommandEncoder(),each=(p,slot,want,e)=>r.parts.forEach((x,i)=>{if(!want(x))return;p.setBindGroup(1,r.objects,[(i*2+slot)*256]);p.setVertexBuffer(0,x.vb);p.setIndexBuffer(e?x.eb:x.ib,"uint32");p.drawIndexed(e?x.en:x.indices)});
+    const enc=d.createCommandEncoder(),part=(p,slot,x,i,e)=>{p.setBindGroup(1,r.objects,[(i*2+slot)*256]);p.setVertexBuffer(0,x.vb);p.setIndexBuffer(e?x.eb:x.ib,"uint32");p.drawIndexed(e?x.en:x.indices)};
+    const each=(p,slot,want,e)=>r.parts.forEach((x,i)=>{if(want(x))part(p,slot,x,i,e)});
     const da=(view,store)=>({view,depthClearValue:1,depthLoadOp:"clear",depthStoreOp:store});
-    let p=enc.beginRenderPass({colorAttachments:[],depthStencilAttachment:da(shadow,"store")});p.setPipeline(P.shadow);p.setBindGroup(0,bs);if(!wire)each(p,0,()=>true);p.end();
+    let p=enc.beginRenderPass({colorAttachments:[],depthStencilAttachment:da(shadow,"store")});p.setPipeline(P.shadow);p.setBindGroup(0,bs);if(!wire)each(p,0,x=>!x.glass);p.end();
     p=enc.beginRenderPass({colorAttachments:[{view:msaa.createView(),resolveTarget:ctx.getCurrentTexture().createView({format:srgb}),clearValue:{r:.024,g:.027,b:.031,a:1},loadOp:"clear",storeOp:"discard"}],depthStencilAttachment:da(depth.createView(),"discard")});
     p.setBindGroup(0,bg);
-    if(!wire){p.setPipeline(P.solid);each(p,0,x=>!x.material.double_sided);p.setPipeline(P.both);each(p,0,x=>x.material.double_sided)}
+    if(!wire){p.setPipeline(P.solid);each(p,0,x=>!x.glass&&!x.material.double_sided);p.setPipeline(P.both);each(p,0,x=>!x.glass&&x.material.double_sided)}
     p.setBindGroup(1,r.objects,[0]);p.setVertexBuffer(0,lines);
     if(!wire&&eye()[1]>0&&r.max[1]>0){p.setPipeline(P.floor);p.draw(6,1,n)}
     p.setPipeline(P.line);p.draw(n);
+    if(!wire){
+      r.glass.sort((a,c)=>dot(b,a.x.glass.center)-dot(b,c.x.glass.center)||a.i-c.i);
+      for(const {x,i} of r.glass){p.setPipeline(x.material.double_sided?P.glassBoth:P.glass);part(p,0,x,i,false)}
+    }
     if(wire){r.parts.forEach(edges);p.setPipeline(P.wire);each(p,1,()=>true,true)}
     p.end();q.submit([enc.finish()]);
   }

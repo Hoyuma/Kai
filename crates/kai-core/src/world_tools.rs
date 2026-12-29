@@ -32,6 +32,14 @@ fn op(name: &str, need: &[&str], props: Value) -> Value {
     obj(&all, with(json!({"op": {"const": name}}), props))
 }
 
+fn motion_fields() -> Value {
+    json!({"node_id":s("配置の ID"),"clip":{"enum":["flap","sweep","sway","reuse"],"description":"羽ばたき・尾振り・風揺れ・別の部位から相対回転を転用"},
+        "seconds":num("全体の秒数",0.1,3600.), "start":num("開始秒",0.,86400.),
+        "degrees":num("角度。負で反転、0 不可。reuse では省略",-120.,120.), "cycles":int("回数。reuse では省略",1,120),
+        "source_id":s("reuse のときだけ。元の配置 ID。ローカル軸が合うことを確認する"),
+        "overlay":flag("既存の動きに重ねる場合だけ true。隣接区間の補間も変わりうる")})
+}
+
 fn terrain() -> Value {
     let unit = |d: &str| num(d, 0.0, 1.0);
     obj(
@@ -100,6 +108,7 @@ fn operations() -> Value {
         op("set_camera", &["name", "location"], json!({"id": s("直すときだけ"), "name": s(""), "location": vec3("m"), "rotation_deg": vec3("度。向きは look_at でも指定できる"), "look_at": vec3("見る点 m"),
             "focal_length_mm": num("既定 35", 1.0, 2000.0), "sensor_height_mm": num("既定 24", 1.0, 200.0), "near_m": num("既定 0.1", 0.001, 100.0), "exposure_ev": num("省くと環境の露出", -16.0, 24.0), "keyframes": key(json!({"look_at": vec3("見る点 m")}))})),
         op("use_camera", &["camera_id"], json!({"camera_id": s("")})),
+        op("apply_motion", &["node_id","clip","seconds"], motion_fields()),
         op("move_camera", &["camera_id", "kind", "amount", "seconds"], json!({"camera_id": s(""), "kind": {"enum": ["dolly", "orbit", "truck"], "description": "寄る・回り込む・横に流す。直せるキーとして入り、重なる区間のキーを置き換える"},
             "amount": {"type": "number", "description": "dolly は進む m、orbit は度 (正なら真上から見て反時計回り)、truck は右へ m。負なら逆"}, "start": num("始まる時刻 (秒)。既定 0", 0.0, 80000.0), "seconds": num("動きの長さ", 0.1, 3600.0),
             "look_at": vec3("寄る先・回る中心 m。省くと、dolly は正面、orbit は画面の中央に見える物か地面"), "ease": {"enum": ["smooth", "linear"], "description": "既定は smooth"}})),
@@ -147,6 +156,43 @@ pub(crate) fn all() -> Vec<Tool> {
                 let mut out = k.inspect_world(&store, &a.world_id)?;
                 if keys {
                     out["motions"] = k.world(&store, &a.world_id)?.1.motions();
+                }
+                Ok(out.into())
+            },
+        ),
+        t(
+            "world_contact",
+            true,
+            "選んだ固定版の配置と水平面だけを動画のコマごとに検査。最低点が面の上下1 mm以内なら接触。drift_m は同一頂点の連続接触中の最大水平変位、測れなければ null。時刻は秒。地形と子部品を含まない",
+            obj(
+                &["project", "world_id", "base_generation", "node_id", "start", "end", "fps", "plane_y_m"],
+                with(
+                    with(with(project(), world()), world_base()),
+                    json!({"node_id":s("対象の配置"),"start":num("開始秒",0.,86400.),"end":num("終了秒",0.,86400.),"fps":{"enum":crate::movie::FPS},"plane_y_m":num("水平面の高さ m",-10000.,10000.)}),
+                ),
+            ),
+            |k, mut v| {
+                let project: String = args(v.as_object_mut().and_then(|o| o.remove("project")).unwrap_or(Value::Null))?;
+                let params: crate::motion::Contact = args(v)?;
+                Ok(json!(k.world_contact(&k.open_project(&project)?, &params)?).into())
+            },
+        ),
+        t(
+            "world_motion",
+            true,
+            "部位の動きと転用元を探す。preview で変更後の区間を試算。返った世代で world_edit の apply_motion に同じ指定を渡す。複数操作は順に適用する",
+            obj(
+                &["project", "world_id"],
+                with(with(project(), world()), json!({"preview":obj(&["node_id","clip","seconds"],motion_fields())})),
+            ),
+            |k, mut v| {
+                let m: Option<crate::motion::Motion> = v.as_object_mut().and_then(|o| o.remove("preview")).map(args).transpose()?;
+                let a: WorldArg = args(v)?;
+                let (at, state) = crate::Kai::shot_world(&k.open_project(&a.project)?, &a.world_id)?;
+                let mut out = crate::motion::catalog(&state);
+                out["generation"] = json!(at.generation);
+                if let Some(m) = m {
+                    out["preview"] = m.preview(&state)?;
                 }
                 Ok(out.into())
             },
@@ -287,20 +333,23 @@ pub(crate) fn all() -> Vec<Tool> {
         t(
             "world_unreal_export",
             false,
-            "Unreal 用に世代を固定し GLB と台帳を新規出力。指定時刻の姿勢を描き、キーは台帳に残す。Editor の起動・送信はしない。transfer_id は検査に使う",
+            "Unreal 用に世代を固定し GLB と台帳を新規出力。指定時刻の姿勢または sequence のカメラと動く配置をフレームごとに記録。Editor の起動・送信はしない。transfer_id は検査に使う",
             obj(
                 &["project", "world_id", "base_generation"],
-                with(with(with(project(), world()), world_base()), json!({"time": num("秒。省くと静止姿勢", 0.0, 86400.0)})),
+                with(
+                    with(with(project(), world()), world_base()),
+                    json!({"time": num("秒。sequenceと併用不可", 0.0, 86400.0),"sequence":obj(&["camera_id","start","end","fps"],json!({"camera_id":s("Sequencer の撮影カメラ"),"start":num("開始秒",0.,86400.),"end":num("終了秒",0.,86400.),"fps":{"enum":[24,30,60]}}))}),
+                ),
             ),
             |k, v| {
                 let a: ExportUnreal = args(v)?;
-                Ok(k.export_unreal(&k.open_project(&a.project)?, &a.world_id, a.base_generation, a.time)?.into())
+                Ok(k.export_shot(&k.open_project(&a.project)?, &a.world_id, a.base_generation, a.time, a.sequence.as_ref())?.into())
             },
         ),
         t(
             "world_unreal_inspect",
             true,
-            "Unreal 側の result.json と元の世界を照合し、位置・外接箱の差と未照合数を返す。作品には反映しない",
+            "Unreal 側の result.json と元の世界を照合し、位置・外接箱の差と未照合数、カメラの方向と画角差を返す。作品には反映しない",
             obj(
                 &["project", "world_id", "transfer_id"],
                 with(with(project(), world()), json!({"transfer_id": s("world_unreal_export で返った ID")})),
@@ -402,6 +451,7 @@ struct ExportUnreal {
     world_id: String,
     base_generation: u64,
     time: Option<f32>,
+    sequence: Option<crate::unreal::Shot>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

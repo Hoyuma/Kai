@@ -59,6 +59,19 @@ pub fn fingerprint(model: &Model) -> String {
     sha256(&bytes)
 }
 
+/// 表示専用。版 1 の指紋用の pack には混ぜない。
+fn preview(model: &Model) -> (Vec<u8>, Vec<Value>) {
+    let (bytes, mut parts) = pack(model);
+    for (part, data) in model.parts.iter().filter(|p| !p.mesh.indices.is_empty()).zip(&mut parts) {
+        if let Some(optics) = part.material.preview_glass()
+            && let Some(bounds) = kai_geom::measure::bounds_of(&part.mesh, glam::Mat4::IDENTITY)
+        {
+            data["glass"] = json!({"optics": optics, "center": bounds.center().to_array()});
+        }
+    }
+    (bytes, parts)
+}
+
 /// `<script>` の中に置いても、文字のまま扱われる JSON。
 pub(crate) fn inert(v: &Value) -> String {
     v.to_string().replace('<', "\\u003c").replace('>', "\\u003e").replace('&', "\\u0026")
@@ -69,7 +82,7 @@ pub fn html(project: &str, entries: &[Entry], shader: &str) -> Result<String> {
         .iter()
         .map(|e| {
             let (r, m) = (e.revision, &e.revision.measurement);
-            let (bytes, parts) = pack(e.model);
+            let (bytes, parts) = preview(e.model);
             let b = m.bounds.unwrap_or(kai_geom::Bounds { min: [0.0; 3], max: [0.0; 3] });
             json!({
                 "id": r.id, "number": r.number, "note": r.note, "fingerprint": fingerprint(e.model),
@@ -233,4 +246,35 @@ mod tests {
             assert_eq!(super::base64(a.as_bytes()), b);
         }
     }
+}
+
+// Integrity: INV-005
+#[test]
+fn review_glass_keeps_the_v1_fingerprint() {
+    use kai_geom::{AlphaMode, Material, Primitive};
+    let mut model = Model { parts: Primitive::Box { size: [1.0; 3] }.parts(&Material::default()).unwrap(), ..Default::default() };
+    let first = model.parts[0].clone();
+    model.parts.insert(0, first.clone());
+    model.parts[0].mesh.indices.clear();
+    model.parts.push(first);
+    let legacy = fingerprint(&model);
+    let (bytes, plain) = pack(&model);
+    assert_eq!(preview(&model).1, plain);
+    model.parts[1].material.transmission = Some(1.0);
+    model.parts[1].material.ior = Some(1.37);
+    let (geometry, mut parts) = preview(&model);
+    assert_eq!(geometry, bytes);
+    assert_eq!(fingerprint(&model), legacy);
+    assert_eq!(parts.len(), 2);
+    let glass = parts[0].as_object_mut().unwrap().remove("glass").unwrap();
+    assert_eq!(glass["center"], json!([0.0, 0.0, 0.0]));
+    assert!((glass["optics"][0].as_f64().unwrap() - 0.18).abs() < 1e-6);
+    assert_eq!(glass["optics"][1], 1.0);
+    assert_eq!(parts, plain);
+    for mode in [AlphaMode::Blend, AlphaMode::Mask] {
+        model.parts[1].material.alpha_mode = mode;
+        assert_eq!(preview(&model).1, plain);
+    }
+    model.parts[1].material.base_color[0] = 0.123;
+    assert_ne!(fingerprint(&model), legacy);
 }

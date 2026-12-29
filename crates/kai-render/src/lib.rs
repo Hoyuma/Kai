@@ -68,6 +68,7 @@ struct GpuPart {
     count: u32,
     edges: Option<(wgpu::Buffer, u32)>,
     material: Material,
+    glass_center: Vec3,
     /// 世界を描くときに初めて送る
     textures: Option<world::PartTextures>,
 }
@@ -146,6 +147,7 @@ pub struct Renderer {
     /// [ふつう, 鏡像]。鏡像の変換では面の表裏が入れ替わる
     solid: [wgpu::RenderPipeline; 2],
     double: [wgpu::RenderPipeline; 2],
+    glass: [[wgpu::RenderPipeline; 2]; 2],
     wire: wgpu::RenderPipeline,
     line: wgpu::RenderPipeline,
     floor: wgpu::RenderPipeline,
@@ -257,7 +259,11 @@ impl Renderer {
                 if line { (size_of::<LineVertex>(), &line_attrs) } else { (size_of::<Vertex>(), &mesh_attrs) };
             let targets = [Some(wgpu::ColorTargetState {
                 format: COLOR,
-                blend: blend.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                blend: blend.then_some(if fs == Some("fs_mesh") {
+                    wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
+                } else {
+                    wgpu::BlendState::ALPHA_BLENDING
+                }),
                 write_mask: wgpu::ColorWrites::ALL,
             })];
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -301,6 +307,10 @@ impl Renderer {
         };
         let solid = both(Some(wgpu::Face::Back));
         let double = both(None);
+        let glass = [Some(wgpu::Face::Back), None].map(|cull| {
+            [wgpu::FrontFace::Ccw, wgpu::FrontFace::Cw]
+                .map(|f| build(f, "vs_mesh", Some("fs_mesh"), TriangleList, cull, false, false, true))
+        });
         let wire = make("vs_wire", Some("fs_wire"), LineList, None, false, true, true);
         let line = make("vs_line", Some("fs_line"), LineList, None, true, false, true);
         let floor = make("vs_line", Some("fs_floor"), TriangleList, None, true, false, true);
@@ -313,6 +323,7 @@ impl Renderer {
             queue,
             solid,
             double,
+            glass,
             wire,
             line,
             floor,
@@ -378,6 +389,11 @@ impl Renderer {
                 count: m.indices.len() as u32,
                 edges: None,
                 material: p.material.clone(),
+                glass_center: p
+                    .material
+                    .preview_glass()
+                    .and_then(|_| kai_core::geom::measure::bounds_of(m, Mat4::IDENTITY))
+                    .map_or(Vec3::ZERO, |b| b.center()),
                 textures: None,
             });
         }
@@ -524,17 +540,25 @@ impl Renderer {
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
 
         // 1 つの部品につき、面用と線用の 2 つの設定を置く
+        let mut glass = Vec::new();
         let mut objs: Vec<Object> = Vec::new();
         self.stats = Stats { geometry_bytes: self.bytes(), ..Default::default() };
         for it in &items {
             let normal = it.world.inverse().transpose();
             for p in &self.models[it.key].parts {
                 let m = it.material.unwrap_or(&p.material);
+                let optics = m.preview_glass();
+                if optics.is_some() && !scene.wireframe && !it.ghost {
+                    let depth = fwd.dot(it.world.transform_point3(p.glass_center));
+                    let pipeline = &self.glass[usize::from(m.double_sided)][usize::from(it.mirrored())];
+                    glass.push((depth, pipeline, p, (objs.len() as u64 * self.stride) as u32));
+                }
+                let [opacity, transmission] = optics.unwrap_or_default();
                 let base = Object {
                     world: it.world.to_cols_array_2d(),
                     normal: normal.to_cols_array_2d(),
                     base_color: m.base_color,
-                    params: [m.metallic, m.roughness, 0.0, 0.0],
+                    params: [m.metallic, m.roughness, opacity, transmission],
                     emissive: [m.emissive[0], m.emissive[1], m.emissive[2], 0.0],
                 };
                 let wire = if it.ghost {
@@ -602,7 +626,7 @@ impl Renderer {
             pass.set_pipeline(&self.shadow);
             pass.set_bind_group(0, &self.shadow_bind, &[]);
             if !scene.wireframe {
-                self.draw(&mut pass, &items, 0, |it, _| !it.ghost, None);
+                self.draw(&mut pass, &items, 0, |it, m| !it.ghost && m.world_opacity().is_none(), None);
             }
         }
         {
@@ -624,9 +648,21 @@ impl Renderer {
             if !scene.wireframe {
                 for (k, mirrored) in [false, true].into_iter().enumerate() {
                     pass.set_pipeline(&self.solid[k]);
-                    self.draw(&mut pass, &items, 0, |it, m| !it.ghost && !m.double_sided && it.mirrored() == mirrored, None);
+                    self.draw(
+                        &mut pass,
+                        &items,
+                        0,
+                        |it, m| !it.ghost && m.world_opacity().is_none() && !m.double_sided && it.mirrored() == mirrored,
+                        None,
+                    );
                     pass.set_pipeline(&self.double[k]);
-                    self.draw(&mut pass, &items, 0, |it, m| !it.ghost && m.double_sided && it.mirrored() == mirrored, None);
+                    self.draw(
+                        &mut pass,
+                        &items,
+                        0,
+                        |it, m| !it.ghost && m.world_opacity().is_none() && m.double_sided && it.mirrored() == mirrored,
+                        None,
+                    );
                 }
             }
             pass.set_bind_group(1, &self.objects.1, &[0]);
@@ -637,6 +673,14 @@ impl Renderer {
             }
             pass.set_pipeline(&self.line);
             pass.draw(0..line_count, 0..1);
+            glass.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for (_, pipeline, part, offset) in glass {
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(1, &self.objects.1, &[offset]);
+                pass.set_vertex_buffer(0, part.vertices.slice(..));
+                pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..part.count, 0, 0..1);
+            }
             pass.set_pipeline(&self.wire);
             self.draw(&mut pass, &items, 1, |it, _| scene.wireframe || it.ghost, Some(()));
         }

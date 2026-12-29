@@ -11,6 +11,7 @@ pub mod history;
 pub mod job;
 pub mod library;
 pub mod model;
+pub mod motion;
 pub mod movie;
 pub mod paths;
 pub mod process;

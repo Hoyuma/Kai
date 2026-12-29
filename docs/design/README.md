@@ -6,6 +6,7 @@
 - 実装の画面: [試作車](screens/main.png)・[2 つの版の比較](screens/compare.png)・[部品を作る窓](screens/part-dialog.png)・[スマホの窓](screens/phone-window.png)・[決定版と棚](screens/phone-shelf-window.png)・[スマホからの依頼](screens/phone-asks-window.png)・スマホの[棚](screens/phone-shelf.jpg)・[窓](screens/phone-world.jpg) (402 × 874)・[軽量の窓](screens/phone-world-light.jpg) (874 × 402。[見本の絵と撮影手順](phone-app/README.md))・[頼む](screens/phone-ask-form.jpg)・[依頼](screens/phone-asks.jpg) (中身は同梱の見本)・スマホの [3D](screens/phone-3d.jpg) と [レンダリング](screens/phone-turn.jpg) (402 × 780 で撮影)
 - 置き場と接続: [前の置き場からの引き継ぎ](screens/takeover.png)・[AI の設定](screens/ai-connect.png)
 - [表面の生成](screens/surface.png) は造形で対象を選択して右の欄を開く。撮影で [映画用](screens/cine-lens.png) に切り替えると静止画のレンズ設定が開く。動画の設定は独立。
+- [動きのライブラリ](screens/motion-library.png)　世界で部位を選択 → 動き → ライブラリ → 角度・回数 → 動きを追加。[キーの目盛り](screens/motion-strip.png) はクリック・ドラッグ、前後ボタンで移動。停止時は選択したキーだけを取り除ける。[接地の検査](screens/contact.png) は高さと範囲を選んで押す。撮影では「Unreal Engine と交換」から同じ動画範囲を渡す。
 - 世界と撮影: [世界](screens/world.png)・[空と太陽](screens/world-sky.png)・[撮影](screens/cinema.png)・[動画を書き出した後](screens/movie.png)、モックは [mock-world.html](mock-world.html)
 - 画面は E2E テストが試作車 (`fixtures/screens/car.json`) を作って撮る。画面を変えたら撮り直す:
 

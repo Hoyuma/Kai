@@ -243,6 +243,30 @@ fn models_are_copied_between_projects_with_their_origin() {
     assert_eq!(e.code, "invalid_argument");
 }
 
+#[test]
+fn only_the_default_procedural_atmosphere_is_shared_across_sessions() {
+    use kai_core::world::{Environment, Haze, Hdri, HdriMode};
+    let (a, b) = (bench(), bench());
+    let first = a.kai.atmosphere(&a.store, &Environment::default()).unwrap();
+    let display = Environment { exposure_ev: -1.0, haze: Some(Haze { visibility_km: 30.0, height_m: 1200.0 }), ..Environment::default() };
+    let second = b.kai.atmosphere(&b.store, &display).unwrap();
+    assert!(Arc::ptr_eq(&first, &second));
+    assert!(Arc::ptr_eq(&first.background, &first.light_source));
+
+    // 太陽の直達光だけを変え、空の積分と反射の全段を独立に再計算して照合する。
+    let no_sun = Environment { sun_intensity: 0.0, ..Environment::default() };
+    let other = b.kai.atmosphere(&b.store, &no_sun).unwrap();
+    assert!(!Arc::ptr_eq(&first, &other));
+    assert_ne!(first.key, other.key);
+    assert_ne!(first.sun.irradiance, other.sun.irradiance);
+    assert_eq!(first.sun.direction, other.sun.direction);
+    assert!(first.background == other.background && first.lighting == other.lighting);
+
+    // 既定の空が準備済みでも、指定した素材の不在を見逃さない。
+    let hdri = Hdri { resource: format!("{}.hdr", "a".repeat(64)), mode: HdriMode::Lighting, rotation_deg: 0.0, intensity: 1.0 };
+    assert!(b.kai.atmosphere(&b.store, &Environment { hdri: Some(hdri), ..display }).is_err());
+}
+
 // Integrity: INV-006, INV-008
 #[test]
 fn world_images_are_checked_when_registered_and_when_used() {
@@ -850,6 +874,38 @@ fn unreal_transfer_pins_the_pose_and_measures_without_changing_the_world() {
     assert_eq!(check["matched"], 1);
     assert_eq!(check["unmatched"], 1);
     assert_eq!(check["max_axis_delta_cm"], 2.0);
+    assert_eq!(check["cameras_unmeasured"], 1);
+    let target = &m["camera_targets"][0];
+    assert_eq!(target["index"], 1);
+    assert_eq!(target["forward"], json!([1.0, 0.0, 0.0]));
+    assert_eq!(target["up"], json!([0.0, 0.0, 1.0]));
+    let height = target["sensor_height_mm"].as_f64().unwrap();
+    let vfov = 2.0 * (height / 170.0).atan().to_degrees();
+    let hfov = 2.0 * (height * 16.0 / 9.0 / 170.0).atan().to_degrees();
+    let mut measured = report.clone();
+    let camera = &m["actors"][1];
+    measured["actors"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"index":1,"label":camera["label"],"origin_cm":camera["origin_cm"],"size_cm":null}));
+    let cine = json!({"origin_cm":camera["origin_cm"],"forward":[1,0,0],"up":[0,0,1],"vfov_deg":vfov,"hfov_deg":hfov});
+    let mut raw = cine.clone();
+    raw["up"] = json!([0, 1, 0]);
+    raw["vfov_deg"] = json!(vfov + 5.0);
+    measured["cameras"] = json!([{"index":1,"label":camera["label"],"import":raw,"cine":cine}]);
+    std::fs::write(&result, measured.to_string()).unwrap();
+    let check = inspect().unwrap();
+    assert_eq!(check["cameras_unmeasured"], 0);
+    let comparison = &check["cameras"][0];
+    assert_eq!(comparison["owner"], ids[1]);
+    assert!((comparison["import"]["up_deg"].as_f64().unwrap() - 90.0).abs() < 0.001);
+    assert!((comparison["import"]["vfov_delta_deg"].as_f64().unwrap() - 5.0).abs() < 0.001);
+    for field in ["up_deg", "forward_deg", "vfov_delta_deg", "hfov_delta_deg"] {
+        assert!(comparison["cine"][field].as_f64().unwrap().abs() < 0.001);
+    }
+    measured["cameras"][0]["cine"]["up"] = json!([1, 0, 0]);
+    std::fs::write(&result, measured.to_string()).unwrap();
+    assert_eq!(inspect().unwrap_err().code, "corrupt");
     let mut repeated = report.clone();
     repeated["actors"].as_array_mut().unwrap().push(report["actors"][0].clone());
     std::fs::write(&result, repeated.to_string()).unwrap();
@@ -876,4 +932,282 @@ fn unreal_check_refuses_paths_and_altered_packages() {
     assert_eq!(inspect(id), "corrupt");
     std::fs::write(b.store.path(r["path"].as_str().unwrap()).unwrap(), b"{}").unwrap();
     assert_eq!(inspect(id), "corrupt");
+}
+
+// Integrity: INV-013
+#[test]
+fn motion_preview_and_reuse_are_atomic_and_keep_pinned_models() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let item = cube(k, "翼腕");
+    let op = json!({"op":"place","asset_id":item["asset_id"],"location":[1,2,3],"scale":[1.4,1,1]});
+    let made = edit(k, &w, 1, json!([op, op])).unwrap();
+    let (l, r) = (&made["ids"][0], &made["ids"][1]);
+    let plan = json!({"node_id":l,"clip":"flap","start":1,"seconds":2,"cycles":2,"degrees":-28});
+    let query = |plan: &Value| call(k, "world_motion", json!({"project":"試作","world_id":w,"preview":plan}));
+    let view = query(&plan).unwrap();
+    assert_eq!(view["generation"], 2);
+    assert_eq!(view["preview"]["after"], 11);
+    assert_eq!(view["preview"]["before"], 0);
+    assert_eq!(view["preview"]["revision_id"], item["revision_id"]);
+    let mut apply = plan.clone();
+    apply["op"] = json!("apply_motion");
+    let mut copy = json!({"op":"apply_motion","node_id":r,"clip":"reuse","source_id":l,"seconds":4});
+    assert!(edit(k, &w, 2, json!([apply, apply])).is_err());
+    assert_eq!(look(k, &w)["generation"], 2);
+    assert!(edit(k, &w, 1, json!([apply])).is_err());
+    edit(k, &w, 2, json!([apply, copy])).unwrap();
+    let snap = || call(k, "world_inspect", json!({"project":"試作","world_id":w,"include_keyframes":true})).unwrap();
+    let after = snap();
+    let motions = &after["motions"];
+    let a = &motions[l.as_str().unwrap()];
+    let c = &motions[r.as_str().unwrap()];
+    assert_eq!(a, &view["preview"]["keys"]);
+    assert_eq!(c[10]["time"], 4.0);
+    assert!((c[1]["rotation_deg"][2].as_f64().unwrap() + 28.).abs() < 1e-4);
+    assert_eq!(c[0]["location"], json!([1., 2., 3.]));
+    assert_eq!(c[0]["scale"], c[10]["scale"]);
+    assert_eq!(after["nodes"][1]["revision_id"], item["revision_id"]);
+    copy["overlay"] = json!(true);
+    copy["source_id"] = r.clone();
+    assert!(edit(k, &w, 3, json!([copy])).is_err());
+    assert!(query(&plan).is_err());
+    let mut layer = plan.clone();
+    layer["overlay"] = json!(true);
+    layer["degrees"] = json!(28);
+    let trial = query(&layer).unwrap();
+    assert!(trial["preview"]["keys"][1]["rotation_deg"][2].as_f64().unwrap().abs() < 1e-4);
+    call(k, "world_undo", json!({"project":"試作","world_id":w,"base_generation":3})).unwrap();
+    assert_eq!(snap()["motions"], json!({}));
+    call(k, "world_redo", json!({"project":"試作","world_id":w,"base_generation":4})).unwrap();
+    assert_eq!(snap()["motions"], *motions);
+}
+
+#[test]
+fn motion_rejects_aliased_times_and_invalid_parameters() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let id = edit(k, &w, 1, json!([{"op":"group","name":"尾"}])).unwrap()["ids"][0].clone();
+    for params in [
+        json!({"cycles":0}),
+        json!({"degrees":121}),
+        json!({"degrees":0}),
+        json!({"source_id":"missing"}),
+        json!({"start":86399.,"cycles":120}),
+        json!({"seconds":0.01}),
+        json!({"clip":"reuse"}),
+        json!({"overlay":"yes"}),
+    ] {
+        let mut op = json!({"op":"apply_motion","clip":"sweep","node_id":id,"seconds":0.1});
+        op.as_object_mut().unwrap().extend(params.as_object().unwrap().clone());
+        assert!(edit(k, &w, 2, json!([op])).is_err());
+    }
+    assert_eq!(look(k, &w)["generation"], 2);
+}
+
+// Integrity: INV-013
+#[test]
+fn recovered_world_is_never_used_for_motion_preview_or_apply() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let n = edit(k, &w, 1, json!([{"op":"group","name":"腕"}])).unwrap()["ids"][0].clone();
+    edit(k, &w, 2, json!([{"op":"update","node_id":n,"rotation_deg":[0,50,0]}])).unwrap();
+    let mut plan = json!({"node_id":n,"clip":"flap","seconds":2});
+    let preview = |p: &Value| call(k, "world_motion", json!({"project":"試作","world_id":w,"preview":p}));
+    assert_eq!(preview(&plan).unwrap()["generation"], 3);
+    let (at, _, _) = k.world(&b.store, &w).unwrap();
+    std::fs::write(b.store.root().join(format!("worlds/{w}/{:06}.json", at.head.seq)), b"{}").unwrap();
+    assert_eq!(preview(&plan).unwrap_err().code, "corrupt");
+    plan["op"] = json!("apply_motion");
+    assert_eq!(edit(k, &w, 3, json!([plan])).unwrap_err().code, "corrupt");
+    assert_eq!(look(k, &w)["generation"], 3);
+}
+
+#[test]
+fn unusable_sources_and_excessive_expansion_leave_no_keys() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let made = edit(k, &w, 1, json!([{"op":"group","name":"移動だけ"},{"op":"group","name":"翼"}])).unwrap();
+    let (a, c) = (&made["ids"][0], &made["ids"][1]);
+    edit(k, &w, 2, json!([{"op":"update","node_id":a,"keyframes":[{"time":0,"location":[0,0,0]},{"time":1,"location":[1,0,0]}]}])).unwrap();
+    let list = call(k, "world_motion", json!({"project":"試作","world_id":w})).unwrap();
+    assert_eq!(list["sources"], json!([]));
+    assert_eq!(
+        edit(k, &w, 3, json!([{"op":"apply_motion","clip":"reuse","node_id":c,"source_id":a,"seconds":1}])).unwrap_err().code,
+        "invalid_argument"
+    );
+    let batch = vec![json!({"op":"apply_motion","node_id":c,"clip":"sway","seconds":120,"cycles":120,"overlay":true}); 28];
+    assert_eq!(edit(k, &w, 3, json!(batch)).unwrap_err().code, "limit_exceeded");
+    let after = look(k, &w);
+    assert_eq!(after["generation"], 3);
+    assert_eq!(after["nodes"][1]["keyframes"], 0);
+}
+
+// Integrity: INV-013
+#[test]
+fn sequencer_bakes_parent_motion_camera_and_positive_scale_in_the_same_frames() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let item = cube(k, "翼の骨");
+    let ids = edit(
+        k,
+        &w,
+        1,
+        json!([
+            {"op":"group","name":"飛行"},
+            {"op":"set_camera","name":"追従","location":[0,0,8],"keyframes":[{"time":0,"location":[0,0,8]},{"time":1,"location":[0,0,6]}]}
+        ]),
+    )
+    .unwrap()["ids"]
+        .clone();
+    edit(
+        k,
+        &w,
+        2,
+        json!([
+            {"op":"update","node_id":ids[0],"keyframes":[{"time":0,"location":[0,0,0]},{"time":1,"location":[2,0,0]}]},
+            {"op":"place","asset_id":item["asset_id"],"location":[1,2,3],"scale":[2,3,4],"parent":ids[0]}
+        ]),
+    )
+    .unwrap();
+    let mut p = json!({"project":"試作","world_id":w,"base_generation":3,"sequence":{"camera_id":ids[1],"start":0,"end":1,"fps":30}});
+    let export = |p: &Value| call(k, "world_unreal_export", p.clone());
+    let v = export(&p).unwrap();
+    let m: Value = serde_json::from_slice(&std::fs::read(b.store.path(v["path"].as_str().unwrap()).unwrap()).unwrap()).unwrap();
+    let seq = &m["sequence"];
+    assert_eq!(seq["frames"], 30);
+    assert_eq!(seq["tracks"].as_array().unwrap().len(), 2);
+    assert_eq!(seq["tracks"][0]["label"], "KaiCamera000000");
+    assert_eq!(seq["tracks"][0]["samples"][15][0], -700.0);
+    assert_eq!(seq["tracks"][1]["samples"][15], json!([-300., 200., 200., 0., 1., 0., 0., 0., 1., 2., 4., 3.]));
+    assert_eq!(seq["tracks"][1]["samples"].as_array().unwrap().len(), 30);
+    assert_eq!(look(k, &w)["generation"], 3);
+    p["time"] = json!(0.);
+    assert!(export(&p).is_err());
+    p.as_object_mut().unwrap().remove("time");
+    p["sequence"]["end"] = json!(121.);
+    assert_eq!(export(&p).unwrap_err().code, "limit_exceeded");
+    p["sequence"]["end"] = json!(1.);
+    edit(k, &w, 3, json!([{"op":"update","node_id":ids[0],"keyframes":[{"time":0,"location":[0,0,0],"scale":[-1,1,1]}]}])).unwrap();
+    assert_eq!(export(&p).unwrap_err().code, "conflict");
+    p["base_generation"] = json!(4);
+    assert_eq!(export(&p).unwrap_err().code, "invalid_argument");
+}
+
+#[test]
+fn sequencer_does_not_silently_approximate_a_sheared_static_mesh() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let item = cube(k, "梁");
+    let ids = edit(
+        k,
+        &w,
+        1,
+        json!([
+            {"op":"group","name":"建物"},
+            {"op":"set_camera","name":"全景","location":[0,0,8]}
+        ]),
+    )
+    .unwrap()["ids"]
+        .clone();
+    edit(
+        k,
+        &w,
+        2,
+        json!([
+            {"op":"update","node_id":ids[0],"scale":[2,1,1]},
+            {"op":"place","asset_id":item["asset_id"],"rotation_deg":[0,45,0],"parent":ids[0]}
+        ]),
+    )
+    .unwrap();
+    let p = json!({"project":"試作","world_id":w,"base_generation":3,"sequence":{"camera_id":ids[1],"start":0,"end":1,"fps":30}});
+    let error = call(k, "world_unreal_export", p).unwrap_err();
+    assert_eq!(error.code, "invalid_argument");
+    assert!(error.message.contains("せん断"));
+    assert_eq!(look(k, &w)["generation"], 3);
+}
+
+// Integrity: INV-013
+#[test]
+fn contact_follows_parent_and_releases_each_sliding_vertex() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let item = cube(k, "靴底");
+    let op = json!({"op":"place","asset_id":item["asset_id"]});
+    let placed = edit(k, &w, 1, json!([op, op])).unwrap();
+    let (parent, foot) = (&placed["ids"][0], &placed["ids"][1]);
+    let keys: Vec<_> = [0., 1., 2., 3., 4., 5., 6.]
+        .into_iter()
+        .enumerate()
+        .map(|(i, x)| {
+            let y = [1., 0.5, 0.5, 0.5, 2., 0.5, 0.][i];
+            json!({"time":i as f32/30.,"location":[x,y,0.]})
+        })
+        .collect();
+    edit(k, &w, 2, json!([{"op":"update","node_id":parent,"keyframes":keys},{"op":"update","node_id":foot,"parent":parent}])).unwrap();
+    let check = |g, end, y| {
+        call(
+            k,
+            "world_contact",
+            json!({"project":"試作","world_id":w,"base_generation":g,"node_id":foot,"start":0.,"end":end,"fps":30,"plane_y_m":y}),
+        )
+    };
+    let r = check(3, 7. / 30., 0.).unwrap();
+    assert_eq!(r["revision_id"], item["revision_id"]);
+    assert_eq!(r["frames"], 7);
+    assert_eq!(r["contact_frames"], 4);
+    assert_eq!(r["penetrating_frames"], 1);
+    assert!((r["first_contact_s"].as_f64().unwrap() - 1. / 30.).abs() < 1e-6);
+    assert!((r["drift_m"].as_f64().unwrap() - 2.).abs() < 1e-5);
+    assert!((r["drift_at_s"].as_f64().unwrap() - 0.1).abs() < 1e-6);
+    assert_eq!(r["min_gap_m"], -0.5);
+    assert_eq!(r["max_gap_m"], 1.5);
+    assert_eq!(check(2, 0.1, 0.).unwrap_err().code, "conflict");
+    let single = check(3, 2. / 30., 0.).unwrap();
+    assert_eq!(single["contact_frames"], 1);
+    assert!(single.get("drift_m").unwrap().is_null());
+    let airborne = check(3, 0.2, -1.).unwrap();
+    assert!(airborne.get("first_contact_s").unwrap().is_null());
+    assert_eq!(look(k, &w)["generation"], 3);
+}
+
+// Integrity: INV-013
+#[test]
+fn contact_ignores_unreferenced_positions_in_imported_glb() {
+    use kai_core::geom::glb;
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let a = cube(k, "靴");
+    let r = b.store.revision(a["revision_id"].as_str().unwrap()).unwrap();
+    let mut model = (*k.model(&b.store, &r).unwrap()).clone();
+    let mesh = &mut model.parts[0].mesh;
+    mesh.positions.push([0., -3., 0.]);
+    mesh.normals.push([0., 1., 0.]);
+    for uv in [&mut mesh.uvs, &mut mesh.uvs1] {
+        if !uv.is_empty() {
+            uv.push([0., 0.]);
+        }
+    }
+    let glb =
+        glb::write(&[glb::ExportNode { name: "靴".into(), parent: None, transform: Default::default(), model: Some(&model) }]).unwrap();
+    std::fs::write(b.store.root().join("imports/shoe.glb"), glb).unwrap();
+    let item = call(k, "asset_import", json!({"project":"試作","path":"imports/shoe.glb","name":"靴の検査"})).unwrap();
+    let r = b.store.revision(item["revision_id"].as_str().unwrap()).unwrap();
+    assert!(k.model(&b.store, &r).unwrap().parts[0].mesh.positions.contains(&[0., -3., 0.]));
+    let placed = edit(k, &w, 1, json!([{"op":"place","asset_id":item["asset_id"],"location":[0,3,0]}])).unwrap();
+    for y in [0., 1.] {
+        let v=call(k,"world_contact",json!({"project":"試作","world_id":w,"base_generation":2,"node_id":placed["ids"][0],"start":0.,"end":0.1,"fps":30,"plane_y_m":y})).unwrap();
+        assert_eq!(v["contact_frames"], 0);
+        assert_eq!(v["penetrating_frames"], 0);
+        assert_eq!(v["min_gap_m"], 2.5 - y);
+        assert!(v.get("drift_m").unwrap().is_null());
+    }
 }

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::any::Any;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 mod lens;
 pub use lens::CineLens;
@@ -357,6 +357,7 @@ pub enum WorldOp {
     },
     /// カメラの動きのひな型を、直せるキーとして入れる (契約 §20)
     MoveCamera(crate::movie::Move),
+    ApplyMotion(crate::motion::Motion),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -763,11 +764,11 @@ impl Kai {
     }
 
     // 復旧時の generation は編集の競合を避けるための値。撮影する内容の世代としては使えない。
-    fn shot_world(store: &Store, id: &str) -> Result<(WorldRef, WorldState)> {
+    pub(crate) fn shot_world(store: &Store, id: &str) -> Result<(WorldRef, WorldState)> {
         let snap = store.load()?;
         let (at, state, warnings) = store.load_world(&snap.project, id)?;
         if !snap.warnings.is_empty() || !warnings.is_empty() {
-            return Err(KaiError::corrupt("復旧した版です。作品と世界の内容を確認し、保存し直してから撮影してください"));
+            return Err(KaiError::corrupt("復旧した版です。作品と世界の内容を確認し、保存し直してからやり直してください"));
         }
         Ok((at, state))
     }
@@ -781,14 +782,22 @@ impl Kai {
         if let Some(done) = tx.replay::<Edited>(edit)? {
             return Ok(done);
         }
-        let (r, mut state, _) = store.load_world(&tx.snap.project, id)?;
+        let (r, mut state, warnings) = store.load_world(&tx.snap.project, id)?;
         check_world_base(edit.base_generation, r.generation)?;
+        if ops.iter().any(|op| matches!(op, WorldOp::ApplyMotion(_))) && (!tx.snap.warnings.is_empty() || !warnings.is_empty()) {
+            return Err(KaiError::corrupt("復旧した版です。内容を確認して保存し直してから動きを付けてください"));
+        }
+        let mut expanded = 0;
         let mut ids = Vec::with_capacity(ops.len());
         for (i, op) in ops.iter().enumerate() {
             ids.push(
                 self.apply(store, &tx.snap.state, &mut state, op)
                     .map_err(|e| KaiError::new(&e.code, format!("{} 番目の操作: {} (何も変えていません)", i + 1, e.message)))?,
             );
+            if let WorldOp::ApplyMotion(m) = op {
+                expanded += state.node(&m.node_id)?.keyframes.len();
+                limit(expanded, 20_000, "動きの展開結果のキー")?;
+            }
         }
         state.check()?;
         // 保存した後で「作れない」と分かることがないよう、地形と散布はここで作ってみる
@@ -1122,6 +1131,12 @@ impl Kai {
                 s.active_camera = Some(camera_id.clone());
                 Some(camera_id)
             }
+            WorldOp::ApplyMotion(m) => {
+                let mut keys = m.keys(s)?;
+                check_keys(&mut keys)?;
+                s.node(&m.node_id)?.keyframes = keys;
+                Some(m.node_id)
+            }
             WorldOp::MoveCamera(m) => {
                 let i = s.cameras.iter().position(|c| c.id == m.camera_id);
                 let i = i.ok_or_else(|| KaiError::not_found(format!("カメラ {} がありません", m.camera_id)))?;
@@ -1214,10 +1229,15 @@ impl Kai {
     }
 
     pub fn atmosphere(&self, store: &Store, e: &Environment) -> Result<Arc<Atmosphere>> {
-        // 露出と霞は、この計算に入らない
-        let id = key("sky", &Environment { exposure_ev: 0.0, haze: None, ..e.clone() });
+        // 露出と霞は、この計算に入らない。素材を含まない既定の空だけを共有する (ADR 0043)。
+        fn sky_key(e: &Environment) -> String {
+            key("sky", &Environment { exposure_ev: 0.0, haze: None, ..e.clone() })
+        }
+        static DEFAULT_KEY: LazyLock<String> = LazyLock::new(|| sky_key(&Environment::default()));
+        static DEFAULT_SKY: OnceLock<Arc<Atmosphere>> = OnceLock::new();
+        let id = sky_key(e);
         let hdri = e.hdri.as_ref().map(|h| Ok::<_, KaiError>((h, self.hdri(store, &h.resource)?))).transpose()?;
-        self.derived.get(id.clone(), || {
+        let make = || {
             let (sky, sun) = e.sky().compute(512);
             let sun = Sun { irradiance: sun.irradiance.map(|v| v * e.sun_intensity), ..sun };
             let sky = Arc::new(if e.sky_intensity == 1.0 { sky } else { sky.scaled(e.sky_intensity) });
@@ -1227,8 +1247,12 @@ impl Kai {
                 _ => sky.clone(),
             };
             let background = image.map_or(sky, |(_, m)| m);
-            Ok(Atmosphere { key: id, lighting: source.lighting(6), background, sun, light_source: source })
-        })
+            Atmosphere { key: id.clone(), lighting: source.lighting(6), background, sun, light_source: source }
+        };
+        if e.hdri.is_none() && id == *DEFAULT_KEY {
+            return Ok(DEFAULT_SKY.get_or_init(|| Arc::new(make())).clone());
+        }
+        self.derived.get(id.clone(), || Ok(make()))
     }
 
     /// 描くものを集める。画面・静止画・Cycles のすべてが、ここから始まる (INV-009)。

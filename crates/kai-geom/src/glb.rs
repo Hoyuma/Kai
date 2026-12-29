@@ -183,7 +183,7 @@ fn read_inner(bytes: &[u8]) -> Result<Model, GeomError> {
                 warn(trans.is_some_and(|t| t.get("transmissionTexture").is_some()), "透過のテクスチャは使いません。係数だけを使います");
                 warn(
                     transmission.is_some_and(|v| v > 0.0) || ior.is_some(),
-                    "界は屈折を描きません。世界の OPAQUE は透過係数をアルファ混合で近似し、Cycles には元の材質を渡します",
+                    "界は屈折を描きません。世界・造形・棚の 3D では OPAQUE の透過係数をアルファ混合で近似し、Cycles には元の材質を渡します",
                 );
                 warn(ior == Some(0.0), "特殊な屈折率 0 は GLB で保持しますが、Cycles での再現は未確認です");
                 let coat = m.extension_value(CLEARCOAT);

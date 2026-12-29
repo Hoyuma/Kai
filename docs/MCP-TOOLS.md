@@ -2821,6 +2821,152 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 }
 ```
 
+## world_contact
+
+選んだ固定版の配置と水平面だけを動画のコマごとに検査。最低点が面の上下1 mm以内なら接触。drift_m は同一頂点の連続接触中の最大水平変位、測れなければ null。時刻は秒。地形と子部品を含まない (読み取りのみ)
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "base_generation": {
+      "description": "world_inspect で見た、この世界の generation (造形の generation とは別)。違えば conflict になる",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "end": {
+      "description": "終了秒",
+      "maximum": 86400.0,
+      "minimum": 0.0,
+      "type": "number"
+    },
+    "fps": {
+      "enum": [
+        24,
+        30,
+        60
+      ]
+    },
+    "node_id": {
+      "description": "対象の配置",
+      "type": "string"
+    },
+    "plane_y_m": {
+      "description": "水平面の高さ m",
+      "maximum": 10000.0,
+      "minimum": -10000.0,
+      "type": "number"
+    },
+    "project": {
+      "description": "作品名 (project_list で確認)",
+      "type": "string"
+    },
+    "start": {
+      "description": "開始秒",
+      "maximum": 86400.0,
+      "minimum": 0.0,
+      "type": "number"
+    },
+    "world_id": {
+      "description": "世界の ID (world_list で確認)",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "world_id",
+    "base_generation",
+    "node_id",
+    "start",
+    "end",
+    "fps",
+    "plane_y_m"
+  ],
+  "type": "object"
+}
+```
+
+## world_motion
+
+部位の動きと転用元を探す。preview で変更後の区間を試算。返った世代で world_edit の apply_motion に同じ指定を渡す。複数操作は順に適用する (読み取りのみ)
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "preview": {
+      "additionalProperties": false,
+      "properties": {
+        "clip": {
+          "description": "羽ばたき・尾振り・風揺れ・別の部位から相対回転を転用",
+          "enum": [
+            "flap",
+            "sweep",
+            "sway",
+            "reuse"
+          ]
+        },
+        "cycles": {
+          "description": "回数。reuse では省略",
+          "maximum": 120,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "degrees": {
+          "description": "角度。負で反転、0 不可。reuse では省略",
+          "maximum": 120.0,
+          "minimum": -120.0,
+          "type": "number"
+        },
+        "node_id": {
+          "description": "配置の ID",
+          "type": "string"
+        },
+        "overlay": {
+          "description": "既存の動きに重ねる場合だけ true。隣接区間の補間も変わりうる",
+          "type": "boolean"
+        },
+        "seconds": {
+          "description": "全体の秒数",
+          "maximum": 3600.0,
+          "minimum": 0.1,
+          "type": "number"
+        },
+        "source_id": {
+          "description": "reuse のときだけ。元の配置 ID。ローカル軸が合うことを確認する",
+          "type": "string"
+        },
+        "start": {
+          "description": "開始秒",
+          "maximum": 86400.0,
+          "minimum": 0.0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "node_id",
+        "clip",
+        "seconds"
+      ],
+      "type": "object"
+    },
+    "project": {
+      "description": "作品名 (project_list で確認)",
+      "type": "string"
+    },
+    "world_id": {
+      "description": "世界の ID (world_list で確認)",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "world_id"
+  ],
+  "type": "object"
+}
+```
+
 ## world_edit
 
 世界を直す。操作の列をまとめて適用し、1 つでも失敗すれば何も変わらない。列全体が 1 回の取り消しで戻る。結果の ids は、操作ごとの対象の ID
@@ -4046,6 +4192,66 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
           {
             "additionalProperties": false,
             "properties": {
+              "clip": {
+                "description": "羽ばたき・尾振り・風揺れ・別の部位から相対回転を転用",
+                "enum": [
+                  "flap",
+                  "sweep",
+                  "sway",
+                  "reuse"
+                ]
+              },
+              "cycles": {
+                "description": "回数。reuse では省略",
+                "maximum": 120,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "degrees": {
+                "description": "角度。負で反転、0 不可。reuse では省略",
+                "maximum": 120.0,
+                "minimum": -120.0,
+                "type": "number"
+              },
+              "node_id": {
+                "description": "配置の ID",
+                "type": "string"
+              },
+              "op": {
+                "const": "apply_motion"
+              },
+              "overlay": {
+                "description": "既存の動きに重ねる場合だけ true。隣接区間の補間も変わりうる",
+                "type": "boolean"
+              },
+              "seconds": {
+                "description": "全体の秒数",
+                "maximum": 3600.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              "source_id": {
+                "description": "reuse のときだけ。元の配置 ID。ローカル軸が合うことを確認する",
+                "type": "string"
+              },
+              "start": {
+                "description": "開始秒",
+                "maximum": 86400.0,
+                "minimum": 0.0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "op",
+              "node_id",
+              "clip",
+              "seconds"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
               "amount": {
                 "description": "dolly は進む m、orbit は度 (正なら真上から見て反時計回り)、truck は右へ m。負なら逆",
                 "type": "number"
@@ -4507,7 +4713,7 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 
 ## world_unreal_export
 
-Unreal 用に世代を固定し GLB と台帳を新規出力。指定時刻の姿勢を描き、キーは台帳に残す。Editor の起動・送信はしない。transfer_id は検査に使う
+Unreal 用に世代を固定し GLB と台帳を新規出力。指定時刻の姿勢または sequence のカメラと動く配置をフレームごとに記録。Editor の起動・送信はしない。transfer_id は検査に使う
 
 ```json
 {
@@ -4522,8 +4728,43 @@ Unreal 用に世代を固定し GLB と台帳を新規出力。指定時刻の�
       "description": "作品名 (project_list で確認)",
       "type": "string"
     },
+    "sequence": {
+      "additionalProperties": false,
+      "properties": {
+        "camera_id": {
+          "description": "Sequencer の撮影カメラ",
+          "type": "string"
+        },
+        "end": {
+          "description": "終了秒",
+          "maximum": 86400.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "fps": {
+          "enum": [
+            24,
+            30,
+            60
+          ]
+        },
+        "start": {
+          "description": "開始秒",
+          "maximum": 86400.0,
+          "minimum": 0.0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "camera_id",
+        "start",
+        "end",
+        "fps"
+      ],
+      "type": "object"
+    },
     "time": {
-      "description": "秒。省くと静止姿勢",
+      "description": "秒。sequenceと併用不可",
       "maximum": 86400.0,
       "minimum": 0.0,
       "type": "number"
@@ -4544,7 +4785,7 @@ Unreal 用に世代を固定し GLB と台帳を新規出力。指定時刻の�
 
 ## world_unreal_inspect
 
-Unreal 側の result.json と元の世界を照合し、位置・外接箱の差と未照合数を返す。作品には反映しない (読み取りのみ)
+Unreal 側の result.json と元の世界を照合し、位置・外接箱の差と未照合数、カメラの方向と画角差を返す。作品には反映しない (読み取りのみ)
 
 ```json
 {

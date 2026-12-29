@@ -13,12 +13,15 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 
+mod sequence;
+pub use sequence::Shot;
+
 const MANIFEST: usize = 32 << 20;
 // kai_import.py の MAX_ACTORS / MAX_REPORT_BYTES。配置 5 千・散布 5 万・地形・カメラの
 // 各行に、識別子と倍精度の位置・寸法 6 値を含めて 256 バイトを見込む。
 const MAX_ACTORS: usize = 60_000;
 const REPORT: usize = 16 << 20;
-const _: () = assert!(MAX_ACTORS * 256 + 512 <= REPORT);
+const _: () = assert!(MAX_ACTORS * 256 + 64 * 2048 + 512 <= REPORT);
 
 fn snapshot(store: &Store, id: &str) -> Result<(String, WorldRef, WorldState)> {
     let snap = store.load()?;
@@ -86,6 +89,17 @@ struct Source {
     generation: u64,
     glb_sha256: String,
     actors: Vec<Target>,
+    #[serde(default)]
+    camera_targets: Vec<CameraTarget>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CameraTarget {
+    index: usize,
+    forward: [f32; 3],
+    up: [f32; 3],
+    sensor_height_mm: f32,
+    focal_length_mm: f32,
 }
 
 #[derive(Deserialize)]
@@ -95,6 +109,27 @@ struct Report {
     transfer_id: String,
     glb_sha256: String,
     actors: Vec<Observation>,
+    #[serde(default)]
+    cameras: Vec<CameraPair>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CameraPair {
+    index: usize,
+    label: String,
+    import: Option<CameraReading>,
+    cine: CameraReading,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CameraReading {
+    origin_cm: [f32; 3],
+    forward: [f32; 3],
+    up: [f32; 3],
+    vfov_deg: f32,
+    hfov_deg: f32,
 }
 
 #[derive(Deserialize)]
@@ -122,6 +157,17 @@ fn bounded_read(store: &Store, name: &str, limit: usize) -> Result<Vec<u8>> {
 impl Kai {
     /// 作品とは別に、書き出しごとに新しいフォルダーを作る。
     pub fn export_unreal(&self, store: &Store, id: &str, generation: u64, time: Option<f32>) -> Result<Value> {
+        self.export_shot(store, id, generation, time, None)
+    }
+
+    pub fn export_shot(&self, store: &Store, id: &str, generation: u64, time: Option<f32>, shot: Option<&Shot>) -> Result<Value> {
+        if time.is_some() && shot.is_some() {
+            return Err(KaiError::invalid("time と sequence は同時に指定できません"));
+        }
+        if let Some(p) = shot {
+            crate::movie::frame_count(p.start, p.end, p.fps)?;
+        }
+        let time = time.or_else(|| shot.map(|p| p.start));
         if time.is_some_and(|v| !(0.0..=86400.0).contains(&v)) {
             return Err(KaiError::invalid("時刻は 0〜86400 秒です"));
         }
@@ -156,9 +202,30 @@ impl Kai {
             })
             .collect();
         let mut actors = targets(&frame, &cameras)?;
-        for (target, c) in actors[frame.instances..].iter_mut().zip(&state.cameras) {
+        let mut camera_targets = Vec::new();
+        for (i, (target, c)) in actors[frame.instances..].iter_mut().zip(&state.cameras).enumerate() {
             target.owner = c.id.clone();
+            let direction = |axis: Vec3| {
+                let p: Vec3 = cameras[i].transform.quat() * axis;
+                [-p.z, p.x, p.y]
+            };
+            camera_targets.push(CameraTarget {
+                index: frame.instances + i,
+                forward: direction(Vec3::NEG_Z),
+                up: direction(Vec3::Y),
+                sensor_height_mm: c.sensor_height_mm,
+                focal_length_mm: c.focal_length_mm,
+            });
         }
+        if shot.is_some() {
+            for batch in &frame.batches {
+                for m in &batch.worlds {
+                    sequence::pose(*m, false)?;
+                }
+            }
+        }
+        let sequence = shot.map(|p| p.bake(&state, &actors)).transpose()?;
+        let frame_count = sequence.as_ref().map_or(0, |v| v.frames);
         let mut labels = actors.iter();
         let (bytes, mut warnings) = self.world_glb_named(&frame, &cameras, |_, _| labels.next().expect("配置の順").label.clone())?;
         if bytes.len() > glb::MAX_BYTES {
@@ -177,7 +244,7 @@ impl Kai {
             "format":"kai.unreal.v1","nonce":new_id("ue"),"project_id":project_id,"world_id":id,"generation":generation,
             "head":at.head,"glb_sha256":digest,"time":time,"duration":state.duration(),
             "glb_space":"m RH +Y up, camera -Z","target_space":"cm LH +Z up, (-z,x,y)*100",
-            "actors":actors,"nodes":state.nodes,"scatters":state.scatters,"cameras":state.cameras,
+            "sequence":sequence,"actors":actors,"nodes":state.nodes,"scatters":state.scatters,"cameras":state.cameras,"camera_targets":camera_targets,
             "active_camera":state.active_camera,"lights":state.lights,"environment":state.environment,
             "terrain":state.terrain,"roads":state.roads,"warnings":warnings
         });
@@ -192,7 +259,7 @@ impl Kai {
         // 台帳を最後に置く。中断時は不完全な GLB を読み込まない。
         let path = self.write_new(store, &dir, "manifest.json", &manifest)?;
         Ok(json!({"path":path,"glb":glb,"transfer_id":transfer,"sha256":digest,"generation":generation,
-            "world_id":id,"bytes":bytes.len(),"instances":frame.instances,"cameras":cameras.len(),"warnings":warnings}))
+            "world_id":id,"sequence_frames":frame_count,"bytes":bytes.len(),"instances":frame.instances,"cameras":cameras.len(),"warnings":warnings}))
     }
 
     /// UE の出力は比較資料。読み取るのは数値と照合用の識別子だけで、編集には変換しない。
@@ -228,6 +295,49 @@ impl Kai {
     }
 }
 
+fn camera_differences(source: &Source, pairs: &[CameraPair], matched: &HashSet<usize>) -> Result<Vec<Value>> {
+    let invalid = || KaiError::corrupt("カメラの種類・姿勢・画角か照合先が不正です");
+    if pairs.len() > 64 || source.camera_targets.len() > 64 {
+        return Err(invalid());
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for pair in pairs {
+        let actor = source.actors.get(pair.index).ok_or_else(invalid)?;
+        let t = source.camera_targets.iter().find(|t| t.index == pair.index).ok_or_else(invalid)?;
+        if !seen.insert(pair.index)
+            || pair.label != actor.label
+            || actor.size_cm.is_some()
+            || pair.import.is_some() != matched.contains(&pair.index)
+            || !(1.0..=2000.0).contains(&t.focal_length_mm)
+            || !(1.0..=200.0).contains(&t.sensor_height_mm)
+        {
+            return Err(invalid());
+        }
+        let basis = |f: [f32; 3], u: [f32; 3]| {
+            let (f, u) = (Vec3::from(f), Vec3::from(u));
+            if !f.is_normalized() || !u.is_normalized() || f.dot(u).abs() > 1e-4 {
+                return Err(invalid());
+            }
+            Ok((f, u))
+        };
+        let (forward, up) = basis(t.forward, t.up)?;
+        let angle = |a: Vec3, b: Vec3| a.cross(b).length().atan2(a.dot(b)).to_degrees();
+        let fov = |aspect: f32| 2.0 * (t.sensor_height_mm * aspect / (2.0 * t.focal_length_mm)).atan().to_degrees();
+        let check = |r: &CameraReading| {
+            let (f, u) = basis(r.forward, r.up)?;
+            let offset = Vec3::from(r.origin_cm) - Vec3::from(actor.origin_cm);
+            if !offset.is_finite() || ![r.vfov_deg, r.hfov_deg].iter().all(|v| *v > 0.0 && *v < 180.0) {
+                return Err(invalid());
+            }
+            Ok(json!({"origin_delta_cm":offset.to_array(),"forward_deg":angle(forward,f),"up_deg":angle(up,u),
+                "vfov_delta_deg":r.vfov_deg-fov(1.0),"hfov_delta_deg":r.hfov_deg-fov(16.0/9.0)}))
+        };
+        out.push(json!({"owner":actor.owner,"label":actor.label,"import":pair.import.as_ref().map(check).transpose()?,"cine":check(&pair.cine)?}));
+    }
+    Ok(out)
+}
+
 fn discrepancies(source: &Source, report: Report) -> Result<Value> {
     let mut seen = HashSet::new();
     let mut rows = Vec::new();
@@ -258,6 +368,8 @@ fn discrepancies(source: &Source, report: Report) -> Result<Value> {
             json!({"index":i,"owner":t.owner,"instance":t.instance,"origin_delta_cm":o.to_array(),"size_delta_cm":s.map(|v|v.to_array())})
         })
         .collect();
+    let cameras = camera_differences(source, &report.cameras, &seen)?;
     Ok(json!({"generation":source.generation,"matched":rows.len(),"unmatched":source.actors.len()-rows.len(),
-      "max_axis_delta_cm":rows.first().map(|v|v.0),"largest":worst,"limitations":"UE の報告値。回転・材質・光・キーの一致は未確認です"}))
+      "cameras":cameras,"cameras_unmeasured":source.actors.iter().filter(|t| t.size_cm.is_none()).count()-cameras.len(),
+      "max_axis_delta_cm":rows.first().map(|v|v.0),"largest":worst,"limitations":"UE の報告値。カメラの画角は16:9基準。メッシュの回転・材質・光・キー・撮影画像は未確認です"}))
 }

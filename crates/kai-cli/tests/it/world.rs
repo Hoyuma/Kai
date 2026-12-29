@@ -978,3 +978,32 @@ fn e2e_world_cycles_focus_changes_the_edge_on_the_same_camera() {
     let soft = contrast(1.0);
     assert!(sharp > 150.0 && soft.abs() < sharp * 0.6, "合焦 {sharp}, 手前に送った後 {soft}");
 }
+
+// Integrity: INV-005
+#[test]
+#[ignore = "e2e: GPU"]
+fn e2e_glass_preview_reveals_the_iris() {
+    use kai_geom::{Material, Model, Primitive};
+    let gpu = Headless::default();
+    let iris = Material { base_color: [0.0, 0.0, 0.0, 1.0], emissive: [0.85, 0.0, 0.0], ..Default::default() };
+    let shell = Material { base_color: [1.0; 4], roughness: 0.5, ..Default::default() };
+    let mut parts = Primitive::Sphere { radius: 1.0, segments: 32 }.parts(&shell).unwrap();
+    parts.extend(Primitive::Sphere { radius: 0.85, segments: 32 }.parts(&iris).unwrap());
+    let mut model = Model { parts, ..Default::default() };
+    let draw = |m: &Model| {
+        let png = gpu.four_views(m, 128, [[0.0, 0.0], [90.0, 0.0], [180.0, 0.0], [-90.0, 0.0]], false).unwrap();
+        image::load_from_memory(&png).unwrap().into_rgb8()
+    };
+    let opaque = draw(&model);
+    model.parts[0].material.transmission = Some(1.0);
+    let glass = draw(&model);
+    model.parts.reverse();
+    assert!(glass == draw(&model), "部品の列挙順で虹彩の見え方が変わりました");
+    for (x, y) in [(64, 64), (192, 64), (64, 192), (192, 192)] {
+        let red = |image: &image::RgbImage| {
+            let [r, g, _] = image.get_pixel(x, y).0;
+            i32::from(r) - i32::from(g)
+        };
+        assert!(red(&glass) > red(&opaque) + 60, "opaque {:?}, glass {:?}", opaque.get_pixel(x, y), glass.get_pixel(x, y));
+    }
+}
