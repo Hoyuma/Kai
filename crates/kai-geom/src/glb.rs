@@ -37,8 +37,8 @@ pub fn read(bytes: &[u8]) -> Result<Model, GeomError> {
     std::panic::catch_unwind(|| read_inner(bytes)).unwrap_or_else(|_| Err(bad("GLB の内部構造が壊れています")))
 }
 
-fn read_inner(bytes: &[u8]) -> Result<Model, GeomError> {
-    let doc = gltf::Gltf::from_slice(bytes).map_err(|e| bad(format!("GLB を解析できません: {e}")))?;
+/// 静止形状と回転クリップで共通の参照先・範囲検査。
+pub(crate) fn check_layout(doc: &gltf::Document, blob: &[u8]) -> Result<(), GeomError> {
     if let Some(x) = doc.extensions_required().next() {
         return Err(unsupported(format!("必須の拡張 {x} には未対応です")));
     }
@@ -54,7 +54,6 @@ fn read_inner(bytes: &[u8]) -> Result<Model, GeomError> {
             return Err(unsupported("外部画像を参照する GLB は読みません"));
         }
     }
-    let blob = doc.blob.as_deref().unwrap_or(&[]);
     for v in doc.views() {
         if v.offset().checked_add(v.length()).is_none_or(|end| end > blob.len()) {
             return Err(bad("バッファの範囲外を指しています"));
@@ -80,6 +79,13 @@ fn read_inner(bytes: &[u8]) -> Result<Model, GeomError> {
     if doc.nodes().count() > MAX_NODES {
         return Err(limit("ノードが多すぎます"));
     }
+    Ok(())
+}
+
+fn read_inner(bytes: &[u8]) -> Result<Model, GeomError> {
+    let doc = gltf::Gltf::from_slice(bytes).map_err(|e| bad(format!("GLB を解析できません: {e}")))?;
+    let blob = doc.blob.as_deref().unwrap_or(&[]);
+    check_layout(&doc, blob)?;
     let mut warnings: Vec<String> = Vec::new();
     let mut warn = |c: bool, m: &str| {
         if c && !warnings.iter().any(|w| w == m) {
