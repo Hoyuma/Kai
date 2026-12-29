@@ -11,7 +11,7 @@ struct Object {
   world: mat4x4f,
   normal: mat4x4f,
   base_color: vec4f,
-  params: vec4f,   // metallic, roughness, 予備, 予備
+  params: vec4f,   // metallic, roughness, 近似アルファ (0 は無効), 透過係数
   emissive: vec4f,
 };
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -78,7 +78,7 @@ fn to_eye(world: vec3f) -> vec3f {
   let dd = nh * nh * (a * a - 1.0) + 1.0;
   let ndf = a * a / (3.14159265 * dd * dd);
   let vis = 0.5 / max(nl * sqrt(nv * nv * (1.0 - a * a) + a * a) + nv * sqrt(nl * nl * (1.0 - a * a) + a * a), 1e-5);
-  let diffuse = base * (1.0 - metallic);
+  let diffuse = base * (1.0 - metallic) * (1.0 - o.params.w);
   let sun = 2.6 * nl * lit(v.world, n);
   var c = (diffuse / 3.14159265 * (1.0 - fr) + ndf * vis * fr) * sun * 1.4;
   // 空と地面の色だけの簡単な環境光
@@ -88,6 +88,11 @@ fn to_eye(world: vec3f) -> vec3f {
   let fe = f0 + (max(vec3f(1.0 - o.params.y), f0) - f0) * pow(1.0 - nv, 5.0);
   c += diffuse * sky * 0.75 + env * fe * mix(1.0, 0.6, a) + o.emissive.rgb;
   c = neutral(c);
+  // 透過材は拡散を減らした色に鏡面を加えたまま、背景だけを減衰させる。
+  if (o.params.z > 0.0) {
+    let cover = o.params.z + (1.0 - o.params.z) * max(fe.r, max(fe.g, fe.b));
+    return vec4f(c, cover);
+  }
   return vec4f(c, 1.0);
 }
 

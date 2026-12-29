@@ -133,9 +133,14 @@ impl Default for Material {
 }
 
 impl Material {
-    /// 世界の表示だけで使う透過の近似。OPAQUE のテクスチャの A は無視する。
+    /// 表示だけで使う透過の近似。OPAQUE のテクスチャの A は無視する。
     pub fn world_opacity(&self) -> Option<f32> {
         self.transmission.filter(|t| self.alpha_mode == AlphaMode::Opaque && *t > 0.0).map(|t| 1.0 - 0.82 * t)
+    }
+
+    /// 造形とレビューの WGSL に渡す近似アルファと透過係数。両方 0 なら従来の不透明描画。
+    pub fn preview_glass(&self) -> Option<[f32; 2]> {
+        Some([self.world_opacity()?, self.transmission?])
     }
 
     pub fn world_alpha_mode(&self) -> AlphaMode {
