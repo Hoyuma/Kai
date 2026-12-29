@@ -1,9 +1,9 @@
 # STATUS
 
-最終更新 2026-12-29。main の [PR #32](https://github.com/Hoyuma/Kai/pull/32)（adf58f6）から PC 用 0.10.0 を準備。0.9.0 は以前の検証用に梱包済み。[ADR 0018](adr/0018-installer-and-workspace.md) に従い版を分けた。外部依存と保存形式の追加変更はない。
+最終更新 2026-12-29。[PR #33](https://github.com/Hoyuma/Kai/pull/33)（fb81f8c）の [main CI](https://github.com/Hoyuma/Kai/actions/runs/52469757502) 成功後、PC 版を 0.10.0 に更新。0.9.0 は以前の検証用に梱包済み。[ADR 0018](adr/0018-installer-and-workspace.md) に従い版を分けた。外部依存と保存形式の追加変更はない。
 
 - 再現は `cargo xtask fast`、`cargo xtask full e2e`、未使用の版番号で `cargo xtask installer`。インストール後は `kai-cli version`、`kai-cli call project_list` と作品ごとの world_list で照合する。旧版と既存作品の控えを先に確保する。
-- [雪山の登録区分と検証範囲](research/summit-exchange.md#pc-作品棚への引き継ぎ)。端末固有の登録先、版と実測は非公開台帳に記録する。この変更自体に作品・配信・端末の合格判定を含めない。
+- [雪山の登録区分と検証範囲](research/summit-exchange.md#pc-作品棚への引き継ぎ)。旧研究と編集用の雪稜を別作品として登録。アプリ再起動後の作品棚とスマホ実機（本人確認）の検証を終えた。[次期研究の開始条件](spec/WORLD-HANDOFF.md)を参照。
 
 ## 雪山研究と Unreal への 1 コマ交換
 
