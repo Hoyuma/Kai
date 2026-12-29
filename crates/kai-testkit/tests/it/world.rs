@@ -1132,3 +1132,48 @@ fn sequencer_does_not_silently_approximate_a_sheared_static_mesh() {
     assert!(error.message.contains("せん断"));
     assert_eq!(look(k, &w)["generation"], 3);
 }
+
+// Integrity: INV-013
+#[test]
+fn contact_follows_parent_and_releases_each_sliding_vertex() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let item = cube(k, "靴底");
+    let op = json!({"op":"place","asset_id":item["asset_id"]});
+    let placed = edit(k, &w, 1, json!([op, op])).unwrap();
+    let (parent, foot) = (&placed["ids"][0], &placed["ids"][1]);
+    let keys: Vec<_> = [0., 1., 2., 3., 4., 5., 6.]
+        .into_iter()
+        .enumerate()
+        .map(|(i, x)| {
+            let y = [1., 0.5, 0.5, 0.5, 2., 0.5, 0.][i];
+            json!({"time":i as f32/30.,"location":[x,y,0.]})
+        })
+        .collect();
+    edit(k, &w, 2, json!([{"op":"update","node_id":parent,"keyframes":keys},{"op":"update","node_id":foot,"parent":parent}])).unwrap();
+    let check = |g, end, y| {
+        call(
+            k,
+            "world_contact",
+            json!({"project":"試作","world_id":w,"base_generation":g,"node_id":foot,"start":0.,"end":end,"fps":30,"plane_y_m":y}),
+        )
+    };
+    let r = check(3, 7. / 30., 0.).unwrap();
+    assert_eq!(r["revision_id"], item["revision_id"]);
+    assert_eq!(r["frames"], 7);
+    assert_eq!(r["contact_frames"], 4);
+    assert_eq!(r["penetrating_frames"], 1);
+    assert!((r["first_contact_s"].as_f64().unwrap() - 1. / 30.).abs() < 1e-6);
+    assert!((r["drift_m"].as_f64().unwrap() - 2.).abs() < 1e-5);
+    assert!((r["drift_at_s"].as_f64().unwrap() - 0.1).abs() < 1e-6);
+    assert_eq!(r["min_gap_m"], -0.5);
+    assert_eq!(r["max_gap_m"], 1.5);
+    assert_eq!(check(2, 0.1, 0.).unwrap_err().code, "conflict");
+    let single = check(3, 2. / 30., 0.).unwrap();
+    assert_eq!(single["contact_frames"], 1);
+    assert!(single.get("drift_m").unwrap().is_null());
+    let airborne = check(3, 0.2, -1.).unwrap();
+    assert!(airborne.get("first_contact_s").unwrap().is_null());
+    assert_eq!(look(k, &w)["generation"], 3);
+}

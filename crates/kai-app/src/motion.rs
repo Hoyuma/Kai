@@ -1,5 +1,5 @@
 //! 選択中の部位に回転のクリップを付ける。保存するまでは試算値だけを見る。
-use crate::app::{App, MUTED, WARN};
+use crate::app::{App, MUTED, Msg, WARN};
 use eframe::egui::{self, DragValue, RichText};
 use kai_core::{
     model::Node,
@@ -8,6 +8,64 @@ use kai_core::{
 };
 
 impl App {
+    pub fn contact_ui(&mut self, ui: &mut egui::Ui, n: &Node) {
+        let (Some(loaded), Some(open)) = (self.studio.loaded.as_ref(), self.open.as_ref()) else { return };
+        if n.revision.is_none() {
+            return;
+        }
+        let [start, end] = self.studio.span();
+        let fps = self.studio.movie.fps;
+        let g = loaded.at.generation;
+        let world = loaded.at.id.clone();
+        let store = open.store.clone();
+        let id = ui.make_persistent_id(("plane", store.root(), &world, &n.id));
+        let mut plane = ui.data_mut(|d| d.get_temp::<f32>(id)).unwrap_or(0.);
+        ui.separator();
+        ui.label("水平面 Y");
+        if ui.add(DragValue::new(&mut plane).speed(0.01).suffix(" m").range(-10000.0..=10000.0)).changed() {
+            ui.data_mut(|d| d.insert_temp(id, plane));
+        }
+        let result = id.with((&loaded.at.head.sha256, g, start.to_bits(), end.to_bits(), fps, plane.to_bits()));
+        let ready = self.studio.can_print() && !self.production_pending && end > start;
+        if ui
+            .add_enabled(ready, egui::Button::new("接地を検査"))
+            .on_hover_text(format!(
+                "この部位だけを {start:.2}〜{end:.2} 秒、{fps} fps で検査。水平面の上下 1 mm を接触とします。地形は含みません。"
+            ))
+            .on_disabled_hover_text("範囲を選び、編集と再生を止めてください")
+            .clicked()
+        {
+            let c =
+                kai_core::motion::Contact { world_id: world, base_generation: g, node_id: n.id.clone(), start, end, fps, plane_y_m: plane };
+            self.production_pending = true;
+            let ctx = ui.ctx().clone();
+            ctx.data_mut(|d| d.remove::<String>(result));
+            self.background(ui.ctx(), move |k| {
+                let answer = k
+                    .world_contact(&store, &c)
+                    .map(|r| {
+                        let first = r.first_contact_s.map_or_else(|| "なし".to_string(), |t| format!("{t:.3} 秒"));
+                        let drift = r.drift_m.map_or_else(|| "測定不可".to_string(), |v| format!("{:.2} mm", v * 1000.));
+                        let text = format!(
+                            "接触 {}/{} コマ　初回 {first}　めり込み {} コマ　最小のすき間 {:.2} mm　水平変位 {drift}",
+                            r.contact_frames,
+                            r.frames,
+                            r.penetrating_frames,
+                            r.min_gap_m * 1000.
+                        );
+                        ctx.data_mut(|d| d.insert_temp(result, text));
+                        None
+                    })
+                    .unwrap_or_else(|e| Some(Err(e)));
+                Msg::Production(store.root().to_path_buf(), answer)
+            });
+        }
+        if ready && let Some(text) = ui.data_mut(|d| d.get_temp::<String>(result)) {
+            ui.label(text)
+                .on_hover_text(format!("{}　世代 {g}　{fps} fps。水平変位は同じ頂点が連続して面に触れた間の最大値です。", n.name));
+        }
+    }
+
     pub fn motion_form(&mut self, ui: &mut egui::Ui, s: &WorldState, n: &Node) {
         let ready = self.studio.can_print();
         let time = self.studio.time;

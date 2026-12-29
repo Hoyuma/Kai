@@ -161,6 +161,23 @@ pub(crate) fn all() -> Vec<Tool> {
             },
         ),
         t(
+            "world_contact",
+            true,
+            "選んだ固定版の配置と水平面だけを動画のコマごとに検査。最低点が面の上下1 mm以内なら接触。drift_m は同一頂点の連続接触中の最大水平変位、測れなければ null。時刻は秒。地形と子部品を含まない",
+            obj(
+                &["project", "world_id", "base_generation", "node_id", "start", "end", "fps", "plane_y_m"],
+                with(
+                    with(with(project(), world()), world_base()),
+                    json!({"node_id":s("対象の配置"),"start":num("開始秒",0.,86400.),"end":num("終了秒",0.,86400.),"fps":{"enum":crate::movie::FPS},"plane_y_m":num("水平面の高さ m",-10000.,10000.)}),
+                ),
+            ),
+            |k, mut v| {
+                let project: String = args(v.as_object_mut().and_then(|o| o.remove("project")).unwrap_or(Value::Null))?;
+                let params: crate::motion::Contact = args(v)?;
+                Ok(json!(k.world_contact(&k.open_project(&project)?, &params)?).into())
+            },
+        ),
+        t(
             "world_motion",
             true,
             "部位の動きと転用元を探す。preview で変更後の区間を試算。返った世代で world_edit の apply_motion に同じ指定を渡す。複数操作は順に適用する",

@@ -2821,6 +2821,71 @@ SolidCraft (CAD) で、blender_generate と同じ parts から厳密なソリッ
 }
 ```
 
+## world_contact
+
+選んだ固定版の配置と水平面だけを動画のコマごとに検査。最低点が面の上下1 mm以内なら接触。drift_m は同一頂点の連続接触中の最大水平変位、測れなければ null。時刻は秒。地形と子部品を含まない (読み取りのみ)
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "base_generation": {
+      "description": "world_inspect で見た、この世界の generation (造形の generation とは別)。違えば conflict になる",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "end": {
+      "description": "終了秒",
+      "maximum": 86400.0,
+      "minimum": 0.0,
+      "type": "number"
+    },
+    "fps": {
+      "enum": [
+        24,
+        30,
+        60
+      ]
+    },
+    "node_id": {
+      "description": "対象の配置",
+      "type": "string"
+    },
+    "plane_y_m": {
+      "description": "水平面の高さ m",
+      "maximum": 10000.0,
+      "minimum": -10000.0,
+      "type": "number"
+    },
+    "project": {
+      "description": "作品名 (project_list で確認)",
+      "type": "string"
+    },
+    "start": {
+      "description": "開始秒",
+      "maximum": 86400.0,
+      "minimum": 0.0,
+      "type": "number"
+    },
+    "world_id": {
+      "description": "世界の ID (world_list で確認)",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "world_id",
+    "base_generation",
+    "node_id",
+    "start",
+    "end",
+    "fps",
+    "plane_y_m"
+  ],
+  "type": "object"
+}
+```
+
 ## world_motion
 
 部位の動きと転用元を探す。preview で変更後の区間を試算。返った世代で world_edit の apply_motion に同じ指定を渡す。複数操作は順に適用する (読み取りのみ)

@@ -1422,6 +1422,7 @@ impl App {
                         keys.iter_mut().for_each(|k| k.ease = turned(k.ease, e));
                         self.world_ops("動きの出入りを変更", vec![update(&id, |u| u.keyframes = Some(keys.clone()))]);
                     }
+                    self.contact_ui(ui, n);
                     if let Some(i) = cut {
                         keys.remove(i);
                         self.world_ops("動きを変更", vec![update(&id, |u| u.keyframes = Some(keys.clone()))]);

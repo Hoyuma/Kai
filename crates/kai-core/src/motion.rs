@@ -1,4 +1,7 @@
 //! 部位ごとの動きを試算し、既存の編集可能なローカルキーへ変換する。
+mod contact;
+pub use contact::{Contact, ContactReport};
+
 use crate::{KaiError, Result, model::Node, world::WorldState};
 use glam::{Quat, Vec3};
 use kai_geom::{Ease, Keyframe, sample};

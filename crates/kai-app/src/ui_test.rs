@@ -1420,6 +1420,17 @@ fn e2e_ui_applies_a_clip_to_the_selected_part_and_undoes_it() {
     click(&mut h, "次のキーへ");
     assert_eq!(h.state().studio.time, keys[1].time);
     shoot(&mut h, "motion-strip.png");
+    click(&mut h, "接地を検査");
+    for _ in 0..40 {
+        if !h.state().production_pending {
+            break;
+        }
+        settle(&mut h);
+    }
+    assert!(!h.state().production_pending);
+    assert!(h.query_all_by_label_contains("最小のすき間").next().is_some());
+    assert_eq!(read(), keys);
+    shoot(&mut h, "contact.png");
     click(&mut h, "このキーを削除");
     wait_world(&mut h);
     assert_eq!(read().len(), 10);

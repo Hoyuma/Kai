@@ -900,6 +900,10 @@
         },
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "contact_follows_parent_and_releases_each_sliding_vertex"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "unreal_transfer_pins_the_pose_and_measures_without_changing_the_world"
         },
         {
