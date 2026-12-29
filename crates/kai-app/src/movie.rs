@@ -69,6 +69,7 @@ impl Studio {
             self.playing = false;
             return;
         }
+        self.inspect_first_frame = false;
         let t = self.time + dt;
         self.time = if t < a || t > b { a + (t - b).clamp(0.0, 0.1).min(b - a) } else { t };
     }
@@ -201,14 +202,23 @@ impl App {
             if ui.add_enabled(end > 0.0, egui::Button::new(if s.playing { "一時停止" } else { "再生" })).clicked() {
                 s.playing ^= true;
             }
-            if ui.button("最初へ").clicked() {
-                s.time = s.span()[0];
+            let inspected = s.inspect_first_frame && s.time == 0.;
+            if ui.button(if inspected { "原形へ" } else { "最初へ" }).clicked() {
+                s.inspect_first_frame = false;
+                s.time = if inspected { 0. } else { s.span()[0] };
                 s.playing = false;
             }
             ui.spacing_mut().slider_width = (ui.available_width() - 90.0).max(80.0);
-            let r = ui.add(egui::Slider::new(&mut s.time, 0.0..=end.max(5.0)).suffix(" 秒").max_decimals(2));
+            // 表示桁数やスライダーの上限で、検査から移った標本時刻を描画のたびに変えない。
+            let mut time = s.time;
+            let r = ui
+                .add(egui::Slider::new(&mut time, 0.0..=end.max(5.0).max(s.time)).suffix(" 秒").custom_formatter(|v, _| format!("{v:.2}")));
             if r.dragged() || r.changed() {
+                s.time = time;
                 s.playing = false;
+                s.inspect_first_frame = false;
+            } else if s.time != 0. || s.playing {
+                s.inspect_first_frame = false;
             }
         });
         ui.horizontal_wrapped(|ui| {

@@ -126,9 +126,59 @@ fn bad<T>(m: &str) -> Result<T, GeomError> {
     Err(GeomError::new("invalid_argument", m))
 }
 
+// 偶数の格子は左上 a と右下 d を結ぶ。描画と接触の高さで同じ側を使う。
+fn diagonal_ad(i: u32, j: u32) -> bool {
+    (i + j).is_multiple_of(2)
+}
+
 impl Terrain {
+    /// 平地・一定斜面の描画用格子を、実際の対角線と同じ分け方で補間する。
+    /// 外側の三角形への外挿や、道路との交差解決はしない。
+    pub fn marked_height(&self, x: f32, z: f32, marks: &[&crate::impact::Impact]) -> Option<f32> {
+        let half = self.size_m / 2.;
+        if self.cells < 2 || x.abs() > half || z.abs() > half {
+            return None;
+        }
+        let slope = match self.relief {
+            Relief::Flat => Vec2::ZERO,
+            Relief::Slope { grade_percent, direction_deg } => {
+                let a = direction_deg.to_radians();
+                Vec2::new(a.sin(), a.cos()) * grade_percent * 0.01
+            }
+            _ => return None,
+        };
+        let axis = |v: f32| {
+            let coord = |i: u32| warp(self.focus, i as f32 / self.cells as f32 * 2. - 1.) * half;
+            let (mut lo, mut hi) = (0, self.cells);
+            while hi - lo > 1 {
+                let mid = lo + (hi - lo) / 2;
+                if coord(mid) <= v {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            let (a, b) = (coord(lo), coord(hi));
+            (lo, a, b, (v - a) / (b - a))
+        };
+        let (i, x0, x1, u) = axis(x);
+        let (j, z0, z1, v) = axis(z);
+        let height = |x, z| {
+            let p = Vec3::new(x, slope.dot(Vec2::new(x, z)), z);
+            p.y + crate::impact::displacement(p, marks).0
+        };
+        let (a, b, c, d) = (height(x0, z0), height(x1, z0), height(x0, z1), height(x1, z1));
+        Some(if !diagonal_ad(i, j) {
+            if u + v <= 1. { a + (b - a) * u + (c - a) * v } else { d + (c - d) * (1. - u) + (b - d) * (1. - v) }
+        } else if u >= v {
+            a + (b - a) * u + (d - b) * v
+        } else {
+            a + (c - a) * v + (d - c) * u
+        })
+    }
+
     pub fn check(&self) -> Result<(), GeomError> {
-        if self.generator != GENERATOR {
+        if self.generator != GENERATOR && !(self.generator == 2 && matches!(self.relief, Relief::Flat | Relief::Slope { .. })) {
             return Err(GeomError::new("unsupported", format!("地形の計算の版 {} には未対応です", self.generator)));
         }
         if !(10.0..=20_000.0).contains(&self.size_m)
@@ -519,7 +569,7 @@ impl Ground {
                 let a = j * side as u32 + i;
                 let (b, c, d) = (a + 1, a + side as u32, a + side as u32 + 1);
                 // 対角線の向きを交互にして、同じ向きの筋が出るのを避ける
-                whole.indices.extend(if (i + j) % 2 == 0 { [a, c, d, a, d, b] } else { [a, c, b, b, c, d] });
+                whole.indices.extend(if diagonal_ad(i, j) { [a, c, d, a, d, b] } else { [a, c, b, b, c, d] });
             }
         }
         whole.compute_normals();
@@ -554,7 +604,7 @@ impl Ground {
                     m.indices.push(map[at]);
                 }
             }
-            let normal = if near { detail.clone() } else { Texture::clamped(normal.clone()) };
+            let normal = if near || t.generator == 2 { detail.clone() } else { Texture::clamped(normal.clone()) };
             out.push(Part {
                 name: name.into(),
                 parent: None,

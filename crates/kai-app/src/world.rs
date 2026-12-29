@@ -69,6 +69,7 @@ pub struct Studio {
     pub through: Option<String>,
     pub quality: Quality,
     pub time: f32,
+    pub inspect_first_frame: bool,
     pub playing: bool,
     /// 再生する範囲と、動画にする範囲 (秒)。None なら動きの全部
     pub range: Option<[f32; 2]>,
@@ -78,6 +79,7 @@ pub struct Studio {
     pub grab: Option<(String, Vec3, Transform)>,
     moved: Option<(String, Transform)>,
     pub new_name: Option<String>,
+    pub effects: Option<crate::motion::EffectsTab>,
     failed: Option<WorldRef>,
     fit: bool,
     pub problems: Vec<String>,
@@ -88,11 +90,16 @@ impl Studio {
         Self { quality, ..Default::default() }
     }
 
+    /// 検査から先頭コマを選んだ場合だけ、停止中の 0 秒も原形と区別する。
+    pub fn sample_time(&self) -> Option<f32> {
+        (self.playing || self.time > 0. || self.inspect_first_frame).then_some(self.time)
+    }
+
     /// いま画面に見せているもの。途中の値・再生時刻・掴んで動かしている分を含む。描く・選ぶ・枠を出す所のすべてで使う。
     fn shown(&self) -> Option<Frame> {
         let (l, s) = (self.loaded.as_ref()?, self.state()?);
         let mut f = self.preview.as_ref().unwrap_or(&l.frame).clone();
-        let time = (self.playing || self.time > 0.0).then_some(self.time);
+        let time = self.sample_time();
         if self.moved.is_some() || (time.is_some() && s.nodes.iter().any(|n| !n.keyframes.is_empty())) {
             let mut nodes = s.nodes.clone();
             if let Some((id, t)) = &self.moved
@@ -104,6 +111,9 @@ impl Studio {
             }
             let at: HashMap<String, Mat4> = world_matrices(&nodes, time).into_iter().map(|(id, m)| (id.to_string(), m)).collect();
             f.preview_move(&at);
+        }
+        if let Some(t) = time {
+            f.apply_conditions(s, t);
         }
         Some(f)
     }
@@ -139,7 +149,7 @@ impl Studio {
             width: if draft { 640 } else { 1920 },
             height: if draft { 360 } else { 1080 },
             quality: if draft { Quality::Draft } else { Quality::High },
-            time: (self.time > 0.0).then_some(self.time),
+            time: self.sample_time(),
         }
     }
 
@@ -154,7 +164,7 @@ impl Studio {
             lens: None,
             cpu: false,
             base_generation: self.loaded.as_ref().map(|l| l.at.generation),
-            time: (self.time > 0.0).then_some(self.time),
+            time: self.sample_time(),
             head: None,
         }
     }
@@ -166,9 +176,10 @@ impl Studio {
 
 /// 世界の全体を読み、描けるところまで用意する。
 fn load(kai: &Kai, store: &Store, id: &str) -> Result<Loaded> {
-    let (at, state, _) = kai.world(store, id)?;
+    let (at, state, warnings) = kai.world(store, id)?;
     let land = kai.land(store, &state)?;
-    let frame = kai.frame(store, &state, None)?;
+    let mut frame = kai.frame(store, &state, None)?;
+    frame.warnings.extend(warnings);
     let mut pinned = HashMap::new();
     for n in &state.nodes {
         if let Some(id) = &n.revision
@@ -666,6 +677,9 @@ impl App {
 
     fn sky_ui(&mut self, ui: &mut egui::Ui, mut s: WorldState) {
         section(ui, "空と太陽");
+        if ui.button("風・重力・降雪…").clicked() {
+            self.studio.effects = Some(crate::motion::EffectsTab::Weather);
+        }
         let e = &mut s.environment;
         let mut t = Touch::default();
         let mut by_time = e.time.is_some();
@@ -782,6 +796,9 @@ impl App {
                     let here = std::mem::discriminant(&t.relief) == std::mem::discriminant(&r);
                     if ui.selectable_label(here, name).clicked() && !here {
                         t.relief = r;
+                        if !matches!(t.relief, Relief::Flat | Relief::Slope { .. }) {
+                            t.generator = 1;
+                        }
                         c.all();
                     }
                 }
@@ -815,6 +832,13 @@ impl App {
         }
         c.slide(ui, "1 辺", &mut t.size_m, 50.0..=8000.0, " m");
         section(ui, "地表");
+        if matches!(t.relief, Relief::Flat | Relief::Slope { .. }) {
+            let mut detail = t.generator == 2;
+            if ui.checkbox(&mut detail, "外側にも細かな凹凸").changed() {
+                t.generator = if detail { 2 } else { 1 };
+                c.all();
+            }
+        }
         c.slide(ui, "雪", &mut t.surface.snow, 0.0..=1.0, "");
         c.slide(ui, "雪の増える高さ", &mut t.surface.snow_line_m, -200.0..=2000.0, " m");
         c.slide(ui, "岩の出る傾き", &mut t.surface.rock_slope_deg, 5.0..=80.0, "°");
@@ -857,7 +881,7 @@ impl App {
             }
         }
         section(ui, "位置 (m)・回転 (度)・拡大");
-        let time = self.studio.time;
+        let time = self.studio.sample_time();
         // 動きの途中なら、その時刻に見えている姿勢を出し、同じ時刻に書く
         let now = pose_at(n.transform, &n.keyframes, time);
         let mut t = self.studio.moved.as_ref().filter(|m| m.0 == id).map_or(now, |m| m.1);
@@ -893,7 +917,7 @@ impl App {
                 for (text, how) in [("地面に載せる", Snap::Ground), ("傾きにも合わせる", Snap::Align)] {
                     if ui
                         .add_enabled(still, egui::Button::new(text))
-                        .on_disabled_hover_text("動きの途中では使えません。0 秒に戻してください")
+                        .on_disabled_hover_text("動きの途中では使えません。原形に戻してください")
                         .clicked()
                     {
                         let mut at = t;
@@ -1135,7 +1159,7 @@ impl App {
                 .color(MUTED)
                 .size(12.0),
         );
-        let time = self.studio.time;
+        let time = self.studio.sample_time();
         let mut pose = pose_at(c.transform, &c.keyframes, time);
         let (a, b) = xyz(ui, "位置", &mut pose.translation, 0.05, "");
         let mut e = pose.euler_deg();
@@ -1190,7 +1214,7 @@ impl App {
 
     fn studio_view(&self, s: &WorldState) -> View {
         if let Some(c) = self.studio.through.as_ref().and_then(|id| s.cameras.iter().find(|c| c.id == *id)) {
-            return c.view((self.studio.time > 0.0).then_some(self.studio.time), s.environment.exposure_ev);
+            return c.view(self.studio.sample_time(), s.environment.exposure_ev);
         }
         let c = &self.view.camera;
         View {
@@ -1328,6 +1352,9 @@ impl App {
             let (from, dir) = ray(p);
             let mut best: Option<(f32, &str)> = None;
             for b in &shown.as_ref()?.batches {
+                if b.is_particle() {
+                    continue;
+                }
                 let Some(o) = kai_core::geom::measure::model_bounds(&b.model, Mat4::IDENTITY) else { continue };
                 for (w, owner) in b.worlds.iter().zip(&b.owners) {
                     // 外接球に当たらないものは、三角形まで調べない
@@ -1365,7 +1392,7 @@ impl App {
         {
             self.studio.pick = Pick::Node(id.clone());
             // 動いている物は、いま見えている姿勢から動かし始める
-            self.studio.grab = Some((id, at, pose_at(n.transform, &n.keyframes, self.studio.time)));
+            self.studio.grab = Some((id, at, pose_at(n.transform, &n.keyframes, self.studio.sample_time())));
         }
         let Some((id, at, before)) = self.studio.grab.clone() else { return };
         if let Some(p) = r.interact_pointer_pos() {
@@ -1390,7 +1417,7 @@ impl App {
                 && t != before
                 && let Some(n) = s.nodes.iter().find(|n| n.id == id)
             {
-                self.world_ops("移動", vec![pose_op(n, t, self.studio.time)]);
+                self.world_ops("移動", vec![pose_op(n, t, self.studio.sample_time())]);
             }
         }
     }
@@ -1415,7 +1442,11 @@ impl App {
                         reveal = open;
                     }
                     if ui.button(format!("{time:.2} 秒に、いまの姿勢を記録")).clicked() {
-                        keys.push(key_of(&Keyframe { time, transform: pose_at(n.transform, &n.keyframes, time), ease: Ease::Linear }));
+                        keys.push(key_of(&Keyframe {
+                            time,
+                            transform: pose_at(n.transform, &n.keyframes, self.studio.sample_time()),
+                            ease: Ease::Linear,
+                        }));
                         self.world_ops("動きを記録", vec![update(&id, |u| u.keyframes = Some(keys.clone()))]);
                     }
                     if let Some(e) = self.key_tools(ui, &n.keyframes) {
@@ -1486,6 +1517,7 @@ impl App {
     }
 
     pub fn world_window(&mut self, ctx: &egui::Context) {
+        self.effects_window(ctx);
         let Some(mut name) = self.studio.new_name.take() else { return };
         let (mut keep, mut go) = (true, false);
         egui::Window::new("新しい世界").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, -40.0]).show(
@@ -1592,22 +1624,23 @@ fn update(id: &str, f: impl FnOnce(&mut Patch)) -> WorldOp {
     }
 }
 
-/// 動きの付いた物の、0 秒より後を見ているか。0 秒は動きを付ける前の姿勢を見せる。
-fn in_motion(keys: &[Keyframe], time: f32) -> bool {
-    time > 0.0 && !keys.is_empty()
+/// 原形と、動きの時刻を明示した姿勢を区別する。
+fn in_motion(keys: &[Keyframe], time: Option<f32>) -> bool {
+    time.is_some() && !keys.is_empty()
 }
 
 /// その時刻に見えている姿勢。
-fn pose_at(base: Transform, keys: &[Keyframe], time: f32) -> Transform {
-    in_motion(keys, time).then(|| kai_core::geom::sample(keys, time)).flatten().unwrap_or(base)
+fn pose_at(base: Transform, keys: &[Keyframe], time: Option<f32>) -> Transform {
+    time.and_then(|t| kai_core::geom::sample(keys, t)).unwrap_or(base)
 }
 
 /// 見えている姿勢を直す。動きの途中なら、その時刻のキーに書く。
-fn set_pose(base: &mut Transform, keys: &mut Vec<Keyframe>, time: f32, t: Transform) {
+fn set_pose(base: &mut Transform, keys: &mut Vec<Keyframe>, time: Option<f32>, t: Transform) {
     if !in_motion(keys, time) {
         *base = t;
         return;
     }
+    let time = time.expect("動きの時刻");
     let i = keys.partition_point(|k| k.time < time - 1.0e-4);
     match keys.get_mut(i).filter(|k| (k.time - time).abs() <= 1.0e-4) {
         Some(k) => k.transform = t,
@@ -1626,7 +1659,7 @@ fn ease_at(keys: &[Keyframe], time: f32) -> Ease {
     keys.iter().rfind(|k| k.time <= time).map_or(Ease::Linear, |k| if k.ease == Ease::Linear { k.ease } else { Ease::Smooth })
 }
 
-fn pose_op(n: &Node, t: Transform, time: f32) -> WorldOp {
+fn pose_op(n: &Node, t: Transform, time: Option<f32>) -> WorldOp {
     if !in_motion(&n.keyframes, time) {
         return place_op(&n.id, t, None);
     }
@@ -1768,9 +1801,9 @@ mod tests {
             Keyframe { time: 0.0, transform: at(0.0), ease: Ease::Linear },
             Keyframe { time: 4.0, transform: at(8.0), ease: Ease::Linear },
         ];
-        let edit = |keys: &[Keyframe], time, x| {
+        let edit = |keys: &[Keyframe], time: f32, x| {
             let (mut base, mut keys) = (at(-1.0), keys.to_vec());
-            set_pose(&mut base, &mut keys, time, at(x));
+            set_pose(&mut base, &mut keys, Studio { time, ..Default::default() }.sample_time(), at(x));
             (base.translation[0], keys.iter().map(|k| (k.time, k.transform.translation[0])).collect::<Vec<_>>())
         };
         assert_eq!(edit(&[], 2.0, 5.0), (5.0, vec![]), "動きが無ければ、どの時刻でも元の姿勢");
@@ -1778,8 +1811,22 @@ mod tests {
         assert_eq!(edit(&start, 2.0, 5.0), (-1.0, vec![(0.0, 0.0), (2.0, 5.0), (4.0, 8.0)]));
         assert_eq!(edit(&start, 4.0, 5.0), (-1.0, vec![(0.0, 0.0), (4.0, 5.0)]), "同じ時刻は置き換える");
         assert_eq!(edit(&start, 9.0, 5.0), (-1.0, vec![(0.0, 0.0), (4.0, 8.0), (9.0, 5.0)]));
-        assert_eq!(pose_at(at(-1.0), &start, 2.0).translation[0], 4.0);
-        assert_eq!(pose_at(at(-1.0), &start, 0.0).translation[0], -1.0);
+        assert_eq!(pose_at(at(-1.0), &start, Some(2.0)).translation[0], 4.0);
+        assert_eq!(pose_at(at(-1.0), &start, Studio::default().sample_time()).translation[0], -1.0);
+    }
+
+    #[test]
+    fn inspecting_the_first_frame_uses_the_zero_key_and_leaves_the_base_intact() {
+        let s = Studio { inspect_first_frame: true, ..Default::default() };
+        assert_eq!(s.still("w", "c").time, Some(0.));
+        assert_eq!(s.compared("w", "c").time, Some(0.));
+        let mut base = Transform::default();
+        let mut keys = vec![Keyframe { time: 0., transform: base, ease: Ease::Linear }];
+        let next = Transform { translation: [0., -0.03, 0.], ..base };
+        set_pose(&mut base, &mut keys, s.sample_time(), next);
+        assert_eq!(base, Transform::default());
+        assert_eq!(pose_at(base, &keys, s.sample_time()), next);
+        assert_eq!(keys.len(), 1);
     }
 
     #[test]

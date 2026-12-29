@@ -260,12 +260,13 @@ impl Kai {
     }
 
     /// 世界を全周の画像にして、窓に出す。人が画面で見ていた世代だけを送れる (INV-018)。
-    pub fn send_world(&self, store: &Store, world_id: &str, seen: u64, request_id: Option<&str>) -> Result<Value> {
+    pub fn send_world(&self, store: &Store, seen: &crate::model::WorldRef, request_id: Option<&str>) -> Result<Value> {
+        let world_id = seen.id.as_str();
         self.only_ui()?;
         let p = self.peer()?;
         let r = self.renderer.as_ref().ok_or_else(|| KaiError::new("unsupported", "この起動方法では、世界を描けません"))?;
-        let (at, s, _) = self.world(store, world_id)?;
-        if at.generation != seen {
+        let (at, s) = Self::shot_world(store, world_id)?;
+        if at.generation != seen.generation || at.head != seen.head {
             return Err(KaiError::conflict("見ていた後に、この世界が変わりました。画面で確かめてから、もう一度出してください"));
         }
         // 使用中のカメラを、最初に立つ場所にする
@@ -287,13 +288,13 @@ impl Kai {
         let cover = if flat.len() <= CHUNK { flat } else { vec![] };
 
         let item = shelf_item(&project.id, world_id);
-        let id = format!("shf_{}", &sha256(json!([item, request_id, p.config.key, at.generation]).to_string().as_bytes())[..32]);
+        let id = format!("shf_{}", &sha256(json!([item, request_id, p.config.key, at.generation, at.head]).to_string().as_bytes())[..32]);
         let names: Vec<&String> = places.iter().map(|p| &p.0).collect();
         let about = json!({"digest": sha256(page.as_bytes()), "size": page.len(), "cover": cover.len(), "seq": at.generation, "item": item,
             "about": {"kind": "world", "project": project.name, "model": s.name, "places": names, "stills": true}});
         // 出した後では、どのカメラだったかを取り戻せないので、先に残す
         let cameras = cameras.iter().map(|c| c.id.clone()).collect();
-        store.keep_window(&Shown::new(&id, world_id, at.generation, cameras))?;
+        store.keep_window(&Shown::new(&id, &at, cameras))?;
         upload(&p, &format!("shelf/{id}"), &about, &page, &cover, || Ok(()))?;
         Ok(
             json!({"shelf_id": id, "url": format!("{}/s/{id}", p.config.url), "title": s.name, "bytes": page.len(), "places": names, "left_out": left_out}),

@@ -17,6 +17,8 @@ use std::any::Any;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
+mod conditions;
+pub use conditions::{Role, Usage, Weather};
 mod lens;
 pub use lens::CineLens;
 
@@ -54,6 +56,14 @@ pub struct WorldState {
     pub cameras: Vec<ShotCamera>,
     #[serde(default)]
     pub active_camera: Option<String>,
+    #[serde(default, skip_serializing_if = "Weather::is_default")]
+    pub weather: Weather,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub usage: std::collections::BTreeMap<String, Usage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub impacts: Vec<crate::motion::BakedImpact>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub bodies: std::collections::BTreeMap<String, crate::motion::BodyRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -357,6 +367,16 @@ pub enum WorldOp {
     },
     /// カメラの動きのひな型を、直せるキーとして入れる (契約 §20)
     MoveCamera(crate::movie::Move),
+    BakeContact(crate::motion::BakeContact),
+    SimulateBody(crate::motion::Body),
+    ClearImpacts {},
+    SetWeather(Weather),
+    SetUsage {
+        node_id: String,
+        role: Role,
+        partial: bool,
+        baked_light: bool,
+    },
     ApplyMotion(crate::motion::Motion),
     ApplyClip(crate::motion::Transfer),
 }
@@ -401,12 +421,18 @@ pub struct Batch {
     pub name: String,
     pub model: Arc<Model>,
     pub worlds: Vec<Mat4>,
-    /// `worlds` と同じ並びの、ノードか散布の ID。地形と道路は空
+    /// `worlds` と同じ並びの、ノードか散布の ID。地形と道路は空、粒は @grain
     pub owners: Vec<String>,
     /// 名前の合う材質の差し替え
     pub materials: Vec<Material>,
     /// 遠くで代わりに描く、粗い形 (画面の表示だけに使う)
     pub far: Option<(String, Arc<Model>)>,
+}
+
+impl Batch {
+    pub fn is_particle(&self) -> bool {
+        self.key.starts_with("grain:")
+    }
 }
 
 /// 世界の光。
@@ -570,7 +596,8 @@ pub fn capabilities() -> Value {
         "textures": ["base_color", "metallic_roughness", "normal", "occlusion", "emissive"], "clearcoat": true, "reflections": "sky + surroundings of up to 8 glossy objects", "alpha": ["mask", "blend"], "cameras": true, "cycles_comparison": true,
         "camera_moves": ["dolly", "orbit", "truck"], "movie": {"format": "mp4 (needs Blender) or png_sequence", "fps": crate::movie::FPS, "max_frames": crate::movie::MAX_FRAMES, "audio": false},
         "glb_transmission": {"constants": ["transmissionFactor", "ior"], "world_preview": "opaque via alpha blend, no refraction", "cycles": "forward GLB extensions", "transmission_texture": false},
-        "not_implemented": ["refraction", "clouds", "precipitation", "water", "depth_of_field", "motion_blur", "movie_to_phone", "general_lod", "usd", "global_illumination"]})
+        "contact":{"body":"fixed orientation, 240 Hz, single plane","plane":"slope","pin":"sampled","impacts":["snow","powder","sand","soil"],"weather":["local_snowfall","wind","gravity","foliage"]},
+        "not_implemented": ["general_rigid_body","cloth","smoke","rain","snow_accumulation","refraction", "clouds", "water", "depth_of_field", "motion_blur", "movie_to_phone", "general_lod", "usd", "global_illumination"]})
 }
 
 impl Environment {
@@ -624,7 +651,7 @@ fn check_text(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn check_keys(k: &mut Vec<Keyframe>) -> Result<()> {
+pub(crate) fn check_keys(k: &mut Vec<Keyframe>) -> Result<()> {
     if k.len() > 10_000 {
         return Err(KaiError::new("limit_exceeded", "キーフレームが多すぎます"));
     }
@@ -669,10 +696,14 @@ impl WorldState {
             lights: vec![],
             cameras: vec![],
             active_camera: None,
+            weather: Weather::default(),
+            usage: Default::default(),
+            impacts: vec![],
+            bodies: Default::default(),
         }
     }
 
-    fn node(&mut self, id: &str) -> Result<&mut Node> {
+    pub(crate) fn node(&mut self, id: &str) -> Result<&mut Node> {
         self.nodes.iter_mut().find(|n| n.id == id).ok_or_else(|| KaiError::not_found(format!("配置 {id} がありません")))
     }
 
@@ -703,7 +734,12 @@ impl WorldState {
 
     pub fn duration(&self) -> f32 {
         let keys = self.nodes.iter().map(|n| &n.keyframes).chain(self.cameras.iter().map(|c| &c.keyframes));
-        keys.filter_map(|k| k.last()).fold(0.0, |a, k| a.max(k.time))
+        let end = self
+            .impacts
+            .iter()
+            .map(|b| b.event.time_s + if b.event.particles > 0 { 2. } else { 0. })
+            .fold(if self.has_weather_motion() { 2. } else { 0. }, f32::max);
+        keys.filter_map(|k| k.last()).fold(end.min(86400.), |a, k| a.max(k.time))
     }
 
     /// 全部の操作を終えた後の整合。
@@ -727,6 +763,7 @@ impl WorldState {
                 cur = *parent.get(p).ok_or_else(|| KaiError::not_found(format!("親の配置 {p} がありません")))?;
             }
         }
+        self.check_conditions()?;
         self.environment.check()
     }
 }
@@ -761,7 +798,14 @@ impl Kai {
     }
 
     pub fn world(&self, store: &Store, id: &str) -> Result<(WorldRef, WorldState, Vec<String>)> {
-        store.load_world(&store.load()?.project, id)
+        let snap = store.load()?;
+        Self::world_from_snapshot(store, &snap, id)
+    }
+
+    fn world_from_snapshot(store: &Store, snap: &crate::store::Snapshot, id: &str) -> Result<(WorldRef, WorldState, Vec<String>)> {
+        let (at, state, mut warnings) = store.load_world(&snap.project, id)?;
+        warnings.extend(snap.warnings.iter().cloned());
+        Ok((at, state, warnings))
     }
 
     // 復旧時の generation は編集の競合を避けるための値。撮影する内容の世代としては使えない。
@@ -785,8 +829,23 @@ impl Kai {
         }
         let (r, mut state, warnings) = store.load_world(&tx.snap.project, id)?;
         check_world_base(edit.base_generation, r.generation)?;
-        if ops.iter().any(|op| matches!(op, WorldOp::ApplyMotion(_) | WorldOp::ApplyClip(_)))
-            && (!tx.snap.warnings.is_empty() || !warnings.is_empty())
+        if ops.iter().any(|o| matches!(o, WorldOp::BakeContact(_) | WorldOp::SimulateBody(_)))
+            && (ops.len() != 1 || edit.base_generation.is_none())
+        {
+            return Err(KaiError::invalid("ベイクには世界の世代を指定し、単独で実行してください"));
+        }
+        if ops.iter().any(|op| {
+            matches!(
+                op,
+                WorldOp::ApplyMotion(_)
+                    | WorldOp::ApplyClip(_)
+                    | WorldOp::BakeContact(_)
+                    | WorldOp::SimulateBody(_)
+                    | WorldOp::SetWeather(_)
+                    | WorldOp::SetUsage { .. }
+                    | WorldOp::ClearImpacts {}
+            )
+        }) && (!tx.snap.warnings.is_empty() || !warnings.is_empty())
         {
             return Err(KaiError::corrupt("復旧した版です。内容を確認して保存し直してから動きを付けてください"));
         }
@@ -866,7 +925,39 @@ impl Kai {
         op: &WorldOp,
         library: Option<&crate::motion::Library>,
     ) -> Result<Option<String>> {
+        if !s.impacts.is_empty() && matches!(op, WorldOp::SetTerrain { .. } | WorldOp::SetRoad { .. } | WorldOp::ClearTerrain {}) {
+            return Err(KaiError::invalid("地形の変更前に跡と飛散を外してください"));
+        }
         Ok(match op.clone() {
+            WorldOp::SimulateBody(b) => {
+                b.apply(self, store, s)?;
+                Some(b.node_id)
+            }
+            WorldOp::BakeContact(b) => {
+                b.apply(self, store, s)?;
+                Some(b.node_id)
+            }
+            WorldOp::ClearImpacts {} => {
+                s.impacts.clear();
+                None
+            }
+            WorldOp::SetWeather(w) => {
+                w.check()?;
+                s.weather = w;
+                None
+            }
+            WorldOp::SetUsage { node_id, role, partial, baked_light } => {
+                if s.node(&node_id)?.revision.is_none() {
+                    return Err(KaiError::invalid("モデルのある配置を選んでください"));
+                }
+                let u = Usage { role, partial, baked_light };
+                if u == Usage::default() {
+                    s.usage.remove(&node_id);
+                } else {
+                    s.usage.insert(node_id.clone(), u);
+                }
+                Some(node_id)
+            }
             WorldOp::Rename { name } => {
                 check_text(&name)?;
                 s.name = name;
@@ -1004,6 +1095,9 @@ impl Kai {
                 for (k, id) in from.iter().enumerate() {
                     let mut n = s.node(id)?.clone();
                     n.id = ids[k].clone();
+                    if let Some(u) = s.usage.get(id).copied() {
+                        s.usage.insert(n.id.clone(), u);
+                    }
                     if k == 0 {
                         reframe(&mut n, Mat4::from_translation(offset.into()))?;
                     } else {
@@ -1028,6 +1122,8 @@ impl Kai {
                         ),
                     ));
                 }
+                s.bodies.remove(&id);
+                s.usage.remove(&id);
                 s.nodes.retain(|n| n.id != id);
                 if let Some((parent, at)) = parent {
                     for n in s.nodes.iter_mut().filter(|n| n.parent.as_deref() == Some(&id)) {
@@ -1361,7 +1457,7 @@ impl Kai {
                 Err(e) => warnings.push(format!("散布「{}」を表示できません: {}", i.name, e.message)),
             }
         }
-        Ok(Frame {
+        let mut frame = Frame {
             id: Frame::next_id(),
             instances: batches.iter().map(|b| b.worlds.len()).sum(),
             batches,
@@ -1370,14 +1466,24 @@ impl Kai {
             haze: s.environment.haze,
             exposure_ev: s.environment.exposure_ev,
             warnings,
-        })
+        };
+        s.check_conditions()?;
+        if let Some(t) = time {
+            frame.apply_conditions(s, t);
+        }
+        Ok(frame)
     }
 
     // ---- 見る ----
 
     pub fn inspect_world(&self, store: &Store, id: &str) -> Result<Value> {
-        let (r, s, mut warnings) = self.world(store, id)?;
-        let scene = store.load()?.state;
+        self.inspect_world_with_keys(store, id, false)
+    }
+
+    pub(crate) fn inspect_world_with_keys(&self, store: &Store, id: &str, keys: bool) -> Result<Value> {
+        let snap = store.load()?;
+        let (r, s, mut warnings) = Self::world_from_snapshot(store, &snap, id)?;
+        let scene = snap.state;
         let land = self.land(store, &s)?;
         let current = |asset: &str| scene.assets.iter().find(|a| a.id == asset).map(|a| a.current.as_str());
         let mut nodes = Vec::new();
@@ -1429,13 +1535,24 @@ impl Kai {
                     "sensor_height_mm": c.sensor_height_mm, "vertical_fov_deg": c.yfov().to_degrees(), "near_m": c.near_m, "exposure_ev": c.exposure_ev, "keyframes": c.keyframes.len()})
             })
             .collect();
-        Ok(json!({
+        warnings.extend(s.mark_warning());
+        let mut view = json!({
             "world_id": id, "name": s.name, "generation": r.generation, "units": "meter", "axes": "right_handed_y_up",
             "last_edit": {"label": s.label, "origin": s.origin, "at": s.created_at}, "can_undo": s.parent.is_some(), "can_redo": !r.redo.is_empty(),
             "environment": s.environment,
             "light": {"sun_elevation_deg": elevation, "sun_azimuth_deg": azimuth, "sun_irradiance_kw_m2": air.sun.irradiance, "sky_irradiance_kw_m2": air.light_source.irradiance_up()},
             "terrain": s.terrain, "roads": roads, "scatters": scatters, "nodes": nodes, "lights": s.lights, "cameras": cameras, "active_camera": s.active_camera, "warnings": warnings,
-        }))
+        });
+        if keys {
+            view["motions"] = s.motions();
+        }
+        if s.has_conditions() {
+            view["weather"] = json!(s.weather);
+            view["usage"] = json!(s.usage);
+            view["impacts"] = json!(s.impacts);
+            view["bodies"] = json!(s.bodies);
+        }
+        Ok(view)
     }
 
     pub fn probe_world(&self, store: &Store, id: &str, points: &[[f32; 2]]) -> Result<Value> {
@@ -1546,6 +1663,9 @@ impl Kai {
         let (bytes, mut warnings) = self.world_glb(&frame, &cameras)?;
         warnings.extend(frame.warnings.iter().cloned());
         warnings.push("空・太陽・ライト・霞・露出・動きは GLB に入れていません".into());
+        if s.has_conditions() {
+            warnings.push("地形は変形前です。世界条件・用途・接触の跡と粒子は GLB に入りません".into());
+        }
         if frame.instances + cameras.len() > glb::MAX_NODES {
             warnings.push(format!("置いた数が {} を超えるため、この GLB は界では読み戻せません", glb::MAX_NODES));
         }
@@ -1948,7 +2068,7 @@ impl Frame {
 
     /// 置いたものを囲む箱。地形は含めない。
     pub fn bounds(&self) -> Option<Bounds> {
-        let each = self.batches.iter().filter(|b| !b.owners.iter().all(String::is_empty));
+        let each = self.batches.iter().filter(|b| !b.is_particle() && !b.owners.iter().all(String::is_empty));
         each.flat_map(|b| {
             let base = kai_geom::measure::model_bounds(&b.model, Mat4::IDENTITY);
             b.worlds.iter().filter_map(move |w| {

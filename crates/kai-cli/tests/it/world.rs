@@ -910,8 +910,8 @@ fn e2e_a_picture_asked_from_the_phone_is_what_the_camera_sees() {
         {"op": "set_camera", "name": "前", "location": [0, 1, 9], "look_at": [0, 1, 0], "focal_length_mm": 35}]));
     let (desk, store) = (Arc::new(Desk::default()), s.kai.open_project("p").unwrap());
     let ui = Kai::new(s.kai.workspace.clone(), "ui").with_renderer(s.gpu.clone()).with_link(desk.clone());
-    let seen = ui.world(&store, &s.world).unwrap().0.generation;
-    let up = ui.send_world(&store, &s.world, seen, None).unwrap()["shelf_id"].clone();
+    let seen = ui.world(&store, &s.world).unwrap().0;
+    let up = ui.send_world(&store, &seen, None).unwrap()["shelf_id"].clone();
     let ask = |n: u32, shape: &str| {
         *desk.ask.lock().unwrap() = json!([{"id": format!("ask_{n:032x}"), "up": up, "place": 0, "shape": shape, "quality": "standard"}]);
         *desk.got.lock().unwrap() = Default::default();

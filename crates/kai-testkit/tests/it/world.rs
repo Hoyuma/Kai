@@ -1280,3 +1280,224 @@ fn glb_loop_preserves_direction_at_half_turns() {
         assert!(((q * glam::Vec3::X).y - y).abs() < 1e-5, "t={t}: {q:?}");
     }
 }
+
+// Integrity: INV-025
+#[test]
+fn slope_contact_tracks_tangent_motion_and_resets_on_penetration() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let a = cube(k, "支点");
+    let placed = edit(k, &w, 1, json!([{"op":"place","asset_id":a["asset_id"]}])).unwrap();
+    let node = &placed["ids"][0];
+    // +X の端 (+1,−0.5,±2) が勾配 0.75 の面に接する。X を 0.4 m 進めば面上では 0.5 m。
+    let keys: Vec<_> = [(0., 1.25), (0.4, 1.55), (0.4, 1.425), (0.9, 1.925), (0.9, 1.925)]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (x, y))| json!({"time":i as f32/30.,"location":[x,y,0.]}))
+        .collect();
+    edit(k, &w, 2, json!([{"op":"update","node_id":node,"keyframes":keys}])).unwrap();
+    let ask = |g, sx, end| {
+        call(
+            k,
+            "world_contact",
+            json!({"project":"試作","world_id":w,"base_generation":g,"node_id":node,"plane_y_m":0.,"slope_x":sx,"start":0.,"end":end,"fps":30,"trace":true}),
+        )
+    };
+    let r = ask(3, 0.75, 5. / 30.).unwrap();
+    assert_eq!(r["contact_frames"], 4);
+    assert_eq!(r["penetrating_frames"], 1);
+    assert!((r["drift_m"].as_f64().unwrap() - 0.5).abs() < 1e-5);
+    assert!((r["trace"][2]["gap_m"].as_f64().unwrap() + 0.1).abs() < 1e-5);
+    for i in [0, 2, 3] {
+        assert!(r["trace"][i]["drift_m"].is_null());
+    }
+    assert_eq!(r["trace"][4]["drift_m"], 0.);
+    assert!(ask(3, 2.1, 1.).is_err());
+    assert_eq!(ask(3, 0.75, 21.).unwrap_err().code, "limit_exceeded");
+    let op = json!({"op":"bake_contact","node_id":node,"plane_y_m":0.,"slope_x":0.75,"start":0.,"end":5./30.,"fps":30,"preset":"sand","radius_m":0.2,"depth_m":0.,"particles":0,"pin":true,"seed":12});
+    assert!(edit(k, &w, 3, json!([op, op])).is_err());
+    edit(k, &w, 3, json!([op])).unwrap();
+    let fixed = ask(4, 0.75, 5. / 30.).unwrap();
+    assert_eq!(fixed["contact_frames"], 5);
+    assert!(fixed["drift_m"].as_f64().unwrap() < 1e-5);
+    assert_eq!(b.store.load().unwrap().project.format_version, 2);
+    let usage = json!({"op":"set_usage","node_id":node,"role":"backdrop","partial":true,"baked_light":true});
+    let weather = json!({"op":"set_weather","wind_m_s":[1,0,0],"temperature_c":-5,"snowfall":32,"seed":1,"gravity_m_s2":9.81});
+    edit(k, &w, 4, json!([usage, weather])).unwrap();
+    assert!(ask(5, 0.75, 0.1).is_err());
+    assert_eq!(k.export_unreal(&b.store, &w, 4, None).unwrap_err().code, "conflict");
+    assert_eq!(k.export_unreal(&b.store, &w, 5, None).unwrap_err().code, "unsupported");
+    assert_eq!(look(k, &w)["usage"][node.as_str().unwrap()]["partial"], true);
+}
+
+// Integrity: INV-025
+#[test]
+fn pinning_keeps_the_approach_and_releases_above_the_plane() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let a = cube(k, "足");
+    let placed=edit(k,&w,1,json!([{"op":"place","location":[0,0.5,0],"asset_id":a["asset_id"]},{"op":"set_terrain","terrain":{"size_m":10,"cells":64,"relief":{"kind":"flat"}}}])).unwrap();
+    let node = placed["ids"][0].as_str().unwrap();
+    let bake = json!({"op":"bake_contact","node_id":node,"plane_y_m":0.,"start":1.,"end":2.,"fps":30,"preset":"snow","radius_m":0.4,"depth_m":0.03,"particles":8,"pin":true,"seed":3});
+    edit(k, &w, 2, json!([bake])).unwrap();
+    let original = k.world(&b.store, &w).unwrap().1;
+    let pose = |s: &kai_core::world::WorldState, t| kai_core::geom::sample(&s.nodes[0].keyframes, t).unwrap().translation;
+    assert_eq!(pose(&original, 0.5), [0., 0.5, 0.]);
+    assert!((pose(&original, 1.)[1] - 0.47).abs() < 1e-6);
+    assert_eq!(original.impacts[0].event.speed_m_s, 0.);
+    // 同じ跡を粗い地形の格子間に置いた場合、指定深さを実際の深さとして報告しない。
+    let mut coarse = original.clone();
+    let land = coarse.terrain.as_mut().unwrap();
+    land.cells = 16;
+    land.focus = 1.;
+    coarse.impacts[0].event.point_m = [0.05, 0., 0.];
+    coarse.impacts[0].event.radius_m = 0.085;
+    assert!(coarse.mark_warning().unwrap().contains("29.96 mm"));
+    assert!(edit(k, &w, 3, json!([{"op":"clear_terrain"}])).is_err());
+    assert_eq!(k.world(&b.store, &w).unwrap().1, original);
+    k.step_world(&b.store, &w, Some(3), false).unwrap();
+    let times = [1., 1. + 1. / 30., 1. + 2. / 30.];
+    edit(
+        k,
+        &w,
+        4,
+        json!([{"op":"update","node_id":node,"keyframes":[
+            {"time":times[0],"location":[0,0.5,0]},
+            {"time":times[1],"location":[0.3,0.5,0]},
+            {"time":times[2],"location":[0.3,0.502,0]}
+        ]}]),
+    )
+    .unwrap();
+    edit(k, &w, 5, json!([bake])).unwrap();
+    let pinned = k.world(&b.store, &w).unwrap().1;
+    assert!(pose(&pinned, times[1])[0].abs() < 1e-6);
+    assert!(pose(&pinned, times[2])[1] > 0.5019);
+    assert_eq!(pose(&pinned, 1.3), [0.3, 0.502, 0.]);
+}
+
+// Integrity: INV-025
+#[test]
+fn simulated_body_bakes_the_first_hit_and_rejects_replacing_keys() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    let a = cube(k, "落下");
+    let placed = edit(
+        k,
+        &w,
+        1,
+        json!([
+            {"op":"set_terrain","terrain":{"size_m":10,"cells":32,"relief":{"kind":"flat"}}},
+            {"op":"place","asset_id":a["asset_id"],"location":[0,1.5,0]},
+            {"op":"set_weather","gravity_m_s2":10,"temperature_c":-1,"wind_m_s":[0,0,0],"snowfall":0,"seed":6}
+        ]),
+    )
+    .unwrap();
+    let node = placed["ids"][1].as_str().unwrap();
+    let op = json!({"op":"simulate_body","node_id":node,"seconds":1,"velocity_m_s":[0,0,0],"mass_kg":2,"drag_kg_s":0,"friction":0.2,"restitution":0.5,"preset":"soil","particles":16,"seed":456});
+    let mut out = op.clone();
+    out["velocity_m_s"] = json!([80, 0, 0]);
+    assert!(edit(k, &w, 2, json!([out])).is_err());
+    edit(k, &w, 2, json!([op])).unwrap();
+    let view = look(k, &w);
+    let measured = call(
+        k,
+        "world_contact",
+        json!({"project":"試作","world_id":w,"base_generation":3,"node_id":node,"plane_y_m":0.,"start":0.,"end":1.,"fps":30,"trace":true}),
+    )
+    .unwrap();
+    assert!(measured["trace"].as_array().unwrap().iter().all(|f| f.get("surface_gap_y_m").is_none()));
+    let record = &view["bodies"][node];
+    assert_eq!(record["half_width_m"], 5.);
+    assert_eq!(record["support_m"][1], 1.);
+    assert_eq!(record["normal"][1], 1.);
+    let t = record["first_hit_s"].as_f64().unwrap();
+    assert!((t - 0.2_f64.sqrt()).abs() < 1e-6);
+    assert!((record["impulse_ns"].as_f64().unwrap() - 3. * 20_f64.sqrt()).abs() < 1e-5);
+    assert_eq!(view["impacts"][0]["event"]["time_s"], t);
+    let state = k.world(&b.store, &w).unwrap().1;
+    assert!(edit(k, &w, 3, json!([op])).is_err());
+    assert_eq!(k.world(&b.store, &w).unwrap().1, state);
+    let count = |at| {
+        k.frame(&b.store, &state, Some(at)).unwrap().batches.into_iter().filter(|b| b.is_particle()).map(|b| b.worlds.len()).sum::<usize>()
+    };
+    assert_eq!(count(t as f32 - 0.01), 0);
+    assert_eq!(count(t as f32), 16);
+    k.step_world(&b.store, &w, Some(3), false).unwrap();
+    let before = k.world(&b.store, &w).unwrap().1;
+    assert!(before.impacts.is_empty() && before.bodies.is_empty() && before.nodes[0].keyframes.is_empty());
+    k.step_world(&b.store, &w, Some(4), true).unwrap();
+    assert_eq!(k.world(&b.store, &w).unwrap().1, state);
+}
+
+// Integrity: INV-025
+#[test]
+fn contact_rechecks_the_pinned_display_even_after_preview() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    clip_fixture::prepare_import(b.store.root());
+    let src = call(k, "asset_import", json!({"project":"試作","path":"imports/fold.glb","name":"板"})).unwrap();
+    let rev = b.store.revision(src["revision_id"].as_str().unwrap()).unwrap();
+    let placed = edit(
+        k,
+        &w,
+        1,
+        json!([
+            {"op":"place","asset_id":src["asset_id"]},
+            {"op":"set_terrain","terrain":{"size_m":10,"cells":32,"relief":{"kind":"flat"}}}
+        ]),
+    )
+    .unwrap();
+    let node = &placed["ids"][0];
+    let measure = || {
+        call(
+            k,
+            "world_contact",
+            json!({"project":"試作","world_id":w,"base_generation":2,"node_id":node,
+        "start":0.,"end":0.1,"fps":30,"plane_y_m":0.}),
+        )
+    };
+    k.model(&b.store, &rev).unwrap();
+    assert_eq!(measure().unwrap()["contact_frames"], 3);
+    let file = b.store.revision_file(&rev, kai_core::model::FileRole::Display).unwrap();
+    let mut bytes = std::fs::read(&file).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::write(file, bytes).unwrap();
+    let header = b.store.root().join("project.json");
+    let before = std::fs::read(&header).unwrap();
+    let bake = json!({"op":"bake_contact","node_id":node,"plane_y_m":0.,"start":0.,"end":0.1,"fps":30,
+        "preset":"snow","radius_m":0.4,"depth_m":0.03,"particles":8,"pin":true,"seed":3});
+    let body = json!({"op":"simulate_body","node_id":node,"seconds":1,"velocity_m_s":[0,0,0],"mass_kg":2,
+        "drag_kg_s":0,"friction":0.2,"restitution":0.5,"preset":"soil","particles":16,"seed":456});
+    for op in [bake, body] {
+        assert_eq!(edit(k, &w, 2, json!([op])).unwrap_err().code, "corrupt");
+        assert_eq!(std::fs::read(&header).unwrap(), before);
+    }
+    assert_eq!(measure().unwrap_err().code, "corrupt");
+}
+
+// Integrity: INV-022, INV-025
+#[test]
+fn recovered_conditions_are_reported_and_cannot_start_a_new_movie() {
+    for header in [false, true] {
+        let b = bench();
+        let kai = b.kai.clone().with_renderer(Arc::new(Recorder::default()));
+        let w = new_world(&kai);
+        edit(&kai, &w, 1, json!([{"op":"set_camera","name":"峠","location":[1,3,8]}])).unwrap();
+        let weather = json!({"op":"set_weather","gravity_m_s2":10,"temperature_c":-1,"wind_m_s":[1,0,0],"snowfall":24,"seed":6});
+        edit(&kai, &w, 2, json!([weather])).unwrap();
+        let (at, _, _) = kai.world(&b.store, &w).unwrap();
+        let path = if header { "project.json".to_string() } else { format!("worlds/{w}/{:06}.json", at.head.seq) };
+        std::fs::write(b.store.root().join(path), b"{").unwrap();
+        let view = look(&kai, &w);
+        assert!(!view["warnings"].as_array().unwrap().is_empty());
+        assert!(view.get("weather").is_none());
+        assert_eq!(edit(&kai, &w, view["generation"].as_u64().unwrap(), json!([weather])).unwrap_err().code, "corrupt");
+        let p = json!({"project":"試作","world_id":w,"width":64,"height":64,"fps":24,"end":1});
+        assert_eq!(call(&kai, "world_movie", p).unwrap_err().code, "corrupt");
+        assert!(b.store.jobs().unwrap().is_empty());
+    }
+}

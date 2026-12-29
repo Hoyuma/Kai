@@ -2,11 +2,13 @@
 //! 座標は右手系・Y が上・メートル (docs/contracts/CONTRACTS.md §1)。
 
 pub mod anim;
+pub mod ballistic;
 pub mod clips;
 pub mod compare;
 pub mod detail;
 pub mod flow;
 pub mod glb;
+pub mod impact;
 pub mod loft;
 pub mod measure;
 pub mod mesh;

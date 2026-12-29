@@ -1,7 +1,11 @@
 //! 部位ごとの動きを試算し、既存の編集可能なローカルキーへ変換する。
+mod bake;
+mod body;
 mod contact;
 mod library;
-pub use contact::{Contact, ContactReport};
+pub use bake::{BakeContact, BakedImpact};
+pub use body::{Body, BodyRecord};
+pub use contact::{Contact, ContactReport, ContactSample};
 pub use library::{Library, Transfer};
 
 use crate::{KaiError, Result, model::Node, world::WorldState};

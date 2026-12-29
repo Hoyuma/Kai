@@ -199,6 +199,9 @@ impl Kai {
         if generation != at.generation {
             return Err(KaiError::conflict("世界が変わりました。再読込してから書き出してください"));
         }
+        if state.has_dynamic_effects() {
+            return Err(KaiError::new("unsupported", "跡・粒子・風揺れを外してから Unreal に渡してください"));
+        }
         let shown: HashSet<String> = visible_nodes(&state.nodes).into_iter().map(str::to_owned).collect();
         state.nodes.retain(|n| shown.contains(&n.id));
         state.scatters.retain(|s| s.visible);

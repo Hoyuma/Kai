@@ -2,7 +2,19 @@
 
 [指示の原文](UPLIFT-ORDER.md) を、今の界に当てはめたもの。**続きを始める人 (Codex を含む) は、ここと [STATUS](../STATUS.md)、[AGENTS.md](../../AGENTS.md) から読む。** 進めたら、同じ変更でこの表を直す。
 
-最終更新 2026-12-29。main は PR 28、PC は 0.8.0 で更新を保留中。以下は上から新しい順。過去の表や初期見積りより [STATUS](../STATUS.md) と検証記録を優先する。
+最終更新 2026-12-29。main は PR 29、PC は 0.8.0 で更新を保留中。以下は上から新しい順。過去の表や初期見積りより [STATUS](../STATUS.md) と検証記録を優先する。
+
+## 世界・接触・物理と飛散（PR #31）
+
+[次の世界構築と Unreal への引き継ぎ](WORLD-HANDOFF.md)。保存・再生と復旧の統合検証を追加。次は動的な交換の契約から始める。
+
+- [KAI-CE01](../research/contact-effects.md)　水平面を維持して傾斜、支点固定、三角形の誤差、地形の跡と粒、単一面での並進を導入。UI と MCP は共通の Service、世界の版・履歴と同じ単位で操作する。[世界条件](../contracts/world-conditions.md)と ADR 0049〜0051。
+- [KAI-CE02](../research/contact-lab.md)　正面と横を同時刻で検算。別カメラ、夕方の再照明、霞、降雪、植生と荷箱を同じ世界に追加し、保存・再起動・再撮影を照合。時間平均の二重像を記録し採用保留。
+- [KAI-CE03](../research/physics-sources.md) と [KAI-CE04](../research/contact-alpine.md)　外部方式の調査、部分形状の山岳と接触できる斜面、動くカメラでの追試。次は支点が離れる速度、変形の時間変化、雪粒の散乱、多点荷重と別の世界での検証。[研究台帳](../research/research-register.md)に過去の独立した記録も登録。
+
+## 独立した雪山の実験（docs/summit-study）
+
+- A・C　[研究結果](../research/summit.md) と [実装候補・検証順](../research/summit-handoff.md)。測量した軌道と道具の接触を固定し、別視点で影と遮蔽の問題を特定した。次は自作の斜面で計測から始める。物理・VFX・レンダリングの移植は未着手。
 
 ## アセットと動き（codex/asset-studio）
 

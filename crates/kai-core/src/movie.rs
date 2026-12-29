@@ -448,7 +448,7 @@ impl Kai {
         if p.width % 2 == 1 || p.height % 2 == 1 {
             return Err(KaiError::invalid("動画の幅と高さは偶数で指定してください"));
         }
-        let (r, s, _) = self.world(store, &p.world_id)?;
+        let (r, s) = Self::shot_world(store, &p.world_id)?;
         p.camera_id = Some(s.camera(p.camera_id.as_deref())?.id.clone());
         let end = p.end.unwrap_or_else(|| s.duration());
         if p.end.is_none() && end <= p.start {

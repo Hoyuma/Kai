@@ -1,0 +1,397 @@
+{
+  "seq": 4,
+  "parent": {
+    "seq": 3,
+    "sha256": "8984ec55470c443c2aa222c0872ceb0672b39000adb220f5216a94a019365e06"
+  },
+  "created_at": "2026-12-29T03:24:07Z",
+  "origin": "mcp",
+  "label": "世界を編集 (1 件)",
+  "name": "回り込み",
+  "environment": {
+    "sun_elevation_deg": 35.0,
+    "sun_azimuth_deg": 40.0,
+    "sun_intensity": 1.0,
+    "sky_intensity": 1.0,
+    "aerosol": 1.0,
+    "altitude_m": 0.0,
+    "ground_albedo": [
+      0.3,
+      0.3,
+      0.3
+    ],
+    "exposure_ev": 1.0
+  },
+  "terrain": {
+    "generator": 2,
+    "seed": 0,
+    "size_m": 10.0,
+    "cells": 64,
+    "focus": 0.3,
+    "relief": {
+      "kind": "flat"
+    },
+    "surface": {
+      "snow": 0.0,
+      "snow_line_m": 0.0,
+      "rock_slope_deg": 38.0,
+      "soil": [
+        0.1,
+        0.12,
+        0.05
+      ],
+      "rock": [
+        0.17,
+        0.155,
+        0.14
+      ],
+      "snow_color": [
+        0.86,
+        0.88,
+        0.91
+      ]
+    }
+  },
+  "roads": [],
+  "scatters": [],
+  "nodes": [
+    {
+      "id": "nod_e2f763c6bd2f4b46a831ba79acfaaba2",
+      "name": "箱",
+      "parent": null,
+      "asset": "ast_e4894dd4c13243019310689a4c32c6c5",
+      "revision": "rev_84eeb4f97e2f4066a908bea8221cd02c",
+      "transform": {
+        "translation": [
+          0.0,
+          0.5,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          -0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "material": null,
+      "visible": true,
+      "keyframes": [
+        {
+          "time": 0.0,
+          "transform": {
+            "translation": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "rotation": [
+              0.0,
+              -0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          }
+        },
+        {
+          "time": 0.5,
+          "transform": {
+            "translation": [
+              0.0,
+              0.5,
+              0.0
+            ],
+            "rotation": [
+              0.0,
+              -0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          }
+        },
+        {
+          "time": 1.0,
+          "transform": {
+            "translation": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "rotation": [
+              0.0,
+              -0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "lights": [],
+  "cameras": [
+    {
+      "id": "cam_c07094244a5d4cf0969faa8fd7410daf",
+      "name": "前",
+      "transform": {
+        "translation": [
+          0.0,
+          2.0,
+          9.0
+        ],
+        "rotation": [
+          -0.08248054,
+          0.0,
+          0.0,
+          0.9965927
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "focal_length_mm": 35.0,
+      "sensor_height_mm": 24.0,
+      "near_m": 0.1,
+      "exposure_ev": null,
+      "keyframes": [
+        {
+          "time": 0.0,
+          "transform": {
+            "translation": [
+              0.0,
+              2.0,
+              9.0
+            ],
+            "rotation": [
+              -0.08248054,
+              0.0,
+              0.0,
+              0.9965927
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "ease": "smooth_stop"
+        },
+        {
+          "time": 0.5,
+          "transform": {
+            "translation": [
+              0.6974319,
+              2.0,
+              8.972937
+            ],
+            "rotation": [
+              -0.08241852,
+              0.038643256,
+              0.003198214,
+              0.99584323
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "ease": "smooth"
+        },
+        {
+          "time": 1.0,
+          "transform": {
+            "translation": [
+              2.4135537,
+              2.0,
+              8.670338
+            ],
+            "rotation": [
+              -0.08172175,
+              0.1348702,
+              0.011162201,
+              0.98742443
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "ease": "smooth"
+        },
+        {
+          "time": 1.5,
+          "transform": {
+            "translation": [
+              4.5,
+              2.0,
+              7.7942286
+            ],
+            "rotation": [
+              -0.07967009,
+              0.25793716,
+              0.021347536,
+              0.9626346
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "ease": "smooth"
+        },
+        {
+          "time": 2.0,
+          "transform": {
+            "translation": [
+              6.301956,
+              2.0000002,
+              6.425368
+            ],
+            "rotation": [
+              -0.07635421,
+              0.37691122,
+              0.03119413,
+              0.92256975
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "ease": "smooth"
+        },
+        {
+          "time": 2.5,
+          "transform": {
+            "translation": [
+              7.4220753,
+              2.0,
+              5.0904627
+            ],
+            "rotation": [
+              -0.072975636,
+              0.46445554,
+              0.03843952,
+              0.8817472
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "ease": "smooth"
+        },
+        {
+          "time": 3.0,
+          "transform": {
+            "translation": [
+              7.7942286,
+              2.0,
+              4.5
+            ],
+            "rotation": [
+              -0.07143024,
+              0.49829635,
+              0.04124027,
+              0.8630746
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "ease": "smooth_stop"
+        }
+      ]
+    }
+  ],
+  "active_camera": "cam_c07094244a5d4cf0969faa8fd7410daf",
+  "weather": {
+    "wind_m_s": [
+      1.0,
+      0.0,
+      0.0
+    ],
+    "gravity_m_s2": 9.81,
+    "temperature_c": -3.0,
+    "snowfall": 0,
+    "seed": 17
+  },
+  "impacts": [
+    {
+      "input": {
+        "node_id": "nod_e2f763c6bd2f4b46a831ba79acfaaba2",
+        "start": 0.0,
+        "end": 1.0,
+        "fps": 24,
+        "plane_y_m": 0.0,
+        "slope_x": 0.0,
+        "slope_z": 0.0,
+        "pin": false,
+        "preset": "snow",
+        "radius_m": 0.6,
+        "depth_m": 0.025,
+        "particles": 24,
+        "seed": 42,
+        "wind_m_s": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "revision_id": "rev_84eeb4f97e2f4066a908bea8221cd02c",
+      "event": {
+        "time_s": 0.5,
+        "point_m": [
+          -1.0,
+          0.0,
+          2.0
+        ],
+        "normal": [
+          -0.0,
+          1.0,
+          -0.0
+        ],
+        "speed_m_s": 0.9999993,
+        "depth_m": 0.025,
+        "radius_m": 0.6,
+        "seed": 42,
+        "wind_m_s": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "particles": 24,
+        "preset": "snow"
+      }
+    }
+  ]
+}
