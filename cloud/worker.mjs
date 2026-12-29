@@ -2,6 +2,7 @@
 import {page} from './page.mjs';
 import {icon} from './icon.mjs';
 import {sw} from './sw.mjs';
+import {WindowInbox} from './windows.mjs';
 
 const MB=1024*1024,DAY=86400_000;
 export const LIMITS={html:15*MB,chunk:MB,total:200*MB,days:30,replies:200,reply:256*1024,replyDays:90,codeMs:600_000,tries:10,devices:10,deviceDays:180,
@@ -50,6 +51,7 @@ export class Relay {
     // 依頼 (§19)。pc は受け取った PC の見分け、hidden は人が消したか期限が来た印。絵は R2 の <id>/<番号>
     this.sql.exec(`CREATE TABLE IF NOT EXISTS asks(id TEXT PRIMARY KEY,up TEXT NOT NULL,item TEXT NOT NULL,about TEXT NOT NULL,place INTEGER NOT NULL,shape TEXT NOT NULL,quality TEXT NOT NULL,device TEXT NOT NULL,retry TEXT NOT NULL,state TEXT NOT NULL,pc TEXT NOT NULL,reason TEXT NOT NULL,digest TEXT NOT NULL,size INTEGER NOT NULL,created INTEGER NOT NULL,changed INTEGER NOT NULL,hidden INTEGER NOT NULL,dirty INTEGER NOT NULL)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS pcs(id TEXT PRIMARY KEY,seen INTEGER NOT NULL,accept INTEGER NOT NULL)`);
+    this.inbox=new WindowInbox(this,{json,no,sha,HEAD,LIMITS,DAY});
   }
   all(q,...a){return this.sql.exec(q,...a).toArray()}
   one(q,...a){return this.all(q,...a)[0]}
@@ -66,6 +68,7 @@ export class Relay {
       this.sql.exec(`DELETE FROM code WHERE expires<=?`,t);
       this.sql.exec(`DELETE FROM replies WHERE at<=?`,t-LIMITS.replyDays*DAY);
       this.sql.exec(`DELETE FROM devices WHERE seen<=?`,t-LIMITS.deviceDays*DAY);
+      this.inbox.expire(t);
       for(const a of this.all(`SELECT id FROM asks WHERE hidden=0 AND created<=?`,t-LIMITS.askDays*DAY))this.hide(a.id);
       this.sql.exec(`DELETE FROM asks WHERE hidden=1 AND dirty=0 AND created<=?`,t-LIMITS.askDays*DAY);
     });
@@ -86,6 +89,7 @@ export class Relay {
     const oldest=this.one(`SELECT MIN(at) t FROM replies`).t;if(oldest!=null)next.push(oldest+LIMITS.replyDays*DAY);
     const open=this.one(`SELECT MIN(created) t FROM ups WHERE state='open'`).t;if(open!=null)next.push(open+LIMITS.openMs);
     const ask=this.one(`SELECT MIN(created) t FROM asks WHERE hidden=0`).t;if(ask!=null)next.push(ask+LIMITS.askDays*DAY);
+    const inbox=this.inbox.next();if(inbox!=null)next.push(inbox);
     const alarm=await this.ctx.storage.getAlarm();
     // 消せなかったものは 10 分ごとにやり直す。要求が続いても、予約を先へ延ばし続けない
     if(this.one(`SELECT COUNT(*) n FROM ups WHERE state='gone' AND dirty>0`).n+this.one(`SELECT COUNT(*) n FROM asks WHERE ${WASTE}`).n)next.push(alarm!=null&&alarm>t&&alarm<=t+LIMITS.retryMs?alarm:t+LIMITS.retryMs);
@@ -137,6 +141,7 @@ export class Relay {
     // 未登録の相手には、その版があるかどうかも教えない
     if(!device)return m==='GET'&&(path==='/'||path.startsWith('/r/')||/^\/s\/[^/]*$/.test(path))?html(page('pair'),401):no(401,'unauthorized','この端末は登録されていません');
     if(m==='GET'&&path==='/')return html(page('app',this.reviews()));
+    if(path==='/api/windows'||path.startsWith('/api/windows/'))return this.inbox.phone(q,url,device);
     if(m==='GET'&&path==='/api/shelf')return json({shelf:!!this.env.SHELF,items:this.items(),reviews:this.reviews(),asks:this.asks(device.id),pc:this.pcState()});
     const [,r,id,tail,...rest]=path.split('/');
     if(path==='/api/device'){
@@ -216,7 +221,7 @@ export class Relay {
   turn(id,state,reason=''){this.sql.exec(`UPDATE asks SET state=?,reason=?,changed=? WHERE id=? AND state IN ('waiting','taken')`,state,reason,this.now(),id)}
   hide(id){this.turn(id,'cancelled');this.sql.exec(`DELETE FROM parts WHERE up=?`,id);this.sql.exec(`UPDATE asks SET hidden=1,about='{}' WHERE id=?`,id)}
   // 登録を外した端末の、終わっていない依頼を描かない
-  unpair(id){this.ctx.storage.transactionSync(()=>{for(const a of this.all(`SELECT id FROM asks WHERE device=?`,id))this.turn(a.id,'cancelled');this.sql.exec(`DELETE FROM devices WHERE id=?`,id)})}
+  unpair(id){this.ctx.storage.transactionSync(()=>{for(const a of this.all(`SELECT id FROM asks WHERE device=?`,id))this.turn(a.id,'cancelled');this.sql.exec(`DELETE FROM devices WHERE id=?`,id);this.inbox.expire(this.now())})}
   async ask(q,m,id,tail,device){
     const row=()=>this.one(`SELECT * FROM asks WHERE id=? AND hidden=0`,id),gone=()=>no(410,'gone','この依頼はもうありません。読み直してください');
     if(m==='PUT'&&tail===undefined)return this.askNew(await this.read(q),id,device);
@@ -305,6 +310,7 @@ export class Relay {
   // ---- PC ----
   async pc(q,m,[what,id,n,...rest]){
     if(rest.length)return no(404,'not_found','ありません');
+    if(what==='windows')return this.inbox.pc(q,new URL(q.url),id,n);
     if(what==='asks')return this.askPc(q,m,id,n);
     if(what==='shelf')return UP.test(id)?this.store(q,m,id,n):no(400,'invalid_argument','ID の形が正しくありません');
     const key=[m,what,id===undefined?'':'id',n===undefined?'':/^\d+$/.test(n)?'n':n].filter(Boolean).join(' ');

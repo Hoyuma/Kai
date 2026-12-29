@@ -1,6 +1,14 @@
 # STATUS
 
-最終更新 2026-12-29。[PR #33](https://github.com/Hoyuma/Kai/pull/33)（fb81f8c）の [main CI](https://github.com/Hoyuma/Kai/actions/runs/52469757502) 成功後、PC 版を 0.10.0 に更新。0.9.0 は以前の検証用に梱包済み。[ADR 0018](adr/0018-installer-and-workspace.md) に従い版を分けた。外部依存と保存形式の追加変更はない。
+## 2026-12-29　KAI-SM02　薄明の雪稜
+
+[研究報告・再現手順](research/dawn.md) と [分担](spec/UPLIFT.md)。#34（9c31a80）を起点に、インストール済み 0.10.0 の別作品として登録。世界世代 17 の 309 ファイルを別領域へ復元し、SHA-256 と MCP の読み戻しを照合。再起動した作品棚で「薄明の雪稜 KAI-SM02」→ 世界 → 撮影 → カメラから見る、山の背を確認。基準の世代 7、比較用の世代 20、旧研究の世代 5 は維持。21.75 秒の試作と比較は作品内 exports/KAI-SM02.html から。次は露岩と雪の境界、樹木の輪郭、連続カットの実描画を検証する。
+
+- 開発版に [撮影試算](research/dawn-camera.md) と [端末別の窓の依頼](contracts/delegated-window.md)。§16・INV-018 と ADR 0054〜0056 を参照。PC の出荷版・本番 Worker は未更新。本人の個別依頼なし。スマホへの送信と実機確認は未実施。原本、動画はこの経路の対象外。
+- `cargo xtask fast`、`cargo xtask full e2e`（通常 277 件、E2E 66 件）、`node --test cloud/windows.test.mjs`（11 件）、`python -B -X utf8 -m doctest docs/research/dawn_fx.py adapters/unreal/kai_import.py` 成功。GPU と Blender はこの PC の結果。Lumen・VSM の効果と Path Tracer、動的な雪稜の Unreal 再生は未確認。
+
+## 0.10.0 への更新
+2026-12-29。[PR #33](https://github.com/Hoyuma/Kai/pull/33)（fb81f8c）の [main CI](https://github.com/Hoyuma/Kai/actions/runs/52469757502) 成功後、PC 版を 0.10.0 に更新。0.9.0 は以前の検証用に梱包済み。[ADR 0018](adr/0018-installer-and-workspace.md) に従い版を分けた。外部依存と保存形式の追加変更はない。
 
 - 再現は `cargo xtask fast`、`cargo xtask full e2e`、未使用の版番号で `cargo xtask installer`。インストール後は `kai-cli version`、`kai-cli call project_list` と作品ごとの world_list で照合する。旧版と既存作品の控えを先に確保する。
 - [雪山の登録区分と検証範囲](research/summit-exchange.md#pc-作品棚への引き継ぎ)。旧研究と編集用の雪稜を別作品として登録。アプリ再起動後の作品棚とスマホ実機（本人確認）の検証を終えた。[次期研究の開始条件](spec/WORLD-HANDOFF.md)を参照。

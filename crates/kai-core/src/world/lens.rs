@@ -16,6 +16,29 @@ pub struct CineLens {
     pub aperture_blades: u32,
 }
 
+impl CineLens {
+    pub(super) fn check(self) -> Result<()> {
+        if !(0.5..=64.0).contains(&self.f_stop) {
+            return Err(KaiError::invalid("絞りは F0.5〜64 で指定してください"));
+        }
+        if !matches!(self.aperture_blades, 0 | 3..=16) {
+            return Err(KaiError::invalid("絞り羽根は 0 (円) か 3〜16 枚で指定してください"));
+        }
+        if !(0.001..=100_000.0).contains(&self.focus_distance_m) {
+            return Err(KaiError::invalid("合焦距離は 0.001〜100000 m で指定してください"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_focus(self, camera: &ShotCamera) -> Result<()> {
+        let minimum = camera.near_m.max(camera.focal_length_mm / 1000.0);
+        if self.focus_distance_m <= minimum {
+            return Err(KaiError::invalid(format!("ピントは手前の限界と焦点距離よりも遠く、{minimum} m を超える位置に合わせてください")));
+        }
+        Ok(())
+    }
+}
+
 impl WorldRenderParams {
     pub(super) fn check(&self) -> Result<()> {
         check_size(self.width, self.height)?;
@@ -26,27 +49,14 @@ impl WorldRenderParams {
             return Err(KaiError::invalid("時刻が不正です"));
         }
         if let Some(lens) = self.lens {
-            if !(0.5..=64.0).contains(&lens.f_stop) {
-                return Err(KaiError::invalid("絞りは F0.5〜64 で指定してください"));
-            }
-            if !matches!(lens.aperture_blades, 0 | 3..=16) {
-                return Err(KaiError::invalid("絞り羽根は 0 (円) か 3〜16 枚で指定してください"));
-            }
-            if !(0.001..=100_000.0).contains(&lens.focus_distance_m) {
-                return Err(KaiError::invalid("合焦距離は 0.001〜100000 m で指定してください"));
-            }
+            lens.check()?;
         }
         Ok(())
     }
 
     pub(super) fn check_lens(&self, camera: &ShotCamera, dir: &Path, extra: u64) -> Result<()> {
         if let Some(lens) = self.lens {
-            let minimum = camera.near_m.max(camera.focal_length_mm / 1000.0);
-            if lens.focus_distance_m <= minimum {
-                return Err(KaiError::invalid(format!(
-                    "ピントは手前の限界と焦点距離よりも遠く、{minimum} m を超える位置に合わせてください"
-                )));
-            }
+            lens.check_focus(camera)?;
             // 一時ファイルと公開用の PNG。GLB と空は、書き出す直前に実際の大きさで数え直す。
             movie::check_space(dir, 2 * self.png_limit() + extra)?;
         }

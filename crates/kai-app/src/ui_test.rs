@@ -777,6 +777,17 @@ fn e2e_ui_shows_the_golden_world_in_each_stage() {
     settle(&mut h);
     assert!(h.query_by_label("合焦距離").is_some());
     shoot(&mut h, "cine-lens.png");
+    h.get_by_label("構図とピントの試算").click();
+    settle(&mut h);
+    reach(&mut h, "このコマを試算");
+    assert!(
+        h.query_by_label("画枠のみで遮蔽は未検査。ぼけは円形開口、被写界深度は直径1 pxで試算。シャッターは計画値で描画には未反映。")
+            .is_some()
+    );
+    h.get_by_label("画枠のみで遮蔽は未検査。ぼけは円形開口、被写界深度は直径1 pxで試算。シャッターは計画値で描画には未反映。")
+        .scroll_to_me();
+    settle(&mut h);
+    shoot(&mut h, "shot-plan.png");
     h.get_by_label("プレビュー").scroll_to_me();
     settle(&mut h);
     h.get_by_label("プレビュー").click();

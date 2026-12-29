@@ -34,6 +34,12 @@ pub struct Tool {
     pub(crate) run: Handler,
 }
 
+impl Tool {
+    pub fn open_world(&self) -> bool {
+        matches!(self.name, "review_share" | "shelf_send" | "review_shares" | "review_revoke" | "review_receive" | "world_window_send")
+    }
+}
+
 pub(crate) fn args<T: DeserializeOwned>(v: Value) -> Result<T> {
     serde_json::from_value(v).map_err(|e| KaiError::invalid(format!("引数が正しくありません: {e}")))
 }

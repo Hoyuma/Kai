@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>界　窓の受信箱の操作見本</title>
+<style>
+:root{color-scheme:dark;background:#141b2b;color:#f1efec;font:16px/1.6 sans-serif}
+body{max-width:440px;margin:2rem auto;padding:0 1rem}h1,h2{font-family:serif}
+section{padding:1rem;background:#202a40;border-radius:1rem}section:not(#home){display:none}
+section:target{display:block!important}body:has(:target) #home:not(:target){display:none}
+a{display:block;margin:.75rem 0;border-radius:2rem;text-align:center;padding:.75rem;color:white;text-decoration:none;background:#141b2b}
+a:first-of-type{background:#d9322f;font-weight:bold}small{color:#b3bbcb}
+p{overflow-wrap:anywhere}h2{margin:.5rem 0}strong{display:block;padding:1rem;background:#141b2b;border-radius:.5rem}
+</style>
+<small>操作見本　通信、端末登録、送信なし</small>
+<h1>設定　›　窓の受信箱</h1>
+<section id="home"><h2>この端末の番号</h2>
+<p>dev_00000000000000000000000000000000</p>
+<p>AI に端末番号を伝えて、作品と視点を指定した依頼文を受け取ります。</p>
+<a href="#check">依頼文を貼る場面から確認へ</a></section>
+<section id="check"><h2>この窓を頼みますか</h2>
+<p>作品　見本<br>世界　冬の峠<br>世代　7<br>視点 1　稜線<br>視点 2　岩場<br>視点 3　谷から</p>
+<p>受け取る端末　dev_00000000000000000000000000000000<br>預かり先　https://kai.test<br>依頼の指紋　見本では省略</p>
+<strong>10 分以内に 1 回だけ、AI がこの端末へ送れます。届いた窓は 24 時間後に消えます。</strong>
+<a href="#waiting">この端末だけに 1 回頼む</a><a href="#home">頼まずに戻る</a></section>
+<section id="waiting"><h2>送信待ち</h2>
+<p>この依頼番号だけを AI に伝えてください。</p><p>win_00000000000000000000000000000000</p>
+<a href="#ready">受け取り状況を読み直す</a><a href="#home">依頼を取り消す</a></section>
+<section id="ready"><h2>届きました</h2><p>冬の峠　世代 7</p>
+<p>この端末の受信箱だけに届きます。棚や圏外用には残りません。</p>
+<a href="#home">窓を削除した後へ</a></section>
+</html>

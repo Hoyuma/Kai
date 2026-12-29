@@ -21,6 +21,8 @@ mod conditions;
 pub use conditions::{Role, Usage, Weather};
 mod lens;
 pub use lens::CineLens;
+mod planning;
+pub use planning::{FocusRack, ShotEstimate, ShotPlan};
 
 pub const MAX_WORLDS: usize = 64;
 pub const MAX_NODES: usize = 5000;

@@ -718,6 +718,10 @@
           "test": "mcp_cli_and_library_agree"
         },
         {
+          "file": "crates/kai-cli/tests/it/mcp.rs",
+          "test": "shot_plan_round_trips_from_mcp_to_cli_without_null_arguments"
+        },
+        {
           "file": "crates/kai-testkit/tests/it/tools.rs",
           "test": "tools_and_direct_calls_see_the_same_state"
         },
@@ -1080,7 +1084,7 @@
     },
     {
       "id": "INV-018",
-      "title": "世界をスマホへ出す・外すのは人だけで、送るのは見える画像と名前だけ",
+      "title": "世界の送信は本人が決め、外すのは人だけ",
       "status": "enforced",
       "enforcedBy": [
         {
@@ -1098,6 +1102,22 @@
         {
           "file": "crates/kai-testkit/tests/it/window.rs",
           "test": "only_a_person_puts_a_world_out_and_only_pictures_leave"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/window.rs",
+          "test": "delegated_window_reaches_only_the_requesting_device_once"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/window.rs",
+          "test": "delegated_window_checks_expiry_revocation_and_reused_generation_before_rendering"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/window.rs",
+          "test": "delegated_window_rejects_ambiguous_names_and_older_workers_before_drawing"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/window.rs",
+          "test": "delegated_window_rechecks_permission_after_rendering_and_keeps_failure_record"
         },
         {
           "file": "crates/kai-testkit/tests/it/window.rs",
@@ -1354,6 +1374,10 @@
         {
           "file": "crates/kai-testkit/tests/it/world.rs",
           "test": "new_shots_reject_recovered_worlds_in_both_renderers"
+        },
+        {
+          "file": "crates/kai-testkit/tests/it/world.rs",
+          "test": "shot_plan_projects_the_requested_frame_and_samples_focus_in_diopters"
         },
         {
           "file": "crates/kai-testkit/tests/it/world.rs",

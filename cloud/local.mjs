@@ -21,6 +21,8 @@ const bucket={
 };
 const env={PC_KEY_HASH:process.argv[2]||'',...(process.env.KAI_NO_R2?{}:{SHELF:bucket})};
 const relay=new Relay({storage},env);relay.now=()=>Date.now()+skip;
+// Rust の Wire は手元の http://kai.test で https://kai.test を模擬する。
+relay.inbox.origin=url=>url.origin==='http://kai.test'?'https://kai.test':null;
 env.RELAY={idFromName:n=>n,get:()=>relay};
 
 const server=createServer(async(q,s)=>{

@@ -16,7 +16,9 @@ const INSTRUCTIONS: &str = "界は 3D 制作・研究アプリ。単位は m、Y
 値を変えるツールには、見た generation を base_generation として渡す。conflict が返ったら、読み直して人の編集を尊重してからやり直す。\
 Blender のジョブは wait_seconds を付けて待つか、job_status で終わるまで確認する。succeeded でも verification が pass でなければ、checks の内容を人に伝える。\
 寸法精度の要る部品は solidcraft_generate、自由な形や材質は blender_generate を使う。\
-既存モデルの修正は asset_id を渡す。元の版は残る。仕上がりは preview_capture で確かめられる。空気の抵抗などは aero_analyze で形どうしを比べられる。";
+既存モデルの修正は asset_id を渡す。元の版は残る。仕上がりは preview_capture で確かめられる。空気の抵抗などは aero_analyze で形どうしを比べられる。\
+撮影では world_inspect でカメラと動きを確認し、world_plan_shot で構図とピントを試算。world_capture で試写してから、選んだカメラと版で撮る。\
+窓の送信には本人の明示依頼と本人の端末での個別承認が必要。代理操作しない。送信時の conflict や通信断では自動再送せず、本人に確認する。";
 
 pub fn serve(kai: Kai) {
     let out = Arc::new(Mutex::new(std::io::stdout()));
@@ -71,7 +73,7 @@ pub fn serve(kai: Kai) {
                     .into_iter()
                     .map(|t| {
                         json!({"name": t.name, "description": t.description, "inputSchema": t.schema,
-                        "annotations": {"readOnlyHint": t.read_only, "destructiveHint": false, "openWorldHint": false}})
+                        "annotations": {"readOnlyHint": t.read_only, "destructiveHint": false, "openWorldHint": t.open_world()}})
                     })
                     .collect();
                 send(&out, ok(id, json!({"tools": list})));

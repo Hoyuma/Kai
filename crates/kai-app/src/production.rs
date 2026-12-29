@@ -4,7 +4,7 @@ use eframe::egui::{self, DragValue, RichText};
 use kai_core::detail::DetailParams;
 use kai_core::geom::detail::{Kind, Quality, Rule};
 use kai_core::model::Revision;
-use kai_core::world::{CineLens, WorldRenderParams};
+use kai_core::world::{CineLens, FocusRack, ShotEstimate, ShotPlan, WorldRenderParams};
 use kai_core::{Edit, KaiError, Result};
 
 #[derive(Default)]
@@ -42,19 +42,43 @@ pub struct Print {
     pub samples: u32,
     pub cpu: bool,
     pub full: bool,
+    target: [f32; 3],
+    shutter: f32,
+    rack: bool,
+    to_m: f32,
+    estimate: Option<ShotEstimate>,
 }
 impl Default for Print {
     fn default() -> Self {
-        Self { finish: Finish::Preview, stop: 2.8, focus: 10.0, blades: 7, samples: 128, cpu: true, full: false }
+        Self {
+            finish: Finish::Preview,
+            stop: 2.8,
+            focus: 10.0,
+            blades: 7,
+            samples: 128,
+            cpu: true,
+            full: false,
+            target: [0.; 3],
+            shutter: 180.,
+            rack: false,
+            to_m: 2.,
+            estimate: None,
+        }
     }
 }
 
 impl Print {
+    fn optics(&self) -> CineLens {
+        CineLens { f_stop: self.stop, focus_distance_m: self.focus, aperture_blades: self.blades }
+    }
+    fn size(&self) -> (u32, u32) {
+        if self.full { (3840, 2160) } else { (1920, 1080) }
+    }
     pub fn lens(&self, p: &mut WorldRenderParams) {
-        p.lens = Some(CineLens { f_stop: self.stop, focus_distance_m: self.focus, aperture_blades: self.blades });
+        p.lens = Some(self.optics());
         p.cpu = self.cpu;
         p.samples = self.samples;
-        (p.width, p.height) = if self.full { (3840, 2160) } else { (1920, 1080) };
+        (p.width, p.height) = self.size();
     }
     fn ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
@@ -213,6 +237,9 @@ impl App {
         self.studio.print.ui(ui);
         let ready = self.studio.can_print() && !self.production_pending;
         let film = self.studio.print.finish == Finish::Film;
+        if film {
+            egui::CollapsingHeader::new("構図とピントの試算").show(ui, |ui| self.shot_plan_ui(ui, &camera, ready));
+        }
         ui.horizontal_wrapped(|ui| {
             let label = if film { "Cycles で撮影" } else { "静止画を撮る" };
             if ui.add_enabled(ready, egui::Button::new(label)).on_disabled_hover_text("保存・生成の完了を待ってください").clicked()
@@ -228,6 +255,79 @@ impl App {
                 self.start_print(&camera, false);
             }
         });
+    }
+
+    fn shot_plan_ui(&mut self, ui: &mut egui::Ui, camera: &str, ready: bool) {
+        let Some(loaded) = &self.studio.loaded else { return };
+        let at = loaded.at.clone();
+        let [start, end] = self.studio.span();
+        let time = self.studio.sample_time();
+        let fps = self.studio.movie.fps;
+        let form = &mut self.studio.print;
+        ui.label("目標点（世界の X・Y・Z、m）");
+        ui.horizontal_wrapped(|ui| {
+            for v in &mut form.target {
+                ui.add(DragValue::new(v).speed(0.01).range(-100000.0..=100000.0));
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!("{fps} fps　シャッター角"));
+            ui.add(DragValue::new(&mut form.shutter).suffix("°").range(1.0..=360.0));
+        });
+        ui.checkbox(&mut form.rack, "動画の範囲でピント送りを試す");
+        if form.rack {
+            if time.is_none() {
+                ui.label(RichText::new("停止中の原姿勢では試算できません。動きの時刻を選んでください。").size(12.).color(WARN));
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("{start:.2}〜{end:.2} 秒の送り先"));
+                ui.add(DragValue::new(&mut form.to_m).speed(0.05).suffix(" m").range(0.001..=100000.0));
+            });
+        }
+        let (width, height) = form.size();
+        let plan = ShotPlan {
+            world_id: at.id,
+            base_generation: at.generation,
+            camera_id: camera.into(),
+            width,
+            height,
+            time,
+            lens: form.optics(),
+            target_m: form.target,
+            fps,
+            shutter_deg: form.shutter,
+            rack: form.rack.then_some(FocusRack { start, end, to_m: form.to_m }),
+        };
+        if ui.add_enabled(ready && (!form.rack || time.is_some()), egui::Button::new("このコマを試算")).clicked() {
+            let result = self.act("構図とピントの試算", |k, s, _| {
+                let r = k.plan_shot(s, plan.clone())?;
+                if r.head != at.head {
+                    return Err(KaiError::conflict("世界の版が変わりました"));
+                }
+                Ok(r)
+            });
+            self.studio.print.estimate = result;
+        }
+        let form = &mut self.studio.print;
+        let Some(r) = form.estimate.as_ref().filter(|r| ready && r.plan == plan && r.head == at.head) else { return };
+        ui.label(format!("横 {:.2}°　縦 {:.2}°", r.horizontal_fov_deg, r.vertical_fov_deg));
+        ui.label(format!("軸深度 {:.3} m　{}", r.depth_m, if r.in_frame { "画枠内" } else { "画枠外" }));
+        if let (Some([x, y]), Some(blur)) = (r.target_px, r.blur_diameter_px) {
+            ui.label(format!("左上から ({x:.1}, {y:.1}) px\nぼけ径 {blur:.2} px"));
+        }
+        let far = r.dof_far_m.map_or_else(|| "∞".into(), |v| format!("{v:.3}"));
+        ui.label(format!("被写界深度 {:.3}〜{far} m\nシャッター {:.2} ms", r.dof_near_m, r.shutter_s * 1000.0));
+        ui.label(RichText::new(r.limitations).size(12.).color(MUTED));
+        if form.rack && ui.button(format!("送りの {:.3} m を静止画に使う", r.lens.focus_distance_m)).clicked() {
+            form.focus = r.lens.focus_distance_m;
+            form.rack = false;
+        }
+        if let Some(m) = r.suggested_focus_m
+            && ui.button(format!("目標点の {m:.3} m に合わせる")).clicked()
+        {
+            form.focus = m;
+            form.rack = false;
+        }
     }
 
     pub fn start_print(&mut self, camera: &str, film: bool) {

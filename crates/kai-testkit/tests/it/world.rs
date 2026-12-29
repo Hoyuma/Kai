@@ -697,6 +697,58 @@ fn still_quality_preserves_camera_time_and_refuses_stale_world() {
 
 // Integrity: INV-024
 #[test]
+fn shot_plan_projects_the_requested_frame_and_samples_focus_in_diopters() {
+    let b = bench();
+    let k = &b.kai;
+    let w = new_world(k);
+    edit(
+        k,
+        &w,
+        1,
+        json!([{"op":"set_camera","name":"試写","location":[0,0,3],"focal_length_mm":24,"sensor_height_mm":24,
+        "keyframes":[{"time":0,"location":[0,0,2]},{"time":2,"location":[0,0,4]}]}]),
+    )
+    .unwrap();
+    let mut p = json!({"project":"試作","world_id":w,"camera_id":look(k,&w)["active_camera"],"base_generation":2,
+        "width":2000,"height":1000,"time":0,"target_m":[1,0.5,0],"fps":24,"shutter_deg":180,
+        "lens":{"f_stop":3,"focus_distance_m":1},"rack":{"start":0,"end":2,"to_m":3}});
+    let before = b.store.load().unwrap().project;
+    let plan = |v: &Value| call(k, "world_plan_shot", v.clone());
+    let r = plan(&p).unwrap();
+    assert_eq!(r["plan"]["camera_id"], p["camera_id"]);
+    assert_eq!(r["head"]["sha256"], before.worlds[0].head.sha256);
+    assert_eq!(r["plan"]["time"], 0.);
+    assert_eq!(r["horizontal_fov_deg"], 90.);
+    assert_eq!(r["target_px"], json!([1500., 250.]));
+    assert_eq!(r["suggested_focus_m"], 2.);
+    assert_eq!(r["blur_diameter_px"], 4.);
+    assert_eq!(r["dof_near_m"], 8. / 9.);
+    assert_eq!(r["dof_far_m"], 8. / 7.);
+    assert_eq!(r["shutter_s"], 1. / 48.);
+    p["time"] = json!(1);
+    assert_eq!(plan(&p).unwrap()["lens"]["focus_distance_m"], 1.5);
+    p["time"] = json!(2);
+    assert_eq!(plan(&p).unwrap()["lens"]["focus_distance_m"], 3.);
+    p.as_object_mut().unwrap().remove("time");
+    assert_eq!(plan(&p).unwrap_err().code, "invalid_argument");
+    p.as_object_mut().unwrap().remove("rack");
+    p["target_m"] = json!([3, 0, 0]);
+    let edge = plan(&p).unwrap();
+    assert_eq!(edge["depth_m"], 3.);
+    assert_eq!(edge["in_frame"], false);
+    assert!(edge["suggested_focus_m"].is_null());
+    p["target_m"] = json!([0, 0, 4]);
+    assert!(plan(&p).unwrap()["target_px"].is_null());
+    p["lens"]["focus_distance_m"] = json!(50);
+    assert!(plan(&p).unwrap()["dof_far_m"].is_null());
+    p["base_generation"] = json!(1);
+    assert_eq!(plan(&p).unwrap_err().code, "conflict");
+    assert_eq!(b.store.load().unwrap().project, before);
+    assert!(b.store.jobs().unwrap().is_empty());
+}
+
+// Integrity: INV-024
+#[test]
 fn new_shots_reject_recovered_worlds_in_both_renderers() {
     let b = bench();
     let seen = Arc::new(Recorder::default());
@@ -712,6 +764,15 @@ fn new_shots_reject_recovered_worlds_in_both_renderers() {
     let mut p = json!({"project":"試作","world_id":w,"base_generation":3});
     assert_eq!(call(&kai, "world_capture", p.clone()).unwrap_err().code, "corrupt");
     p["lens"] = json!({"focus_distance_m":3, "f_stop":2});
+    let mut plan = p.clone();
+    plan.as_object_mut().unwrap().extend(
+        json!({"camera_id":"x","width":640,"height":360,
+        "fps":24,"shutter_deg":180,"target_m":[0,0,0]})
+        .as_object()
+        .unwrap()
+        .clone(),
+    );
+    assert_eq!(call(&kai, "world_plan_shot", plan).unwrap_err().code, "corrupt");
     assert_eq!(call(&kai, "world_render", p).unwrap_err().code, "corrupt");
     assert!(seen.0.lock().unwrap().is_empty());
     assert!(b.store.jobs().unwrap().is_empty());

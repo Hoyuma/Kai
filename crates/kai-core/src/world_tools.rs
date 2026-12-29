@@ -144,7 +144,62 @@ fn operations() -> Value {
 pub(crate) fn all() -> Vec<Tool> {
     let t = |name, read_only, description, schema, run| Tool { name, description, read_only, schema, run };
     let size = json!({"width": int("px", 64, 4096), "height": int("px", 64, 4096), "time": num("動きの時刻 (秒)", 0.0, 86400.0)});
+    let window = with(
+        with(project(), world()),
+        with(
+            world_base(),
+            json!({
+                "camera_ids":{"type":"array","items":s("本人が指定したカメラ ID"),"uniqueItems":true,"minItems":1,"maxItems":crate::window::MAX_PLACES},
+                "device_id":{"type":"string","pattern":"^dev_[0-9a-f]{32}$","description":"本人の受信端末 ID"}
+            }),
+        ),
+    );
+    let lens = obj(
+        &["f_stop", "focus_distance_m"],
+        json!({
+            "f_stop": num("絞り値。小さいほどぼけが強い", 0.5, 64.0),
+            "focus_distance_m": num("光軸に沿った合焦距離 m。近面と焦点距離より遠く", 0.001, 100000.0),
+            "aperture_blades": {"type": "integer", "enum": [0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], "description": "絞り羽根の枚数。0 または省略で円形"}
+        }),
+    );
     vec![
+        t(
+            "world_window_plan",
+            true,
+            "通信せずに窓の対象を固定。本人が指定した端末と視点だけを指定し、本人に ticket と照合用の target を提示。scope は PC 内に留める。本人がその端末で内容を確認して依頼するまで送れない",
+            obj(&["project", "world_id", "base_generation", "camera_ids", "device_id"], window.clone()),
+            |k, mut v| {
+                let store = take_project(k, &mut v)?;
+                Ok(k.plan_window(&store, &args(v)?)?.into())
+            },
+        ),
+        t(
+            "world_window_send",
+            false,
+            "本人が明示依頼し、指定端末で確認して発行した未使用の番号がある場合に限り、その端末に指定した窓だけを送る。PC の AI 送信許可も必要。代理操作・独断の送信・再送は禁止。棚や他端末への追加、原本・動画送信は不可",
+            obj(
+                &["project", "world_id", "base_generation", "camera_ids", "device_id", "ticket", "grant_id"],
+                with(
+                    window,
+                    json!({
+                        "ticket":s("world_window_plan の依頼文そのまま"),
+                        "grant_id":{"type":"string","pattern":"^win_[0-9a-f]{32}$","description":"本人の端末で発行した一回の依頼番号"}
+                    }),
+                ),
+            ),
+            |k, mut v| {
+                let store = take_project(k, &mut v)?;
+                let mut take = |key: &str| {
+                    v.as_object_mut()
+                        .and_then(|o| o.remove(key))
+                        .ok_or_else(|| KaiError::invalid(format!("{key} が必要です")))
+                        .and_then(args::<String>)
+                };
+                let ticket = take("ticket")?;
+                let id = take("grant_id")?;
+                Ok(k.send_requested_window(&store, &args(v)?, &ticket, &id)?.into())
+            },
+        ),
         t(
             "world_create",
             false,
@@ -329,6 +384,27 @@ pub(crate) fn all() -> Vec<Tool> {
             },
         ),
         t(
+            "world_plan_shot",
+            true,
+            "world_inspect で見たカメラと世界の一点で構図を試算。寄りや別角度の候補を横縦画角・画枠内の位置・ぼけ径で選ぶ。遮蔽は world_capture の絵で確認。ピント送りは time ごとの結果 lens を同じ版・カメラ・時刻・サイズの world_render に渡す。シャッターは計画のみ",
+            obj(
+                &["project", "world_id", "base_generation", "camera_id", "width", "height", "lens", "target_m", "fps", "shutter_deg"],
+                with(
+                    with(with(project(), world()), with(size.clone(), world_base())),
+                    json!({
+                        "camera_id":s("撮影カメラ ID"),"lens":lens.clone(),
+                        "target_m":{"type":"array","items":num("世界座標 XYZ m",-100000.,100000.),"minItems":3,"maxItems":3},
+                        "fps":{"enum":crate::movie::FPS},"shutter_deg":num("シャッター角。180度で1コマの半分",1.,360.),
+                        "rack":obj(&["start","end","to_m"],json!({"start":num("開始秒。time 必須",0.,86400.),"end":num("終了秒",0.,86400.),"to_m":num("送り先の合焦距離 m",0.001,100000.)}))
+                    }),
+                ),
+            ),
+            |k, mut v| {
+                let store = take_project(k, &mut v)?;
+                Ok(json!(k.plan_shot(&store, args(v)?)?).into())
+            },
+        ),
+        t(
             "world_render",
             false,
             "世界を Blender の Cycles で描く。lens 指定時はカメラの焦点距離とセンサー高を使い、被写界深度を付けた PNG 1 枚を exports/ へ。絞りと露出は独立。霞は未対応。省略時は界と同条件で比べて 2 枚を derived/ へ置く。時刻を変えて連続撮影する時は毎回同じ base_generation と camera_id を指定",
@@ -341,11 +417,7 @@ pub(crate) fn all() -> Vec<Tool> {
                         json!({
                             "camera_id": s("省くと使用中のカメラ"), "samples": int("既定 128", 1, 4096),
                             "cpu": flag("Cycles を CPU で動かす。省略時は GPU 優先。比較時の界の描画には GPU が要る"),
-                            "lens": obj(&["f_stop", "focus_distance_m"], json!({
-                                "f_stop": num("絞り値。小さいほどぼけが強い", 0.5, 64.0),
-                                "focus_distance_m": num("光軸に沿った合焦距離 m。近面と焦点距離より遠く", 0.001, 100000.0),
-                                "aperture_blades": {"type": "integer", "enum": [0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], "description": "絞り羽根の枚数。0 または省略で円形"}
-                            }))
+                            "lens": lens
                         }),
                     ),
                 ),
